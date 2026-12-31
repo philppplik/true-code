@@ -1,0 +1,6 @@
+# Every change is reviewed by the maintainer.
+* @philppplik
+
+# Security-sensitive areas get an explicit owner even if the default changes.
+/.github/workflows/ @philppplik
+/SECURITY.md @philppplik

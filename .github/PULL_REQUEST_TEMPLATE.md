@@ -8,7 +8,7 @@
 <!-- What you actually ran and observed. Be specific. -->
 
 - [ ] `cargo fmt --all --check`
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
+- [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - [ ] `cargo test --workspace`
 - [ ] Tried it by hand (say how)
 
@@ -22,6 +22,7 @@
 
 - [ ] Commits follow [Conventional Commits](https://www.conventionalcommits.org/)
 - [ ] No API key, token or session log in the diff
-- [ ] Engine crates (`tc-core`, `tc-config`, `tc-providers`) gained no UI dependency
+- [ ] Engine crates (`tc-core`, `tc-config`, `tc-providers`, `tc-tools`, `tc-mcp`, `tc-agent`) gained no UI dependency
 - [ ] Structural changes are recorded in an ADR under `docs/adr/`
-- [ ] `CHANGELOG.md` updated for user-visible changes
+- [ ] `CHANGELOG.md` updated under `[Unreleased]` for user-visible changes
+- [ ] README / docs still describe what the code actually does
