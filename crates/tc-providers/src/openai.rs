@@ -17,7 +17,7 @@ use serde::Deserialize;
 use tc_config::ModelInfo;
 use tc_core::{Delta, Price, Role, StopReason, ToolCall, Usage};
 
-use crate::{Content, DeltaStream, Provider, ProviderError, Request, truncate_body};
+use crate::{Content, DeltaStream, Provider, ProviderError, Request, truncate_body, without_bom};
 
 /// Name used in error messages.
 const PROVIDER: &str = "openai";
@@ -79,8 +79,7 @@ impl Provider for OpenAi {
 
         let mut state = StreamState::default();
 
-        let stream = response
-            .bytes_stream()
+        let stream = without_bom(response.bytes_stream())
             .eventsource()
             .flat_map(move |event| {
                 let mapped: Vec<Result<Delta, ProviderError>> = match event {

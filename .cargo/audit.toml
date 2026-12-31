@@ -1,0 +1,8 @@
+# cargo-audit reads this file on every run, including CI's rustsec/audit-check.
+[advisories]
+ignore = [
+    # Panic on a leading UTF-8 BOM in the SSE parser; no patched release exists
+    # (0.2.3 is the newest). Mitigated in crates/tc-providers: `without_bom`
+    # removes a leading BOM before the parser sees it, with tests.
+    "RUSTSEC-2026-0733",
+]

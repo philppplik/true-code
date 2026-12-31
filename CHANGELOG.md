@@ -88,6 +88,11 @@ command, and read about inside the program.
 
 ### Security
 
+- Dependencies refreshed for RustSec advisories: `rmcp` 3.17, `serde_json`
+  1.0.158 and `url` 2.5.9.
+- A leading UTF-8 byte order mark in a provider event stream is stripped before
+  parsing (`without_bom`), avoiding a panic in `eventsource-stream` 0.2.3 that
+  has no patched release yet (RUSTSEC-2026-0733, recorded in `.cargo/audit.toml`).
 - `unsafe` is forbidden across the workspace; `cargo clippy -D warnings` and the
   RustSec advisory check run in CI on every push.
 - API keys come from the environment or the OS keyring, never from a config file.
