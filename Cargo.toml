@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -22,13 +22,13 @@ authors = ["true-code contributors"]
 
 [workspace.dependencies]
 # Internal
-tc-core = { path = "crates/tc-core", version = "0.1.0" }
-tc-config = { path = "crates/tc-config", version = "0.1.0" }
-tc-providers = { path = "crates/tc-providers", version = "0.1.0" }
-tc-tools = { path = "crates/tc-tools", version = "0.1.0" }
-tc-mcp = { path = "crates/tc-mcp", version = "0.1.0" }
-tc-agent = { path = "crates/tc-agent", version = "0.1.0" }
-tc-tui = { path = "crates/tc-tui", version = "0.1.0" }
+tc-core = { path = "crates/tc-core", version = "0.2.0" }
+tc-config = { path = "crates/tc-config", version = "0.2.0" }
+tc-providers = { path = "crates/tc-providers", version = "0.2.0" }
+tc-tools = { path = "crates/tc-tools", version = "0.2.0" }
+tc-mcp = { path = "crates/tc-mcp", version = "0.2.0" }
+tc-agent = { path = "crates/tc-agent", version = "0.2.0" }
+tc-tui = { path = "crates/tc-tui", version = "0.2.0" }
 
 # MCP. Client only: true-code talks to other people's servers, it is not one.
 rmcp = { version = "3.3", default-features = false, features = [
@@ -42,7 +42,10 @@ tokio-util = "0.7"
 futures = "0.3"
 
 # HTTP / streaming
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+# Native TLS: Schannel on Windows, Security.framework on macOS, OpenSSL on Linux.
+# No C toolchain is needed on Windows, the OS trust store is respected, and the
+# binary stays small.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
 eventsource-stream = "0.2"
 
 # Serialization
