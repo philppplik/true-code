@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 use tc_agent::{AgentEvent, ApprovalRequest, FinishReason, PermissionMode, Proof, Question};
 use tc_config::Budget;
+use tc_tools::{TodoItem, TodoStatus};
 
 use tc_core::{Cost, Price, Usage};
 
@@ -73,6 +74,22 @@ pub enum Submission {
     Help,
     /// Switch model, or list the candidates when no id was given.
     Model(Option<String>),
+    /// Summarise the conversation so far to make room for more.
+    Compact,
+    /// Open the About screen.
+    About,
+}
+
+/// Tabs of the About screen, in display order.
+pub const ABOUT_TABS: [&str; 4] = ["About", "Developer", "Licenses", "Update"];
+
+/// State of the About screen.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AboutState {
+    /// Index into [`ABOUT_TABS`].
+    pub tab: usize,
+    /// Lines scrolled down inside the active tab.
+    pub scroll: u16,
 }
 
 /// What the app is currently doing.
@@ -125,6 +142,10 @@ pub struct App {
     pub should_quit: bool,
     /// Prompts loaded from `.truecode/commands/`.
     pub commands: Vec<tc_agent::UserCommand>,
+    /// The model's plan for the current task, if it wrote one down.
+    pub plan: Vec<TodoItem>,
+    /// The About screen, when it is open. While set, it owns the keyboard.
+    pub about: Option<AboutState>,
 }
 
 impl App {
@@ -157,6 +178,8 @@ impl App {
             notice: None,
             should_quit: false,
             commands: Vec::new(),
+            plan: Vec::new(),
+            about: None,
         }
     }
 
@@ -194,6 +217,8 @@ impl App {
             }
 
             AgentEvent::Proven { proof } => self.entries.push(Entry::Proof(proof)),
+
+            AgentEvent::Plan { todos } => self.plan = todos,
 
             AgentEvent::Asked { question } => self.question = Some(*question),
 
@@ -312,6 +337,8 @@ impl App {
             "/undo" => Some(Submission::Undo),
             "/handoff" => Some(Submission::Handoff),
             "/help" => Some(Submission::Help),
+            "/compact" => Some(Submission::Compact),
+            "/about" => Some(Submission::About),
             "/model" => Some(Submission::Model(None)),
             // `/model <id>` rather than a picker modal: the ids that matter are
             // gateway ids this build has never heard of, so any list we rendered
@@ -342,6 +369,123 @@ impl App {
                 Some(Submission::Prompt(typed))
             }
         }
+    }
+
+    /// Opens the About screen on its first tab.
+    pub fn open_about(&mut self) {
+        self.about = Some(AboutState::default());
+    }
+
+    /// Closes the About screen.
+    pub fn close_about(&mut self) {
+        self.about = None;
+    }
+
+    /// Switches to the next About tab, wrapping around.
+    pub fn about_next(&mut self) {
+        if let Some(state) = &mut self.about {
+            state.tab = (state.tab + 1) % ABOUT_TABS.len();
+            state.scroll = 0;
+        }
+    }
+
+    /// Switches to the previous About tab, wrapping around.
+    pub fn about_prev(&mut self) {
+        if let Some(state) = &mut self.about {
+            state.tab = (state.tab + ABOUT_TABS.len() - 1) % ABOUT_TABS.len();
+            state.scroll = 0;
+        }
+    }
+
+    /// Opens a specific About tab, if the index exists.
+    pub fn about_tab(&mut self, tab: usize) {
+        if let Some(state) = &mut self.about
+            && tab < ABOUT_TABS.len()
+        {
+            state.tab = tab;
+            state.scroll = 0;
+        }
+    }
+
+    /// Scrolls the About screen down by `lines`.
+    pub fn about_scroll_down(&mut self, lines: u16) {
+        if let Some(state) = &mut self.about {
+            state.scroll = state.scroll.saturating_add(lines);
+        }
+    }
+
+    /// Scrolls the About screen up by `lines`.
+    pub fn about_scroll_up(&mut self, lines: u16) {
+        if let Some(state) = &mut self.about {
+            state.scroll = state.scroll.saturating_sub(lines);
+        }
+    }
+
+    /// The most recent proof panel in the transcript, if a run produced one.
+    #[must_use]
+    pub fn last_proof(&self) -> Option<&Proof> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Proof(proof) => Some(proof),
+            _ => None,
+        })
+    }
+
+    /// Number of completed plan items, and total items.
+    #[must_use]
+    pub fn plan_progress(&self) -> (usize, usize) {
+        let done = self.plan.iter().filter(|item| item.status == TodoStatus::Completed).count();
+        (done, self.plan.len())
+    }
+
+    /// Slash-command suggestions for the text currently in the input.
+    ///
+    /// Returns name and one-line description pairs. Empty unless the input is a
+    /// command being typed — a suggestion list over a normal prompt is noise.
+    #[must_use]
+    pub fn completions(&self) -> Vec<(String, String)> {
+        let typed = self.input.trim_start();
+        let Some(body) = typed.strip_prefix('/') else {
+            return Vec::new();
+        };
+        if body.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        let needle = body.to_lowercase();
+        let builtin: [(&str, &str); 6] = [
+            ("/undo", "revert the last change true-code made"),
+            ("/compact", "summarise the conversation to free context"),
+            ("/handoff", "write a session summary to a file"),
+            ("/model", "show the model; /model <id> switches"),
+            ("/about", "about true-code, the developer and licenses"),
+            ("/help", "list every command"),
+        ];
+        let mut out: Vec<(String, String)> = builtin
+            .iter()
+            .filter(|(name, _)| name.trim_start_matches('/').starts_with(&needle))
+            .map(|(name, description)| ((*name).to_owned(), (*description).to_owned()))
+            .collect();
+        for command in &self.commands {
+            let name = format!("/{}", command.name);
+            if command.name.to_lowercase().starts_with(&needle) {
+                out.push((name, command.description.clone()));
+            }
+        }
+        out
+    }
+
+    /// Completes the input to the best slash-command match, if there is one.
+    ///
+    /// Returns whether anything changed.
+    pub fn complete_slash(&mut self) -> bool {
+        let Some((name, _)) = self.completions().into_iter().next() else {
+            return false;
+        };
+        if self.input.trim() == name {
+            return false;
+        }
+        self.input = format!("{name} ");
+        self.cursor = self.input.len();
+        true
     }
 
     /// Clears the question once it has been answered.
@@ -379,11 +523,14 @@ This project's commands:
     pub const fn help_text() -> &'static str {
         "Commands:
   /undo      revert the last change true-code made
+  /compact   summarise the conversation to free up context
   /handoff   write a summary of this session to a file
   /model     show the current model; /model <id> switches, keeping the conversation
+  /about     about true-code, the developer, licenses and updates
   /help      this list
 
          Keys: Enter send · Esc abort the running turn · Ctrl+C quit · PgUp/PgDn scroll.
+         Type / for suggestions, Tab completes.
          When a change is proposed: y apply · n skip · a always for this tool · Esc stop."
     }
 
@@ -743,9 +890,72 @@ mod tests {
 
     #[test]
     fn the_help_text_lists_every_command_submit_accepts() {
-        for command in ["/undo", "/handoff", "/help", "/model"] {
+        for command in ["/undo", "/handoff", "/help", "/model", "/compact", "/about"] {
             assert!(App::help_text().contains(command), "`{command}` is undocumented");
         }
+    }
+
+    #[test]
+    fn slash_about_and_compact_are_local_commands() {
+        let mut app = test_app();
+        app.input = "/about".to_owned();
+        assert_eq!(app.submit(), Some(Submission::About));
+        app.input = "/compact".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Compact));
+    }
+
+    #[test]
+    fn completions_appear_only_while_typing_a_command() {
+        let mut app = test_app();
+        app.input = "hello".to_owned();
+        assert!(app.completions().is_empty());
+
+        app.input = "/co".to_owned();
+        let found = app.completions();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "/compact");
+    }
+
+    #[test]
+    fn tab_completes_the_slash_command() {
+        let mut app = test_app();
+        app.input = "/ab".to_owned();
+        app.cursor = 3;
+        assert!(app.complete_slash());
+        assert_eq!(app.input, "/about ");
+        assert!(!app.complete_slash(), "an exact name is not completed again");
+    }
+
+    #[test]
+    fn the_about_screen_cycles_tabs_and_resets_scroll() {
+        let mut app = test_app();
+        app.open_about();
+        app.about_scroll_down(5);
+        app.about_next();
+        let state = app.about.clone().expect("about is open");
+        assert_eq!(state.tab, 1);
+        assert_eq!(state.scroll, 0);
+
+        app.about_prev();
+        app.about_prev();
+        assert_eq!(app.about.as_ref().expect("open").tab, ABOUT_TABS.len() - 1);
+
+        app.about_tab(2);
+        assert_eq!(app.about.as_ref().expect("open").tab, 2);
+        app.close_about();
+        assert!(app.about.is_none());
+    }
+
+    #[test]
+    fn a_plan_event_updates_the_sidebar_state() {
+        let mut app = test_app();
+        app.apply(AgentEvent::Plan {
+            todos: vec![
+                TodoItem { content: "one".to_owned(), status: TodoStatus::Completed },
+                TodoItem { content: "two".to_owned(), status: TodoStatus::Pending },
+            ],
+        });
+        assert_eq!(app.plan_progress(), (1, 2));
     }
 
     #[test]
