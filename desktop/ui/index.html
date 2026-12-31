@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-theme="midnight">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>true-code</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- Boot intro: plays once on launch, respects Settings → Boot, any key skips. -->
+  <div id="boot" class="boot-overlay" hidden aria-hidden="true">
+    <div class="boot-inner">
+      <img id="bootLogo" class="boot-logo" src="logo-gradient.svg" alt="" width="84" height="84">
+      <div id="bootWordmark" class="boot-wordmark">true-code</div>
+      <div class="boot-bar"><i id="bootBar"></i></div>
+      <div id="bootHint" class="boot-hint">press any key to skip</div>
+    </div>
+  </div>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Navigation">
+      <div class="brand" data-tauri-drag-region>
+        <img id="brandLogo" src="logo-gradient.svg" alt="" width="26" height="26" data-tauri-drag-region>
+        <div class="brand-text" data-tauri-drag-region>
+          <span class="brand-name">true-code</span>
+          <span class="brand-ver" id="brandVer">v0.4.0</span>
+        </div>
+      </div>
+
+      <button class="workspace" id="workspaceBtn" type="button" title="Switch project folder">
+        <span class="workspace-icon" id="workspaceIcon" aria-hidden="true"></span>
+        <span class="workspace-text">
+          <span class="workspace-name" id="workspaceName">project</span>
+          <span class="workspace-path" id="workspacePath">…</span>
+        </span>
+        <span class="workspace-caret" aria-hidden="true" data-icon="chevron-down"></span>
+      </button>
+
+      <button id="newChatBtn" class="new-chat" type="button" title="Start a new conversation (Ctrl+N)">
+        <span class="new-chat__icon" aria-hidden="true" data-icon="plus"></span>
+        <span>New chat</span>
+        <span class="tc-kbd new-chat__kbd">Ctrl N</span>
+      </button>
+
+      <div class="side-scroll" id="sideScroll">
+        <div class="chats" id="chatList" aria-label="Recent chats"></div>
+        <nav class="nav" id="nav" aria-label="Sections"></nav>
+      </div>
+
+      <div class="side-foot">
+        <div class="side-actions">
+          <button class="side-link" type="button" data-act="nav" data-to="settings" title="Settings (Ctrl+,)">
+            <span class="ico-slot" aria-hidden="true" data-icon="settings"></span><span>Settings</span>
+          </button>
+          <button class="side-link" type="button" data-act="nav" data-to="about" title="About true-code">
+            <span class="ico-slot" aria-hidden="true" data-icon="info"></span><span>About</span>
+          </button>
+        </div>
+        <div class="side-meta">
+          <button class="side-link side-theme" id="sideTheme" type="button" title="Open theme settings">
+            <span class="theme-dot" id="sideThemeDot"></span><span id="sideThemeName">midnight</span>
+          </button>
+          <span class="side-status" id="sideStatus"></span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar" data-tauri-drag-region>
+        <div class="topbar-left" data-tauri-drag-region>
+          <h1 id="viewTitle" class="topbar__title" data-tauri-drag-region>Chat</h1>
+          <span id="topbarMeta" class="topbar__meta truncate" data-tauri-drag-region></span>
+        </div>
+        <span class="topbar__spacer" data-tauri-drag-region></span>
+        <div class="topbar-right">
+          <span id="runPill" class="tc-status tc-status--live" hidden><span class="tc-status__dot"></span>Working</span>
+          <button id="modeBadge" type="button" class="tc-badge tc-badge--accent" title="Permission mode — click to switch">read-only</button>
+          <span id="costPill" class="tc-topbar__meta" title="Spent this session / budget">$0.00 / $5.00</span>
+          <button id="paletteBtn" class="tc-btn tc-btn--ghost tc-btn--sm" type="button" title="Command palette (Ctrl+K)">
+            <span class="ico-slot" aria-hidden="true" data-icon="command"></span><span class="hide-sm">Commands</span><span class="tc-kbd">Ctrl K</span>
+          </button>
+          <div id="windowControls" class="window-controls" hidden>
+            <button id="winMin" class="win-btn" type="button" data-act="win-min" aria-label="Minimize" title="Minimize"></button>
+            <button id="winMax" class="win-btn" type="button" data-act="win-max" aria-label="Maximize" title="Maximize"></button>
+            <button id="winClose" class="win-btn win-btn--close" type="button" data-act="win-close" aria-label="Close" title="Close"></button>
+          </div>
+        </div>
+      </header>
+      <main id="view" class="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- Overlay host: approval dialog, question, palette, workspace switcher, generic modal. -->
+  <div id="overlayHost"></div>
+  <div id="toasts" class="tc-toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="core.js"></script>
+  <script src="views.js"></script>
+  <script src="views2.js"></script>
+  <script src="actions.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

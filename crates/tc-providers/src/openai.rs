@@ -141,6 +141,12 @@ fn build_body(
     let token_field = if max_completion_tokens { "max_completion_tokens" } else { "max_tokens" };
     body[token_field] = serde_json::json!(request.max_tokens);
 
+    // Only OpenAI itself is sent `reasoning_effort`: compatible servers reject
+    // fields they do not know, and a broken request is worse than a default.
+    if max_completion_tokens && let Some(level) = request.effort.openai_level() {
+        body["reasoning_effort"] = serde_json::json!(level);
+    }
+
     if !request.tools.is_empty() {
         body["tools"] = request
             .tools

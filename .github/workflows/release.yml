@@ -3,6 +3,8 @@ name: Release
 # Tag `vX.Y.Z` to publish. Each platform is built by GitHub Actions from the
 # tagged source, attested for build provenance, and published with a
 # SHA256SUMS.txt that `truecode update --yes` verifies before replacing a binary.
+# Desktop installers (exe, dmg, AppImage, deb) are built from desktop/ and
+# published under stable file names the website links to.
 on:
   push:
     tags: ["v*"]
@@ -74,9 +76,103 @@ jobs:
           path: dist/${{ matrix.asset }}
           if-no-files-found: error
 
+  desktop-windows:
+    name: Desktop (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build desktop app
+        working-directory: desktop
+        run: cargo tauri build
+      - name: Stage installers
+        shell: bash
+        working-directory: desktop
+        run: |
+          mkdir -p dist
+          cp src-tauri/target/release/truecode-desktop.exe dist/truecode-desktop-windows-x64.exe
+          setup=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n1)
+          cp "$setup" dist/truecode-desktop-windows-x64-setup.exe
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: desktop/dist/*
+          if-no-files-found: error
+
+  desktop-linux:
+    name: Desktop (Linux x64)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev libayatana-appindicator3-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build desktop app
+        working-directory: desktop
+        run: cargo tauri build --bundles appimage,deb
+      - name: Stage packages
+        working-directory: desktop
+        run: |
+          mkdir -p dist
+          cp src-tauri/target/release/bundle/appimage/*.AppImage dist/truecode-desktop-linux-x64.AppImage
+          cp src-tauri/target/release/bundle/deb/*.deb dist/truecode-desktop-linux-x64.deb
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          path: desktop/dist/*
+          if-no-files-found: error
+
+  desktop-macos:
+    name: Desktop (macOS ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build desktop app
+        working-directory: desktop
+        run: cargo tauri build --bundles dmg
+      - name: Stage disk image
+        working-directory: desktop
+        run: |
+          mkdir -p dist
+          cp src-tauri/target/release/bundle/dmg/*.dmg dist/truecode-desktop-macos-${{ matrix.arch }}.dmg
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          path: desktop/dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: build
+    needs: [build, desktop-windows, desktop-linux, desktop-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

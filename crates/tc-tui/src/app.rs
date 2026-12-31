@@ -84,6 +84,24 @@ pub enum Submission {
     Settings,
     /// Switch theme by name, or list the available themes when no name was given.
     Theme(Option<String>),
+    /// Start a fresh conversation in this window.
+    New,
+    /// Empty the visible transcript; the session log keeps everything.
+    Clear,
+    /// Show model, mode, cwd, effort, context and cost.
+    Status,
+    /// Show the reasoning effort, or switch it with a level name.
+    Effort(Option<String>),
+    /// Write the visible transcript to a markdown file.
+    Export,
+    /// Write a starter constraints file.
+    Init,
+    /// List the saved sessions for this project.
+    Sessions,
+    /// Show the most recent recorded errors.
+    Logs,
+    /// Leave the TUI.
+    Quit,
 }
 
 /// Tabs of the About screen, in display order.
@@ -182,6 +200,16 @@ pub struct App {
     pub input: String,
     /// Cursor position within [`Self::input`], as a byte index.
     pub cursor: usize,
+    /// Selection anchor in [`Self::input`], when a selection is active.
+    pub selection: Option<usize>,
+    /// Earlier prompts, oldest first, for Up/Down recall.
+    pub history: Vec<String>,
+    /// Position while browsing [`Self::history`].
+    history_index: Option<usize>,
+    /// The draft that was in the input before history browsing started.
+    history_draft: String,
+    /// Reasoning / effort level shown in the status bar and sent to the agent.
+    pub effort: tc_config::Effort,
     /// What the app is doing right now.
     pub status: Status,
     /// Model identifier shown in the status bar.
@@ -245,6 +273,11 @@ impl App {
             entries: Vec::new(),
             input: String::new(),
             cursor: 0,
+            selection: None,
+            history: Vec::new(),
+            history_index: None,
+            history_draft: String::new(),
+            effort: tc_config::Effort::Off,
             status: Status::Idle,
             model,
             context_window,
@@ -410,8 +443,15 @@ impl App {
             return None;
         }
 
+        if self.history.last().map(String::as_str) != Some(typed.as_str()) {
+            self.history.push(typed.clone());
+        }
+        self.history_index = None;
+        self.history_draft.clear();
+
         self.input.clear();
         self.cursor = 0;
+        self.selection = None;
         self.notice = None;
         self.scroll = 0;
 
@@ -424,6 +464,21 @@ impl App {
             "/settings" => Some(Submission::Settings),
             "/theme" => Some(Submission::Theme(None)),
             "/model" => Some(Submission::Model(None)),
+            "/new" => Some(Submission::New),
+            "/clear" => Some(Submission::Clear),
+            "/status" => Some(Submission::Status),
+            "/effort" | "/reasoning" => Some(Submission::Effort(None)),
+            "/export" => Some(Submission::Export),
+            "/init" => Some(Submission::Init),
+            "/sessions" => Some(Submission::Sessions),
+            "/logs" => Some(Submission::Logs),
+            "/quit" | "/exit" => Some(Submission::Quit),
+            other if other.starts_with("/effort ") => {
+                Some(Submission::Effort(Some(other["/effort ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/reasoning ") => {
+                Some(Submission::Effort(Some(other["/reasoning ".len()..].trim().to_owned())))
+            }
             // `/model <id>` rather than a picker modal: the ids that matter are
             // gateway ids this build has never heard of, so any list we rendered
             // would be a subset of what actually works.
@@ -746,7 +801,9 @@ impl App {
             return Vec::new();
         }
         let needle = body.to_lowercase();
-        let builtin: [(&str, &str); 8] = [
+        // The eight everyday commands come first: the popup shows eight rows, so
+        // a bare `/` must not push `/settings` or `/theme` below the fold.
+        let builtin: &[(&str, &str)] = &[
             ("/undo", "revert the last change true-code made"),
             ("/compact", "summarise the conversation to free context"),
             ("/handoff", "write a session summary to a file"),
@@ -755,6 +812,15 @@ impl App {
             ("/settings", "themes, colours, style and the boot intro"),
             ("/theme", "show the theme; /theme <name> switches"),
             ("/help", "list every command"),
+            ("/effort", "show reasoning effort; /effort <off|low|medium|high|ultra>"),
+            ("/new", "start a fresh conversation in this window"),
+            ("/clear", "empty the visible transcript"),
+            ("/status", "model, mode, effort, context and cost at a glance"),
+            ("/export", "save the transcript as a markdown file"),
+            ("/init", "write a starter .truecode/constraints.toml"),
+            ("/sessions", "list saved sessions for this project"),
+            ("/logs", "show the most recent recorded errors"),
+            ("/quit", "leave true-code"),
         ];
         let mut out: Vec<(String, String)> = builtin
             .iter()
@@ -823,27 +889,70 @@ This project's commands:
   /compact   summarise the conversation to free up context
   /handoff   write a summary of this session to a file
   /model     show the current model; /model <id> switches, keeping the conversation
+  /effort    show reasoning effort; /effort <off|low|medium|high|ultra> changes and saves it
+  /new       start a fresh conversation in this window
+  /clear     empty the visible transcript
+  /status    model, mode, effort, context and cost at a glance
+  /export    save the transcript as a markdown file
+  /init      write a starter .truecode/constraints.toml
+  /sessions  list saved sessions for this project
+  /logs      show the most recent recorded errors
   /about     about true-code, the developer, licenses and updates
   /settings  themes, colours, typography and the boot intro
   /theme     show the theme; /theme <name> switches
+  /quit      leave true-code
   /help      this list
 
-         Keys: Enter send · Esc abort the running turn · Ctrl+C quit · PgUp/PgDn scroll.
+         Keys: Enter send · Esc abort the running turn · Ctrl+C quit.
+         Edit: ←/→ move · Ctrl+←/→ by word · Shift+←/→ select · Home/End line ends
+               Ctrl+A select all · Ctrl+K/U cut to end/start · Ctrl+W delete word · Delete
+         History: ↑/↓ recall earlier prompts.
+         Scroll: PgUp/PgDn, Shift+↑/↓ or mouse wheel.
          Type / for suggestions, Tab completes.
          When a change is proposed: y apply · n skip · a always for this tool · Esc stop."
     }
 
-    /// Inserts a character at the cursor.
+    /// The selected byte range in the input, once a selection is active.
+    #[must_use]
+    pub fn selected_range(&self) -> Option<(usize, usize)> {
+        let anchor = self.selection?;
+        Some(if anchor <= self.cursor { (anchor, self.cursor) } else { (self.cursor, anchor) })
+    }
+
+    /// Removes the selected text, if any. Returns whether anything was cut.
+    fn delete_selection(&mut self) -> bool {
+        if let Some((start, end)) = self.selected_range()
+            && start != end
+        {
+            self.input.replace_range(start..end, "");
+            self.cursor = start;
+            self.selection = None;
+            self.reset_history_browse();
+            return true;
+        }
+        self.selection = None;
+        false
+    }
+
+    /// Any edit ends history browsing and keeps the edited text as the draft.
+    fn reset_history_browse(&mut self) {
+        self.history_index = None;
+    }
+
+    /// Inserts a character at the cursor, replacing any selection.
     pub fn insert_char(&mut self, ch: char) {
+        self.delete_selection();
+        self.reset_history_browse();
         self.input.insert(self.cursor, ch);
         self.cursor += ch.len_utf8();
     }
 
-    /// Deletes the character before the cursor.
+    /// Deletes the character before the cursor, or the selection.
     pub fn backspace(&mut self) {
-        if self.cursor == 0 {
+        if self.delete_selection() || self.cursor == 0 {
             return;
         }
+        self.reset_history_browse();
         let previous = self.input[..self.cursor]
             .chars()
             .next_back()
@@ -852,18 +961,211 @@ This project's commands:
         self.cursor = previous;
     }
 
-    /// Moves the cursor one character left.
+    /// Deletes the character after the cursor, or the selection.
+    pub fn delete_forward(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+        let Some(ch) = self.input[self.cursor..].chars().next() else {
+            return;
+        };
+        self.reset_history_browse();
+        self.input.replace_range(self.cursor..self.cursor + ch.len_utf8(), "");
+    }
+
+    /// Moves the cursor one character left, dropping the selection.
     pub fn cursor_left(&mut self) {
+        self.selection = None;
+        self.move_cursor_left();
+    }
+
+    /// Moves the cursor one character right, dropping the selection.
+    pub fn cursor_right(&mut self) {
+        self.selection = None;
+        self.move_cursor_right();
+    }
+
+    fn move_cursor_left(&mut self) {
         if let Some(ch) = self.input[..self.cursor].chars().next_back() {
             self.cursor -= ch.len_utf8();
         }
     }
 
-    /// Moves the cursor one character right.
-    pub fn cursor_right(&mut self) {
+    fn move_cursor_right(&mut self) {
         if let Some(ch) = self.input[self.cursor..].chars().next() {
             self.cursor += ch.len_utf8();
         }
+    }
+
+    /// Byte index of the start of the word before `from`.
+    fn word_left(&self, from: usize) -> usize {
+        let mut index = from;
+        let mut chars = self.input[..index].chars().rev().peekable();
+        while chars.peek().is_some_and(|ch| ch.is_whitespace()) {
+            if let Some(ch) = chars.next() {
+                index -= ch.len_utf8();
+            }
+        }
+        while chars.peek().is_some_and(|ch| !ch.is_whitespace()) {
+            if let Some(ch) = chars.next() {
+                index -= ch.len_utf8();
+            }
+        }
+        index
+    }
+
+    /// Byte index just past the word after `from`.
+    fn word_right(&self, from: usize) -> usize {
+        let mut index = from;
+        let mut chars = self.input[index..].chars().peekable();
+        while chars.peek().is_some_and(|ch| ch.is_whitespace()) {
+            if let Some(ch) = chars.next() {
+                index += ch.len_utf8();
+            }
+        }
+        while chars.peek().is_some_and(|ch| !ch.is_whitespace()) {
+            if let Some(ch) = chars.next() {
+                index += ch.len_utf8();
+            }
+        }
+        index
+    }
+
+    /// Moves the cursor to the previous word boundary.
+    pub fn cursor_word_left(&mut self) {
+        self.selection = None;
+        self.cursor = self.word_left(self.cursor);
+    }
+
+    /// Moves the cursor to the next word boundary.
+    pub fn cursor_word_right(&mut self) {
+        self.selection = None;
+        self.cursor = self.word_right(self.cursor);
+    }
+
+    /// Moves the cursor to the start of the input.
+    pub fn cursor_home(&mut self) {
+        self.selection = None;
+        self.cursor = 0;
+    }
+
+    /// Moves the cursor to the end of the input.
+    pub fn cursor_end(&mut self) {
+        self.selection = None;
+        self.cursor = self.input.len();
+    }
+
+    /// Selects the whole input.
+    pub fn select_all(&mut self) {
+        self.selection = Some(0);
+        self.cursor = self.input.len();
+    }
+
+    /// Extends the selection one character to the left.
+    pub fn select_left(&mut self) {
+        let anchor = self.selection.unwrap_or(self.cursor);
+        self.move_cursor_left();
+        self.selection = Some(anchor);
+    }
+
+    /// Extends the selection one character to the right.
+    pub fn select_right(&mut self) {
+        let anchor = self.selection.unwrap_or(self.cursor);
+        self.move_cursor_right();
+        self.selection = Some(anchor);
+    }
+
+    /// Extends the selection one word to the left.
+    pub fn select_word_left(&mut self) {
+        let anchor = self.selection.unwrap_or(self.cursor);
+        self.cursor = self.word_left(self.cursor);
+        self.selection = Some(anchor);
+    }
+
+    /// Extends the selection one word to the right.
+    pub fn select_word_right(&mut self) {
+        let anchor = self.selection.unwrap_or(self.cursor);
+        self.cursor = self.word_right(self.cursor);
+        self.selection = Some(anchor);
+    }
+
+    /// Deletes the word before the cursor (Ctrl+W).
+    pub fn delete_word_back(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+        let start = self.word_left(self.cursor);
+        if start == self.cursor {
+            return;
+        }
+        self.reset_history_browse();
+        self.input.replace_range(start..self.cursor, "");
+        self.cursor = start;
+    }
+
+    /// Deletes from the cursor to the end of the line (Ctrl+K).
+    pub fn kill_to_end(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+        if self.cursor < self.input.len() {
+            self.reset_history_browse();
+            self.input.truncate(self.cursor);
+        }
+    }
+
+    /// Deletes from the start of the line to the cursor (Ctrl+U).
+    pub fn kill_to_start(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+        if self.cursor > 0 {
+            self.reset_history_browse();
+            self.input.replace_range(..self.cursor, "");
+            self.cursor = 0;
+        }
+    }
+
+    /// Recalls the previous prompt from history (Up arrow).
+    pub fn history_prev(&mut self) {
+        if self.history.is_empty() {
+            return;
+        }
+        match self.history_index {
+            None => {
+                self.history_draft = self.input.clone();
+                self.history_index = Some(self.history.len() - 1);
+            }
+            Some(0) => return,
+            Some(index) => self.history_index = Some(index - 1),
+        }
+        if let Some(index) = self.history_index {
+            self.input = self.history[index].clone();
+            self.cursor = self.input.len();
+            self.selection = None;
+        }
+    }
+
+    /// Recalls the next prompt from history, or restores the draft (Down arrow).
+    pub fn history_next(&mut self) {
+        let Some(index) = self.history_index else {
+            return;
+        };
+        if index + 1 >= self.history.len() {
+            self.history_index = None;
+            self.input = std::mem::take(&mut self.history_draft);
+        } else {
+            self.history_index = Some(index + 1);
+            self.input = self.history[index + 1].clone();
+        }
+        self.cursor = self.input.len();
+        self.selection = None;
+    }
+
+    /// Empties the visible transcript. The session log keeps everything.
+    pub fn clear_transcript(&mut self) {
+        self.entries.clear();
+        self.scroll = 0;
     }
 
     /// Scrolls the transcript up by `lines`.
@@ -1437,5 +1739,124 @@ mod tests {
         for command in ["/settings", "/theme"] {
             assert!(App::help_text().contains(command), "`{command}` is undocumented");
         }
+    }
+
+    #[test]
+    fn history_recalls_prompts_and_restores_the_draft() {
+        let mut app = test_app();
+        app.input = "first".to_owned();
+        app.cursor = 5;
+        let _ = app.submit();
+        app.input = "second".to_owned();
+        app.cursor = 6;
+        let _ = app.submit();
+        app.history_prev();
+        assert_eq!(app.input, "second");
+        app.history_prev();
+        assert_eq!(app.input, "first");
+        app.history_next();
+        assert_eq!(app.input, "second");
+        app.history_next();
+        assert_eq!(app.input, "");
+    }
+
+    #[test]
+    fn history_keeps_an_unsent_draft_when_browsing_back_and_forth() {
+        let mut app = test_app();
+        app.input = "earlier".to_owned();
+        app.cursor = 7;
+        let _ = app.submit();
+        app.input = "my draft".to_owned();
+        app.cursor = 8;
+        app.history_prev();
+        assert_eq!(app.input, "earlier");
+        app.history_next();
+        assert_eq!(app.input, "my draft");
+    }
+
+    #[test]
+    fn shift_arrows_select_and_typing_replaces_the_selection() {
+        let mut app = test_app();
+        app.input = "hello world".to_owned();
+        app.cursor = 5;
+        app.select_left();
+        app.select_left();
+        assert_eq!(app.selected_range(), Some((3, 5)));
+        app.insert_char('X');
+        assert_eq!(app.input, "helX world");
+        assert_eq!(app.cursor, 4);
+        assert!(app.selection.is_none());
+    }
+
+    #[test]
+    fn select_all_then_backspace_clears_the_input() {
+        let mut app = test_app();
+        app.input = "abc".to_owned();
+        app.cursor = 1;
+        app.select_all();
+        assert_eq!(app.selected_range(), Some((0, 3)));
+        app.backspace();
+        assert_eq!(app.input, "");
+        assert_eq!(app.cursor, 0);
+    }
+
+    #[test]
+    fn word_movement_and_word_deletion_work_on_multi_byte_text() {
+        let mut app = test_app();
+        app.input = "eins zwei äpfel".to_owned();
+        app.cursor = app.input.len();
+        app.cursor_word_left();
+        assert_eq!(&app.input[app.cursor..], "äpfel");
+        // Ctrl+W at the start of "äpfel" removes the word before the cursor.
+        app.delete_word_back();
+        assert_eq!(app.input, "eins äpfel");
+        assert_eq!(app.cursor, 5);
+        app.cursor_word_right();
+        assert_eq!(app.cursor, app.input.len());
+        app.cursor_word_left();
+        assert_eq!(&app.input[app.cursor..], "äpfel");
+        assert_eq!(app.cursor, 5);
+    }
+
+    #[test]
+    fn kill_keys_cut_to_the_end_and_to_the_start() {
+        let mut app = test_app();
+        app.input = "abcdef".to_owned();
+        app.cursor = 3;
+        app.kill_to_end();
+        assert_eq!(app.input, "abc");
+        app.cursor = 2;
+        app.kill_to_start();
+        assert_eq!(app.input, "c");
+        assert_eq!(app.cursor, 0);
+    }
+
+    #[test]
+    fn shift_word_selection_extends_to_the_next_word() {
+        let mut app = test_app();
+        app.input = "one two three".to_owned();
+        app.cursor = 0;
+        app.select_word_right();
+        assert_eq!(app.selected_range(), Some((0, 3)));
+    }
+
+    #[test]
+    fn new_local_commands_are_recognised() {
+        let mut app = test_app();
+        for (typed, expected) in [
+            ("/status", Submission::Status),
+            ("/clear", Submission::Clear),
+            ("/new", Submission::New),
+            ("/export", Submission::Export),
+            ("/init", Submission::Init),
+            ("/sessions", Submission::Sessions),
+            ("/logs", Submission::Logs),
+            ("/quit", Submission::Quit),
+        ] {
+            app.input = typed.to_owned();
+            assert_eq!(app.submit(), Some(expected), "{typed}");
+        }
+        app.input = "/effort ultra".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Effort(Some("ultra".to_owned()))));
     }
 }

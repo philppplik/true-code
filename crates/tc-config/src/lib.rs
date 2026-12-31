@@ -15,6 +15,7 @@
 
 pub mod about;
 pub mod catalog;
+pub mod errorlog;
 pub mod instructions;
 pub mod secrets;
 pub mod theme;
@@ -167,6 +168,82 @@ impl BootConfig {
     }
 }
 
+/// How much deliberate reasoning a model may spend on an answer.
+///
+/// One scale for every provider, mapped onto each vendor's own knob: OpenAI's
+/// `reasoning_effort`, Anthropic's extended thinking budget and Gemini's
+/// thinking budget. `Off` sends none of them, which keeps the default request
+/// byte-for-byte what it was before this setting existed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    /// No reasoning parameter is sent.
+    #[default]
+    Off,
+    /// A quick check before answering.
+    Low,
+    /// Balanced. The usual choice when a task needs some thought.
+    Medium,
+    /// Hard problems, plan-heavy work.
+    High,
+    /// The deepest setting the vendor allows; slow and expensive on purpose.
+    Ultra,
+}
+
+impl Effort {
+    /// Every level, easiest first.
+    pub const ALL: [Self; 5] = [Self::Off, Self::Low, Self::Medium, Self::High, Self::Ultra];
+
+    /// Parses a level name or alias. Case-insensitive.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "0" => Some(Self::Off),
+            "low" | "minimal" | "1" => Some(Self::Low),
+            "medium" | "med" | "2" => Some(Self::Medium),
+            "high" | "3" => Some(Self::High),
+            "ultra" | "max" | "maximum" | "4" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+
+    /// The canonical name, as written to the config file.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Ultra => "ultra",
+        }
+    }
+
+    /// Thinking budget in tokens for Anthropic and Gemini. Zero when off.
+    #[must_use]
+    pub const fn thinking_budget(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Low => 1_024,
+            Self::Medium => 4_096,
+            Self::High => 8_192,
+            Self::Ultra => 16_384,
+        }
+    }
+
+    /// The `reasoning_effort` value for OpenAI. `Ultra` stays `high` because
+    /// that is the highest value the API accepts.
+    #[must_use]
+    pub const fn openai_level(self) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::Low => Some("low"),
+            Self::Medium => Some("medium"),
+            Self::High | Self::Ultra => Some("high"),
+        }
+    }
+}
+
 /// Resolved configuration for a true-code session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -200,6 +277,8 @@ pub struct Config {
     pub theme: ThemeConfig,
     /// Opening animation.
     pub boot: BootConfig,
+    /// Reasoning / effort level sent to the model. Persisted by `/effort`.
+    pub effort: Effort,
 }
 
 impl Default for Config {
@@ -214,6 +293,7 @@ impl Default for Config {
             system_prompt: None,
             theme: ThemeConfig::default(),
             boot: BootConfig::default(),
+            effort: Effort::default(),
         }
     }
 }
@@ -322,6 +402,14 @@ impl Config {
         write_user_section("theme", &self.theme)
     }
 
+    /// Writes the reasoning effort to the user config file, keeping every other key.
+    ///
+    /// Persistent on purpose: an effort level is a preference for how you work,
+    /// not a flag to repeat on every launch.
+    pub fn save_effort(&self) -> Result<PathBuf, ConfigError> {
+        write_user_key("effort", toml::Value::String(self.effort.label().to_owned()))
+    }
+
     /// The theme after overrides and custom theme files are resolved.
     #[must_use]
     pub fn resolved_theme(&self, cwd: &Path) -> ResolvedTheme {
@@ -331,6 +419,15 @@ impl Config {
 
 /// Inserts one named table into the user config file without touching the rest.
 fn write_user_section<T: Serialize>(section: &str, value: &T) -> Result<PathBuf, ConfigError> {
+    let section_value = toml::Value::try_from(value).map_err(|err| ConfigError::Write {
+        path: user_config_path().unwrap_or_else(|| PathBuf::from("config.toml")),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()),
+    })?;
+    write_user_key(section, section_value)
+}
+
+/// Inserts one top-level key into the user config file without touching the rest.
+fn write_user_key(key: &str, value: toml::Value) -> Result<PathBuf, ConfigError> {
     let path = user_config_path().ok_or_else(|| ConfigError::Write {
         path: PathBuf::from("config.toml"),
         source: std::io::Error::new(std::io::ErrorKind::NotFound, "no home directory found"),
@@ -348,8 +445,7 @@ fn write_user_section<T: Serialize>(section: &str, value: &T) -> Result<PathBuf,
         return Err(invalid("user config is not a table".to_owned()));
     };
 
-    let section_value = toml::Value::try_from(value).map_err(|err| invalid(err.to_string()))?;
-    table.insert(section.to_owned(), section_value);
+    table.insert(key.to_owned(), value);
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -424,6 +520,7 @@ fn merge(base: Config, path: &Path) -> Result<Config, ConfigError> {
         system_prompt: layer.system_prompt.or(base.system_prompt),
         theme: layer.theme.unwrap_or(base.theme),
         boot: layer.boot.unwrap_or(base.boot),
+        effort: layer.effort.unwrap_or(base.effort),
     })
 }
 
@@ -441,6 +538,7 @@ struct ConfigLayer {
     system_prompt: Option<String>,
     theme: Option<ThemeConfig>,
     boot: Option<BootConfig>,
+    effort: Option<Effort>,
 }
 
 #[cfg(test)]
@@ -575,5 +673,24 @@ mod tests {
         assert_eq!(theme.name, "sunset");
         assert_eq!(theme.accent.as_deref(), Some("#ff0000"));
         assert!(!layer.boot.expect("boot parsed").enabled);
+    }
+
+    #[test]
+    fn effort_levels_parse_and_map_to_vendor_knobs() {
+        assert_eq!(Effort::parse("ULTRA"), Some(Effort::Ultra));
+        assert_eq!(Effort::parse("max"), Some(Effort::Ultra));
+        assert_eq!(Effort::parse("nope"), None);
+        assert_eq!(Effort::default(), Effort::Off);
+        assert_eq!(Effort::Off.thinking_budget(), 0);
+        assert_eq!(Effort::Off.openai_level(), None);
+        assert_eq!(Effort::Medium.openai_level(), Some("medium"));
+        assert_eq!(Effort::Ultra.openai_level(), Some("high"));
+        assert!(Effort::Ultra.thinking_budget() > Effort::High.thinking_budget());
+    }
+
+    #[test]
+    fn effort_is_a_config_layer_key() {
+        let layer: ConfigLayer = toml::from_str("effort = \"high\"\n").expect("layer parses");
+        assert_eq!(layer.effort, Some(Effort::High));
     }
 }

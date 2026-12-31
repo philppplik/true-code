@@ -363,6 +363,83 @@ runs**, including ones the server says are read-only — the protocol's
 Environment values in `env` are literal — there is no `${VAR}` expansion, on
 purpose. Export a secret in your shell before starting true-code.
 
+## Desktop app
+
+The desktop app is a Tauri 2 window over the same engine. It needs the same
+config files: user config, project `.truecode/config.toml`, rules, themes,
+skills and commands all work as in the CLI.
+
+**Download:** every tagged release publishes the desktop apps under stable
+names: `truecode-desktop-windows-x64-setup.exe` and
+`truecode-desktop-windows-x64.exe` (Windows), `truecode-desktop-macos-arm64.dmg`
+and `truecode-desktop-macos-x64.dmg` (macOS), `truecode-desktop-linux-x64.AppImage`
+and `truecode-desktop-linux-x64.deb` (Linux). All files are listed in
+`SHA256SUMS.txt`.
+
+On Windows the window has a custom title bar (minimize, maximize/restore,
+close) drawn by the app itself, because the native frame is disabled through
+`desktop/src-tauri/tauri.windows.conf.json`.
+
+**Requirements:** Rust 1.88 or newer; on Windows WebView2 (installed by the
+installer, or already present on Windows 10/11); on Linux WebKitGTK 4.1
+(`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `libayatana-appindicator3-dev`
+on Debian/Ubuntu); on macOS 10.15 or newer.
+
+```bash
+# run from source
+cd desktop/src-tauri
+cargo run
+
+# build bundles with the Tauri CLI 2.x
+cargo install tauri-cli --version "^2"
+cd desktop/src-tauri
+cargo tauri build
+```
+
+Bundles are written to `desktop/src-tauri/target/release/bundle/` (`.msi`/`.exe`
+on Windows, `.dmg`/`.app` on macOS, `.deb`/`.rpm`/`.AppImage` on Linux). The
+Windows GNU toolchain builds need the external manifest written by
+`desktop/src-tauri/build.rs`; the release toolchain is MSVC.
+
+**What the app does:**
+
+- **Chat** with streamed answers, tool cards, plan and proof panels, context and
+  budget meters. Approvals show the diff, command or URL; `Y` approves once,
+  `A` allows the tool for the session, `N` denies, `Esc` aborts. Enter never
+  approves. `Esc` also stops a running turn.
+- **Slash commands** in the composer (`/help`, `/compact`, `/model`, `/theme`,
+  `/undo`, `/handoff`, `/settings`, `/about`, and project commands) with a
+  completion palette; `Ctrl/Cmd+K` opens the command palette.
+- **Providers & Models** with keyring storage, key removal, custom endpoints
+  (`openai`, `anthropic`, `google` styles) and live model lists. Choosing a
+  model keeps it for this session unless **Save to project** is ticked;
+  **Save to project config** writes provider and model to the project file.
+- **Sessions** lists every log with a timeline and **Undo newest change** per
+  session. Undo needs the usual caution — verify after reverting.
+- **Rules, Skills & Commands, Hooks, MCP** include editors for the project files,
+  a starter `constraints.toml` and an MCP connection test.
+- **Settings** has the same Theme, Colors, Style and Boot tabs as the TUI (saved
+  to the user config) plus **Session & project** for budget, system prompt,
+  base URL overrides, resolved configuration and the raw project config.
+- **Boot intro** follows `[boot]` in the user config; any key or click skips it
+  when skipping is on.
+
+**Switching projects:** click the project card in the sidebar. The native
+folder picker chooses a directory; the app works only inside that folder and
+remembers recent projects locally. A running session is stopped when switching.
+
+**Where data lives:** the same as the CLI. Sessions and undo backups are in
+`<project>/.truecode/sessions/`; project rules and config in `<project>/.truecode/`;
+user theme and boot settings in the user config file shown under Settings →
+Session & project; API keys in the OS keyring or the provider's environment
+variable.
+
+**Troubleshooting:** if the window cannot reach the backend, run
+`truecode doctor` in a terminal and check the project config. On Linux, a blank
+window usually means WebKitGTK 4.1 is missing. If `cargo test` in
+`desktop/src-tauri` fails to start on Windows with GNU tools (`0xc0000139`),
+run the tests with `--release`.
+
 ## Updating
 
 ```bash

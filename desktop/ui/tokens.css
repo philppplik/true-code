@@ -1,0 +1,337 @@
+/*
+ * true-code design system — tokens.
+ *
+ * Two layers:
+ *   1. Raw theme palette per [data-theme] (the same twelve palettes the TUI ships:
+ *      see crates/tc-config/src/theme.rs).
+ *   2. Derived semantic tokens, spacing, type, motion and layout in :root.
+ *      Every derived token resolves against the active theme at use time.
+ *
+ * Plain CSS custom properties, no build step. Tailwind maps to them in
+ * design/tailwind.config.js. The desktop app loads the same file.
+ */
+
+/* ---------------------------------------------------------------- raw themes */
+
+:root,
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --tc-accent: #38bdf8;
+  --tc-accent-alt: #a78bfa;
+  --tc-mint: #34d399;
+  --tc-warn: #fbbf24;
+  --tc-danger: #f87171;
+  --tc-text: #e4e4e7;
+  --tc-muted: #71717a;
+  --tc-border: #3f3f4a;
+  --tc-surface: #18181f;
+  --tc-on-accent: #09090b;
+  --tc-logo: #38bdf8;
+  --tc-bg: #09090c;
+}
+
+[data-theme="aurora"] {
+  --tc-accent: #2dd4bf;
+  --tc-accent-alt: #818cf8;
+  --tc-mint: #4ade80;
+  --tc-warn: #facc15;
+  --tc-danger: #fb7185;
+  --tc-text: #e2e8f0;
+  --tc-muted: #7c8aa0;
+  --tc-border: #334155;
+  --tc-surface: #0f172a;
+  --tc-on-accent: #041016;
+  --tc-logo: #2dd4bf;
+  --tc-bg: #0b1120;
+}
+
+[data-theme="sunset"] {
+  --tc-accent: #fb923c;
+  --tc-accent-alt: #f472b6;
+  --tc-mint: #86efac;
+  --tc-warn: #fde047;
+  --tc-danger: #f87171;
+  --tc-text: #f5ebe6;
+  --tc-muted: #a08c85;
+  --tc-border: #4a3a35;
+  --tc-surface: #221a18;
+  --tc-on-accent: #1a0f0a;
+  --tc-logo: #fb923c;
+  --tc-bg: #120d0c;
+}
+
+[data-theme="forest"] {
+  --tc-accent: #4ade80;
+  --tc-accent-alt: #a3e635;
+  --tc-mint: #34d399;
+  --tc-warn: #fbbf24;
+  --tc-danger: #fb7185;
+  --tc-text: #e7eee9;
+  --tc-muted: #7f9488;
+  --tc-border: #2f4138;
+  --tc-surface: #14201a;
+  --tc-on-accent: #06140c;
+  --tc-logo: #4ade80;
+  --tc-bg: #0a120e;
+}
+
+[data-theme="ocean"] {
+  --tc-accent: #22d3ee;
+  --tc-accent-alt: #3b82f6;
+  --tc-mint: #5eead4;
+  --tc-warn: #fcd34d;
+  --tc-danger: #fda4af;
+  --tc-text: #e0f2fe;
+  --tc-muted: #7b93a8;
+  --tc-border: #2b3f52;
+  --tc-surface: #0f1c2b;
+  --tc-on-accent: #04121a;
+  --tc-logo: #22d3ee;
+  --tc-bg: #071019;
+}
+
+[data-theme="candy"] {
+  --tc-accent: #f472b6;
+  --tc-accent-alt: #c084fc;
+  --tc-mint: #6ee7b7;
+  --tc-warn: #fcd34d;
+  --tc-danger: #fb7185;
+  --tc-text: #fdf2f8;
+  --tc-muted: #a58ca3;
+  --tc-border: #4a2f47;
+  --tc-surface: #251424;
+  --tc-on-accent: #1b0a17;
+  --tc-logo: #f472b6;
+  --tc-bg: #140b13;
+}
+
+[data-theme="tokyo"] {
+  --tc-accent: #7aa2f7;
+  --tc-accent-alt: #bb9af7;
+  --tc-mint: #9ece6a;
+  --tc-warn: #e0af68;
+  --tc-danger: #f7768e;
+  --tc-text: #c0caf5;
+  --tc-muted: #565f89;
+  --tc-border: #3b4261;
+  --tc-surface: #1a1b26;
+  --tc-on-accent: #0b0d17;
+  --tc-logo: #7aa2f7;
+  --tc-bg: #16161e;
+}
+
+[data-theme="nord"] {
+  --tc-accent: #88c0d0;
+  --tc-accent-alt: #b48ead;
+  --tc-mint: #a3be8c;
+  --tc-warn: #ebcb8b;
+  --tc-danger: #bf616a;
+  --tc-text: #eceff4;
+  --tc-muted: #7b88a1;
+  --tc-border: #4c566a;
+  --tc-surface: #2e3440;
+  --tc-on-accent: #12161f;
+  --tc-logo: #88c0d0;
+  --tc-bg: #242933;
+}
+
+[data-theme="gruvbox"] {
+  --tc-accent: #fabd2f;
+  --tc-accent-alt: #fe8019;
+  --tc-mint: #b8bb26;
+  --tc-warn: #d79921;
+  --tc-danger: #fb4934;
+  --tc-text: #ebdbb2;
+  --tc-muted: #a89984;
+  --tc-border: #504945;
+  --tc-surface: #1d2021;
+  --tc-on-accent: #141414;
+  --tc-logo: #fabd2f;
+  --tc-bg: #282828;
+}
+
+[data-theme="amber"] {
+  --tc-accent: #ffb000;
+  --tc-accent-alt: #ff8c00;
+  --tc-mint: #9ccc65;
+  --tc-warn: #ffd54f;
+  --tc-danger: #ff6e6e;
+  --tc-text: #ffe0b2;
+  --tc-muted: #a1887f;
+  --tc-border: #5d4037;
+  --tc-surface: #1c1208;
+  --tc-on-accent: #1a1200;
+  --tc-logo: #ffb000;
+  --tc-bg: #0d0903;
+}
+
+[data-theme="matrix"] {
+  --tc-accent: #00ff9c;
+  --tc-accent-alt: #22d3a7;
+  --tc-mint: #00e676;
+  --tc-warn: #ffe082;
+  --tc-danger: #ff5252;
+  --tc-text: #d7ffe9;
+  --tc-muted: #5f8f77;
+  --tc-border: #164a34;
+  --tc-surface: #07160f;
+  --tc-on-accent: #00120a;
+  --tc-logo: #00ff9c;
+  --tc-bg: #020a06;
+}
+
+[data-theme="mono"] {
+  --tc-accent: #f4f4f5;
+  --tc-accent-alt: #a1a1aa;
+  --tc-mint: #d4d4d8;
+  --tc-warn: #e4e4e7;
+  --tc-danger: #ffffff;
+  --tc-text: #f4f4f5;
+  --tc-muted: #71717a;
+  --tc-border: #3f3f46;
+  --tc-surface: #18181b;
+  --tc-on-accent: #09090b;
+  --tc-logo: #f4f4f5;
+  --tc-bg: #0b0b0d;
+}
+
+/* --------------------------------------------------------- semantic (derived) */
+
+:root {
+  /* Surfaces */
+  --tc-bg-elevated: color-mix(in srgb, var(--tc-surface) 45%, var(--tc-bg));
+  --tc-panel: color-mix(in srgb, var(--tc-surface) 72%, var(--tc-bg));
+  --tc-inset: color-mix(in srgb, var(--tc-bg) 78%, #000 22%);
+  --tc-surface-hover: color-mix(in srgb, var(--tc-surface) 82%, var(--tc-text) 8%);
+  --tc-surface-active: color-mix(in srgb, var(--tc-surface) 70%, var(--tc-accent) 16%);
+
+  /* Lines */
+  --tc-border-subtle: color-mix(in srgb, var(--tc-border) 55%, transparent);
+  --tc-border-strong: color-mix(in srgb, var(--tc-border) 65%, var(--tc-text) 35%);
+  --tc-border-accent: color-mix(in srgb, var(--tc-accent) 45%, var(--tc-border));
+
+  /* Ink */
+  --tc-text-strong: color-mix(in srgb, var(--tc-text) 74%, #fff 26%);
+  --tc-faint: color-mix(in srgb, var(--tc-muted) 62%, transparent);
+
+  /* State aliases — names used by product code, values from the theme */
+  --tc-info: var(--tc-accent);
+  --tc-success: var(--tc-mint);
+  --tc-warning: var(--tc-warn);
+  --tc-danger-ink: color-mix(in srgb, var(--tc-danger) 70%, #fff 30%);
+  --tc-accent-soft: color-mix(in srgb, var(--tc-accent) 15%, transparent);
+  --tc-info-soft: color-mix(in srgb, var(--tc-info) 15%, transparent);
+  --tc-success-soft: color-mix(in srgb, var(--tc-success) 15%, transparent);
+  --tc-warning-soft: color-mix(in srgb, var(--tc-warning) 15%, transparent);
+  --tc-danger-soft: color-mix(in srgb, var(--tc-danger) 15%, transparent);
+
+  /* Interaction */
+  --tc-focus-ring: color-mix(in srgb, var(--tc-accent) 70%, transparent);
+  --tc-selection: color-mix(in srgb, var(--tc-accent) 32%, transparent);
+  --tc-overlay: rgb(0 0 0 / 0.62);
+  --tc-logo-alt: var(--tc-accent-alt);
+
+  /* Diffs */
+  --tc-diff-add: var(--tc-mint);
+  --tc-diff-del: var(--tc-danger);
+  --tc-diff-add-bg: color-mix(in srgb, var(--tc-mint) 13%, transparent);
+  --tc-diff-del-bg: color-mix(in srgb, var(--tc-danger) 13%, transparent);
+
+  /* Typography */
+  --tc-font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont,
+    "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --tc-font-mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", "SF Mono", ui-monospace,
+    Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --tc-text-2xs: 0.6875rem;
+  --tc-text-xs: 0.75rem;
+  --tc-text-sm: 0.8125rem;
+  --tc-text-base: 0.875rem;
+  --tc-text-md: 0.9375rem;
+  --tc-text-lg: 1.0625rem;
+  --tc-text-xl: 1.25rem;
+  --tc-text-2xl: 1.5rem;
+  --tc-text-3xl: 1.875rem;
+  --tc-text-4xl: 2.375rem;
+  --tc-text-5xl: 3rem;
+  --tc-leading-tight: 1.2;
+  --tc-leading-snug: 1.35;
+  --tc-leading-base: 1.55;
+  --tc-leading-relaxed: 1.7;
+  --tc-weight-normal: 400;
+  --tc-weight-medium: 500;
+  --tc-weight-semibold: 600;
+  --tc-weight-bold: 700;
+  --tc-tracking-tight: -0.02em;
+  --tc-tracking-normal: 0em;
+  --tc-tracking-wide: 0.06em;
+  --tc-tracking-wider: 0.12em;
+
+  /* Spacing — 4px base, 0..12 */
+  --tc-space-0: 0px;
+  --tc-space-1: 4px;
+  --tc-space-2: 8px;
+  --tc-space-3: 12px;
+  --tc-space-4: 16px;
+  --tc-space-5: 20px;
+  --tc-space-6: 24px;
+  --tc-space-7: 32px;
+  --tc-space-8: 40px;
+  --tc-space-9: 48px;
+  --tc-space-10: 64px;
+  --tc-space-11: 80px;
+  --tc-space-12: 96px;
+
+  /* Radius */
+  --tc-radius-xs: 4px;
+  --tc-radius-sm: 6px;
+  --tc-radius-md: 10px;
+  --tc-radius-lg: 14px;
+  --tc-radius-xl: 20px;
+  --tc-radius-pill: 999px;
+
+  /* Elevation */
+  --tc-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.28);
+  --tc-shadow-md: 0 8px 24px rgb(0 0 0 / 0.32);
+  --tc-shadow-lg: 0 20px 56px rgb(0 0 0 / 0.48);
+  --tc-shadow-glow: 0 0 0 1px var(--tc-border-accent), 0 0 24px color-mix(in srgb, var(--tc-accent) 18%, transparent);
+
+  /* Motion */
+  --tc-duration-fast: 120ms;
+  --tc-duration-base: 180ms;
+  --tc-duration-slow: 280ms;
+  --tc-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --tc-ease-out: cubic-bezier(0, 0, 0.2, 1);
+
+  /* Layout */
+  --tc-sidebar-width: 248px;
+  --tc-topbar-height: 52px;
+  --tc-container: 1240px;
+  --tc-control-height-sm: 28px;
+  --tc-control-height: 34px;
+  --tc-control-height-lg: 42px;
+
+  /* Layers */
+  --tc-z-base: 1;
+  --tc-z-sticky: 10;
+  --tc-z-dropdown: 100;
+  --tc-z-overlay: 200;
+  --tc-z-modal: 300;
+  --tc-z-toast: 400;
+  --tc-z-boot: 500;
+}
+
+/* Optional compact density for dense data screens. */
+[data-density="compact"] {
+  --tc-space-4: 12px;
+  --tc-space-5: 16px;
+  --tc-space-6: 20px;
+  --tc-control-height: 30px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --tc-duration-fast: 1ms;
+    --tc-duration-base: 1ms;
+    --tc-duration-slow: 1ms;
+  }
+}

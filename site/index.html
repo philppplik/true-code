@@ -1,567 +1,1492 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="midnight">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>true-code - shows you what it did, and what it cost</title>
-    <meta name="description" content="An open-source agentic coding harness in Rust that shows you what it did and what it cost: live cost per turn, budget caps, diff previews before every write, and evidence blocks instead of self-reported success." />
+    <title>true-code — an agentic coding harness that shows you what it did, and what it cost</title>
+    <meta
+      name="description"
+      content="true-code is an open-source coding agent for the terminal and the desktop. It previews every diff, confirms every command, tracks cost per turn, enforces a session budget, and ends each run with proof you can check — or says plainly that it couldn't."
+    />
     <link rel="canonical" href="https://trc.philipp-paulik.de/" />
-    <meta name="theme-color" content="#111313" />
+    <meta name="theme-color" content="#09090c" />
     <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
-    <meta property="og:image" content="https://trc.philipp-paulik.de/assets/icon.png" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="true-code" />
-    <meta property="og:title" content="true-code - shows you what it did, and what it cost" />
-    <meta property="og:description" content="An open-source agentic coding harness in Rust that shows you what it did and what it cost: live cost per turn, budget caps, diff previews before every write, and evidence blocks instead of self-reported success." />
     <meta property="og:url" content="https://trc.philipp-paulik.de/" />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="true-code - shows you what it did, and what it cost" />
-    <meta name="twitter:description" content="An open-source agentic coding harness in Rust that shows you what it did and what it cost: live cost per turn, budget caps, diff previews before every write, and evidence blocks instead of self-reported success." />
-    <style>
-      :root {
-        --accent: #a8e5c1;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      html {
-        scroll-behavior: smooth;
-      }
-      body {
-        margin: 0;
-        background: #111313;
-        color: #eeeae3;
-        font:
-          16px/1.65 Arial,
-          sans-serif;
-      }
-      a {
-        color: inherit;
-        text-decoration: none;
-      }
-      a:hover {
-        color: var(--accent);
-      }
-      .wrap {
-        max-width: 1200px;
-        margin: auto;
-        padding: 0 6%;
-      }
-      .nav {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding-top: 28px;
-        padding-bottom: 28px;
-        border-bottom: 1px solid #ffffff20;
-      }
-      .brand {
-        font-weight: 700;
-        font-size: 25px;
-        letter-spacing: -1px;
-      }
-      .nav nav {
-        display: flex;
-        gap: 25px;
-        font-size: 13px;
-      }
-      .tag,
-      .eyebrow {
-        font: 11px/1.5 monospace;
-        letter-spacing: 2px;
-        color: var(--accent);
-      }
-      .hero {
-        padding-top: 95px;
-        padding-bottom: 85px;
-        position: relative;
-      }
-      .hero:after {
-        content: '';
-        position: absolute;
-        z-index: -1;
-        inset: 0;
-        background: radial-gradient(
-          ellipse at 90% 10%,
-          color-mix(in srgb, var(--accent) 10%, transparent),
-          transparent 60%
-        );
-      }
-      h1,
-      h2 {
-        font-family: Georgia, serif;
-        font-weight: 400;
-        line-height: 1.04;
-        letter-spacing: -3px;
-      }
-      h1 {
-        font-size: clamp(52px, 7.3vw, 100px);
-        margin: 25px 0 30px;
-      }
-      em {
-        font-weight: 400;
-        color: var(--accent);
-      }
-      .lead {
-        max-width: 670px;
-        color: #bdbeb8;
-        font-size: 19px;
-      }
-      .actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 14px;
-        margin: 32px 0;
-      }
-      .button {
-        border: 1px solid #ffffff30;
-        padding: 12px 23px;
-        border-radius: 100px;
-        font-size: 14px;
-        display: inline-block;
-      }
-      .primary {
-        background: var(--accent);
-        color: #101313;
-        border-color: var(--accent);
-      }
-      .primary:hover {
-        color: #101313;
-        filter: brightness(1.1);
-      }
-      .meta {
-        color: #919790;
-        font: 12px/1.8 monospace;
-      }
-      .visual {
-        border: 1px solid #ffffff24;
-        border-radius: 14px;
-        background: #191c1c;
-        overflow: hidden;
-        margin: 0 0 70px;
-      }
-      .visual img {
-        display: block;
-        width: 100%;
-        height: auto;
-      }
-      .visual .bar {
-        padding: 12px 20px;
-        border-bottom: 1px solid #ffffff18;
-        font: 11px monospace;
-        color: #999;
-      }
-      .terminal {
-        padding: 40px;
-        font: clamp(13px, 2vw, 19px)/2 monospace;
-      }
-      .terminal span {
-        color: var(--accent);
-      }
-      .section {
-        padding: 65px 0;
-        border-top: 1px solid #ffffff20;
-      }
-      h2 {
-        font-size: clamp(38px, 5vw, 62px);
-        margin: 15px 0 35px;
-      }
-      .grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 45px;
-      }
-      .grid article {
-        border-top: 1px solid #ffffff20;
-        padding-top: 20px;
-      }
-      .number {
-        color: var(--accent);
-        font: 12px monospace;
-      }
-      h3 {
-        font-size: 21px;
-        font-weight: 400;
-        margin: 15px 0 8px;
-      }
-      p {
-        color: #bdbeb8;
-      }
-      .install {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 50px;
-      }
-      .install pre {
-        padding: 22px;
-        background: #1b1e1e;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        border: 1px solid #ffffff24;
-        color: var(--accent);
-        font-size: 13px;
-      }
-      .faq {
-        max-width: 820px;
-      }
-      details {
-        border-top: 1px solid #ffffff25;
-        padding: 20px 0;
-      }
-      summary {
-        cursor: pointer;
-        font-size: 19px;
-      }
-      footer {
-        padding: 45px 0;
-        color: #9ca19a;
-        font-size: 13px;
-      }
-      footer .links {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 22px;
-        margin-top: 20px;
-      }
-      .legal {
-        max-width: 850px;
-        padding-top: 60px;
-        padding-bottom: 60px;
-      }
-      .legal h1 {
-        font-size: 60px;
-      }
-      .legal h2 {
-        font: 26px Georgia;
-        letter-spacing: 0;
-        line-height: 1.2;
-        margin-top: 35px;
-      }
-      .legal a {
-        text-decoration: underline;
-      }
-      .skip {
-        position: absolute;
-        top: -100px;
-      }
-      .skip:focus {
-        top: 0;
-        background: #fff;
-        color: #000;
-        padding: 10px;
-      }
-      @media (max-width: 650px) {
-        .nav nav {
-          gap: 12px;
-          font-size: 11px;
-        }
-        .brand {
-          font-size: 21px;
-        }
-        .hero {
-          padding-top: 65px;
-          padding-bottom: 45px;
-        }
-        h1 {
-          letter-spacing: -2px;
-        }
-        .lead {
-          font-size: 17px;
-        }
-        .grid,
-        .install {
-          grid-template-columns: 1fr;
-          gap: 25px;
-        }
-        .terminal {
-          padding: 20px;
-          font-size: 12px;
-        }
-        .section {
-          padding: 45px 0;
-        }
-        .visual {
-          margin-bottom: 40px;
-        }
-        .legal h1 {
-          font-size: 44px;
-        }
-        .nav nav a:first-child {
-          display: none;
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        html {
-          scroll-behavior: auto;
-        }
-      }
-    </style>
-    <style id="product-design-system">
-      body {
-        background: #fff;
-        color: #0d0d11;
-        font-family:
-          Inter,
-          -apple-system,
-          'Segoe UI',
-          sans-serif;
-      }
-      :root {
-        --accent: #047857;
-      }
-      h1,
-      h2 {
-        font-family: inherit;
-        font-weight: 650;
-        letter-spacing: -0.04em;
-      }
-      h1 {
-        font-size: clamp(44px, 5.5vw, 72px);
-      }
-      em {
-        font-style: normal;
-        color: #047857;
-      }
-      p,
-      .lead {
-        color: #4d4d5c;
-      }
-      .meta {
-        color: #6e6e80;
-      }
-      .nav,
-      .section,
-      details {
-        border-color: #d9d9e3;
-      }
-      .hero {
-        max-width: 850px;
-        margin: auto;
-        text-align: center;
-      }
-      .hero:after {
-        display: none;
-      }
-      .lead {
-        margin: auto;
-      }
-      .actions {
-        justify-content: center;
-      }
-      .primary {
-        color: #fff;
-      }
-      .button {
-        border-radius: 10px;
-        border-color: #d9d9e3;
-      }
-      .primary {
-        border-color: #047857;
-      }
-      .visual {
-        background: #f7f7f8;
-        border-color: #d9d9e3;
-        border-radius: 14px;
-      }
-      .visual .bar {
-        border-color: #d9d9e3;
-        color: #6e6e80;
-      }
-      .grid article {
-        border: 1px solid #d9d9e3;
-        border-radius: 10px;
-        padding: 25px;
-        background: #f7f7f8;
-      }
-      .grid {
-        gap: 18px;
-      }
-      .install pre {
-        background: #f7f7f8;
-        color: #353542;
-        border-color: #d9d9e3;
-      }
-      .section h2 {
-        font-size: clamp(32px, 4vw, 46px);
-      }
-      a:hover {
-        color: #046c50;
-      }
-      .brand img {
-        width: 32px;
-        vertical-align: middle;
-        margin-right: 12px;
-      }
-    
-
-      .eyebrow,
-      .number {
-        color: #065f46;
-      }
-      footer {
-        color: #6e6e80;
-      }
-    </style>
+    <meta property="og:title" content="true-code — see what it did, and what it cost" />
+    <meta
+      property="og:description"
+      content="Open-source coding agent for terminal and desktop. Diff before every write, live cost per turn, a hard session budget, and proof blocks with exit codes instead of self-reported success."
+    />
+    <meta property="og:image" content="https://trc.philipp-paulik.de/assets/truecode-header.png" />
+    <meta property="og:image:width" content="1500" />
+    <meta property="og:image:height" content="326" />
+    <meta property="og:image:alt" content="true-code pixel wordmark banner" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="true-code — see what it did, and what it cost" />
+    <meta
+      name="twitter:description"
+      content="Open-source coding agent for terminal and desktop. Diff before every write, live cost per turn, a hard session budget, and proof blocks with exit codes."
+    />
+    <meta name="twitter:image" content="https://trc.philipp-paulik.de/assets/truecode-header.png" />
+    <script>
+      document.documentElement.classList.add('js');
+    </script>
+    <link rel="stylesheet" href="assets/tokens.css" />
+    <link rel="stylesheet" href="assets/components.css" />
+    <link rel="stylesheet" href="assets/site.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "true-code",
+        "description": "Open-source agentic coding harness in Rust with a TUI, headless CLI and native Tauri desktop app. Shows cost per turn, previews every diff and ends each run with proof.",
+        "url": "https://trc.philipp-paulik.de/",
+        "codeRepository": "https://github.com/philppplik/true-code",
+        "license": "https://opensource.org/licenses/MIT",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Windows, macOS, Linux",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "author": { "@type": "Person", "name": "Philipp Paulik", "url": "https://trc.philipp-paulik.de/entwickler/philipp-paulik/" }
+      }
+    </script>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to content</a>
-    <header class="wrap nav">
-      <a class="brand" href="./"><img src="assets/logo-gradient.svg" alt="" width="22" height="22" />true-code</a>
-      <nav>
-        <a href="./#features">Features</a
-        ><a href="https://github.com/philppplik/true-code#readme">Documentation ↗</a
-        ><a href="https://github.com/philppplik/true-code">GitHub ↗</a>
-      </nav>
+  <body id="top">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <!-- Icon set: Lucide-style strokes, inlined so the site loads no external assets. -->
+    <svg xmlns="http://www.w3.org/2000/svg" class="tc-sr-only" aria-hidden="true" focusable="false">
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></symbol>
+      <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10" /><path d="M7 17 17 7" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M8 21h8" /><path d="M12 17v4" /></symbol>
+      <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M18 5a2 2 0 0 1 2 2v8.5a2 2 0 0 0 .2.9l1.1 2.1a1 1 0 0 1-.9 1.5H3.6a1 1 0 0 1-.9-1.5l1.1-2.1a2 2 0 0 0 .2-.9V7a2 2 0 0 1 2-2z" /><path d="M20 16H4" /></symbol>
+      <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" /><path d="m3.3 7 8.7 5 8.7-5" /><path d="M12 22V12" /></symbol>
+      <symbol id="i-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" /><path d="M9 18c-4.51 2-5-2-7-2" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5" /><path d="m21 2-9.6 9.6" /><path d="m15.5 7.5 3 3L22 7l-3-3" /></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" /></symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" /><rect width="20" height="8" x="2" y="14" rx="2" /><path d="M6 6h.01" /><path d="M6 18h.01" /></symbol>
+      <symbol id="i-list-check" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" /><path d="M13 6h8" /><path d="M13 12h8" /><path d="M13 18h8" /></symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></symbol>
+      <symbol id="i-grad" viewBox="0 0 24 24"><path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z" /><path d="M22 10v6" /><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></symbol>
+      <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z" /><path d="M20 3v4" /><path d="M22 5h-4" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.12a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C22 6.01 17.46 2 12 2z" /><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0" /><circle cx="12" cy="12" r="3" /></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" /></symbol>
+    </svg>
+
+    <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+
+    <header class="site-header" id="siteHeader">
+      <div class="wrap header-inner">
+        <a class="brand" href="#top" aria-label="true-code home">
+          <img src="assets/logo-gradient.svg" alt="" width="24" height="24" />
+          <span>true-code</span>
+          <span class="version-pill">v0.4.0</span>
+        </a>
+        <nav class="site-nav" aria-label="Sections">
+          <a href="#features">Features</a>
+          <a href="#trust">Trust</a>
+          <a href="#compare">Compare</a>
+          <a href="#security">Security</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <div class="header-actions">
+          <a class="tc-btn tc-btn--ghost tc-btn--sm" href="https://github.com/philppplik/true-code" rel="noopener">
+            <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
+            <span>GitHub</span>
+          </a>
+          <a class="tc-btn tc-btn--primary header-cta" href="#install">
+            <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+            Install
+          </a>
+          <button class="mobile-toggle" id="mobileToggle" type="button" aria-expanded="false" aria-controls="mobileNav" aria-label="Open menu">
+            <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+          </button>
+        </div>
+      </div>
+      <div class="mobile-nav" id="mobileNav">
+        <nav class="wrap mobile-nav-inner" aria-label="Sections, mobile">
+          <a href="#features">Features</a>
+          <a href="#trust">Trust</a>
+          <a href="#compare">Compare</a>
+          <a href="#security">Security</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/philppplik/true-code" rel="noopener">GitHub</a>
+          <a class="mobile-nav-cta" href="#install">Install true-code</a>
+        </nav>
+      </div>
     </header>
-    <main id="main" class="wrap">
-      <section class="hero">
-        <img src="assets/logo-gradient.svg" alt="true-code logo" width="64" height="64" style="display: block; margin-bottom: 18px" />
-        <span class="eyebrow">OPEN SOURCE · AGENTIC CODING HARNESS</span>
-        <h1>Shows you what it did.<br /><em>And what it cost.</em></h1>
-        <p class="lead">
-          true-code is an independent, MIT-licensed coding harness written in Rust. The agent reads
-          your actual code before answering, previews every write before it lands, reports live cost
-          per turn, and ends each run with machine-checkable evidence instead of a confident summary.
-        </p>
-        <div class="actions">
-          <a class="button primary" href="#install">Install true-code ↓</a
-          ><a class="button" href="https://github.com/philppplik/true-code">View source ↗</a>
-        </div>
-        <div class="meta">
-          OPEN SOURCE / MIT · Rust 1.88+ · Windows, macOS, Linux · 10 provider endpoints<br />
-          Status: v0.3.0 · December 2026
-        </div>
-      </section>
-      <figure class="visual" style="margin-left: 0; margin-right: 0">
-        <div class="bar">TRUE-CODE / ONE TURN, SCHEMATIC</div>
-        <div class="terminal">
-          <span>read</span> → your actual files, not guesses<br />
-          <span>plan</span> → diff preview → your confirmation<br />
-          <span>apply</span> → patch lands, commands shown before they run<br />
-          <span>report</span> → tokens + cost per turn, evidence block<br /><br />
-          No turn is <span>done</span> without observed proof.
-        </div>
-      </figure>
-      <section class="section" id="features">
-        <span class="eyebrow">NO CONFLICT OF INTEREST ON COST</span>
-        <h2>Built for the gaps<br /><em>vendors walk away from.</em></h2>
-        <div class="grid">
-          <article>
-            <span class="number">01</span>
-            <h3>Cost is not a black box</h3>
-            <p>
-              Live cost per turn, hard budget caps and cache-hit visibility. An open-source harness
-              earns nothing on token volume, so it has no reason to hide the meter.
-            </p>
-          </article>
-          <article>
-            <span class="number">02</span>
-            <h3>Nothing changes unseen</h3>
-            <p>
-              Every write is previewed as a diff and confirmed before it is applied. Every shell
-              command is shown before it runs. You stay the reviewer, not the cleanup crew.
-            </p>
-          </article>
-          <article>
-            <span class="number">03</span>
-            <h3>Evidence instead of "done"</h3>
-            <p>
-              Runs end with what the harness observed - test exit codes, build output - not with an
-              optimistic self-report. A claim is only as good as its proof.
-            </p>
-          </article>
-          <article>
-            <span class="number">04</span>
-            <h3>Your keys stay yours</h3>
-            <p>
-              Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Grok, Ollama, llama.cpp, LM Studio
-              or your own endpoint. Keys stay in your OS keyring; local servers need none. Twelve
-              themes and a /settings screen make the TUI yours.
-            </p>
-          </article>
-        </div>
-      </section>
-      <section class="section install" id="install">
-        <div>
-          <span class="eyebrow">GET STARTED</span>
-          <h2>One install line.<br /><em>Your provider key.</em></h2>
-          <p>
-            Prebuilt binaries for Windows, Linux and macOS, x64 and ARM64. The installer verifies
-            the download against the release checksums; builds from source need Rust 1.88 or
-            newer. On first run true-code asks for a provider and stores the key in your OS
-            keyring — or use Ollama, llama.cpp or LM Studio with no key at all.
-          </p>
-          <a class="button" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md">Full install guide ↗</a>
-        </div>
-        <div>
-          <pre># Windows (PowerShell)
-irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex
 
-# macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh
+    <main id="main">
+      <!-- ============================================================ HERO / MVP -->
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-bg" aria-hidden="true"></div>
+        <div class="hero-glow hero-glow--one" data-parallax="0.12" aria-hidden="true"></div>
+        <div class="hero-glow hero-glow--two" data-parallax="-0.08" aria-hidden="true"></div>
 
-truecode auth login openrouter  # or: anthropic, openai, google, deepseek, grok
-truecode</pre>
-          <p class="meta">Installs truecode to your user folder and updates PATH. Keys can also come from the usual environment variables.</p>
+        <div class="wrap">
+          <figure class="hero-banner reveal">
+            <img
+              src="assets/truecode-header.png"
+              alt="true-code — the pixel wordmark on a dark patterned background"
+              width="1500"
+              height="326"
+              decoding="async"
+            />
+          </figure>
+
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1 class="hero-title reveal" id="hero-title">
+                It shows you what it did.<br /><span class="grad">And what it cost.</span>
+              </h1>
+              <p class="hero-lead reveal" style="--d: 80ms">
+                true-code is an open-source coding agent for your terminal and your desktop. It reads
+                your actual files, previews every change before it lands, tracks every turn in
+                dollars, and ends with proof you can check — or says plainly that it couldn't.
+              </p>
+              <div class="hero-ctas reveal" style="--d: 160ms">
+                <a class="tc-btn tc-btn--primary btn-xl" href="#install">
+                  <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+                  Install in one line
+                </a>
+                <a class="tc-btn tc-btn--secondary btn-xl" href="#features">
+                  See how it works
+                  <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+                </a>
+                <a class="tc-btn tc-btn--ghost btn-xl" href="https://github.com/philppplik/true-code" rel="noopener">
+                  <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
+                  Source
+                </a>
+              </div>
+              <ul class="hero-meta reveal" style="--d: 220ms">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>MIT licensed</li>
+                <li>Rust 1.88+</li>
+                <li>Windows · macOS · Linux</li>
+                <li>No account, no telemetry</li>
+              </ul>
+            </div>
+
+            <figure
+              class="hero-visual reveal"
+              style="--d: 140ms"
+              role="img"
+              aria-label="A schematic true-code session: the agent reads src/routes/login.rs, proposes a patch as a diff and waits for y, n, a or Esc, then ends with proof VERIFIED and a turn cost of $0.0042."
+            >
+              <div class="tui-glow" aria-hidden="true"></div>
+              <div class="tui-shell" id="tuiShell" aria-hidden="true">
+                <div class="tui-bar">
+                  <span class="tui-dots"><i></i><i></i><i></i></span>
+                  <span class="tui-title">truecode — ~/projects/shop-api</span>
+                  <span class="tc-badge">read-only</span>
+                </div>
+                <div class="tui-body">
+                  <div class="tui-main">
+                    <div class="tui-user">
+                      Add rate limiting to the <code>/login</code> route and keep the tests green.
+                    </div>
+                    <div class="tui-assist">
+                      <b>true-code</b>I'll read the route and the existing middleware first.
+                    </div>
+                    <div class="tc-tool tc-tool--done">
+                      <div class="tc-tool__head">
+                        <span class="tc-tool__glyph">R</span>
+                        <span class="tc-tool__name">read_file</span>
+                        <span class="tc-tool__summary">src/routes/login.rs</span>
+                        <span class="tc-tool__state">done · 6 ms</span>
+                      </div>
+                    </div>
+                    <div class="approval">
+                      <div class="approval-head">
+                        <span class="approval-title">Approval needed</span>
+                        <span class="approval-meta">patch · src/routes/login.rs</span>
+                      </div>
+                      <div class="tc-diff">
+                        <div class="tc-diff__head">
+                          <span class="tc-diff__file">src/routes/login.rs</span>
+                          <span class="tc-diff__stat"><span class="add">+7</span><span class="del">−1</span></span>
+                        </div>
+                        <div class="tc-diff__body">
+                          <span class="tc-diff__line is-hunk">@@ -1,5 +1,11 @@</span>
+                          <span class="tc-diff__line"> use axum::{routing::post, Router};</span>
+                          <span class="tc-diff__line is-add diff-line" style="--i: 0">+use tower_governor::{GovernorConfigBuilder, GovernorLayer};</span>
+                          <span class="tc-diff__line"> </span>
+                          <span class="tc-diff__line"> pub fn router() -&gt; Router {</span>
+                          <span class="tc-diff__line is-del diff-line" style="--i: 1">-    Router::new().route("/login", post(login))</span>
+                          <span class="tc-diff__line is-add diff-line" style="--i: 2">+    let governor = GovernorConfigBuilder::default()</span>
+                          <span class="tc-diff__line is-add diff-line" style="--i: 3">+        .per_second(2)</span>
+                          <span class="tc-diff__line is-add diff-line" style="--i: 4">+        .burst_size(5)</span>
+                          <span class="tc-diff__line is-add diff-line" style="--i: 5">+        .finish()</span>
+                          <span class="tc-diff__line is-add diff-line" style="--i: 6">+        .expect("governor config");</span>
+                          <span class="tc-diff__line is-add diff-line" style="--i: 7">+    Router::new().route("/login", post(login)).layer(GovernorLayer { config: governor })</span>
+                          <span class="tc-diff__line"> }</span>
+                        </div>
+                      </div>
+                      <div class="keys">
+                        <span><kbd class="tc-kbd">y</kbd> apply</span>
+                        <span><kbd class="tc-kbd">n</kbd> skip</span>
+                        <span><kbd class="tc-kbd">a</kbd> always this tool</span>
+                        <span><kbd class="tc-kbd">Esc</kbd> stop</span>
+                        <span class="keys-warn">Enter never approves</span>
+                      </div>
+                    </div>
+                    <div class="tc-proof tc-proof--verified">
+                      <div class="tc-proof__verdict">proof VERIFIED</div>
+                      <ul class="tc-proof__list">
+                        <li>changed src/routes/login.rs</li>
+                        <li class="ok">ok  test  cargo test --workspace (exit 0)</li>
+                        <li class="ok">ok  lint  cargo clippy -- -D warnings (exit 0)</li>
+                      </ul>
+                    </div>
+                  </div>
+                  <aside class="tui-side">
+                    <div class="tui-card">
+                      <div class="tui-card-title">Session</div>
+                      <dl class="tui-kv">
+                        <div><dt>Model</dt><dd>anthropic/claude-sonnet-4-5</dd></div>
+                        <div><dt>Mode</dt><dd>read-only</dd></div>
+                        <div><dt>Theme</dt><dd>midnight</dd></div>
+                      </dl>
+                    </div>
+                    <div class="tui-card">
+                      <div class="tui-card-row"><span>Budget</span><span class="mono">$0.11 / $2.00</span></div>
+                      <div class="tc-progress"><div class="tc-progress__bar" style="width: 6%"></div></div>
+                      <div class="tui-card-row"><span>Context</span><span class="mono">24.1k / 200k</span></div>
+                      <span class="tc-meter" aria-hidden="true">
+                        <i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i><i></i><i></i><i></i>
+                      </span>
+                    </div>
+                    <div class="tui-card">
+                      <div class="tui-card-title">Plan</div>
+                      <ul class="tc-todo">
+                        <li class="is_completed"><span class="tc-todo__mark">✓</span>Read the login route</li>
+                        <li class="is-in_progress"><span class="tc-todo__mark">▸</span>Add the rate-limit layer</li>
+                        <li><span class="tc-todo__mark">○</span>Run tests and lint</li>
+                      </ul>
+                    </div>
+                  </aside>
+                </div>
+                <div class="tui-status">
+                  <span>turn <b>$0.0042</b></span>
+                  <span>session <b>$0.11</b> / $2.00</span>
+                  <span>cache hit <b>73%</b></span>
+                  <span class="tui-status-end tc-status tc-status--ok"><span class="tc-status__dot"></span>proof verified</span>
+                </div>
+              </div>
+            </figure>
+          </div>
+
+          <!-- Install + downloads -->
+          <div class="install-band reveal" id="install">
+            <div class="install-head">
+              <h2>Three ways in. Same engine underneath.</h2>
+              <p>The CLI takes one line. The desktop app takes one download. Both read the same project config, sessions and themes.</p>
+            </div>
+            <div class="install-grid">
+              <div class="install-col">
+                <h3><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>macOS &amp; Linux</h3>
+                <div class="cmd-row">
+                  <pre class="cmd-code">curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh</pre>
+                  <button
+                    class="copy-btn"
+                    type="button"
+                    data-copy="curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh"
+                    aria-label="Copy macOS and Linux install command"
+                  >
+                    <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span class="copy-label">Copy</span>
+                  </button>
+                </div>
+                <p class="install-hint">
+                  Installs <code>truecode</code> to <code>~/.local/bin</code> and verifies the download against the release's
+                  <code>SHA256SUMS.txt</code>.
+                </p>
+              </div>
+              <div class="install-col">
+                <h3><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>Windows</h3>
+                <div class="cmd-row">
+                  <pre class="cmd-code">irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex</pre>
+                  <button
+                    class="copy-btn"
+                    type="button"
+                    data-copy="irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex"
+                    aria-label="Copy Windows install command"
+                  >
+                    <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span class="copy-label">Copy</span>
+                  </button>
+                </div>
+                <p class="install-hint">
+                  Runs in PowerShell. Installs to <code>%LOCALAPPDATA%\Programs\true-code</code> and adds <code>truecode</code> to your
+                  user PATH.
+                </p>
+              </div>
+              <div class="install-col">
+                <h3><svg class="icon" aria-hidden="true"><use href="#i-laptop"></use></svg>Desktop app</h3>
+                <div class="dl-grid">
+                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-windows-x64-setup.exe" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
+                    <span><b>Windows · Setup</b><small>x64 .exe installer</small></span>
+                  </a>
+                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-windows-x64.exe" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
+                    <span><b>Windows · Portable</b><small>x64 .exe</small></span>
+                  </a>
+                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-macos-arm64.dmg" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-laptop"></use></svg>
+                    <span><b>macOS · Apple silicon</b><small>arm64 .dmg</small></span>
+                  </a>
+                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-macos-x64.dmg" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-laptop"></use></svg>
+                    <span><b>macOS · Intel</b><small>x64 .dmg</small></span>
+                  </a>
+                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-linux-x64.AppImage" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg>
+                    <span><b>Linux · AppImage</b><small>x64 .AppImage</small></span>
+                  </a>
+                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-linux-x64.deb" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg>
+                    <span><b>Linux · Debian</b><small>x64 .deb</small></span>
+                  </a>
+                </div>
+                <p class="caveat">
+                  <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+                  <span>Desktop builds are not code-signed yet: SmartScreen may warn on Windows, and macOS asks you to right-click → Open the first time.</span>
+                </p>
+              </div>
+            </div>
+            <p class="install-foot">
+              Prebuilt CLI binaries exist for Windows, Linux and macOS on x64 and ARM64 — all on the
+              <a href="https://github.com/philppplik/true-code/releases/latest" rel="noopener">releases page</a> with
+              <code>SHA256SUMS.txt</code>. Prefer source? <code>cargo install --git https://github.com/philppplik/true-code --locked</code>
+            </p>
+          </div>
+
+          <div class="facts reveal" role="list" aria-label="true-code in numbers">
+            <div class="fact" role="listitem">
+              <span class="fact-value"><span data-count="11">11</span></span>
+              <span class="fact-label">built-in tools, plus every MCP tool you connect</span>
+            </div>
+            <div class="fact" role="listitem">
+              <span class="fact-value"><span data-count="10">10</span></span>
+              <span class="fact-label">provider endpoints — hosted, local and custom</span>
+            </div>
+            <div class="fact" role="listitem">
+              <span class="fact-value"><span data-count="12">12</span></span>
+              <span class="fact-label">built-in themes, shared with the desktop app</span>
+            </div>
+            <div class="fact" role="listitem">
+              <span class="fact-value"><em data-count="0">0</em></span>
+              <span class="fact-label">telemetry, accounts or tracking on this site or in the app</span>
+            </div>
+          </div>
         </div>
       </section>
-      <section class="section faq">
-        <span class="eyebrow">STRAIGHT ANSWERS</span>
-        <h2>Good to know.</h2>
-        <details>
-          <summary>What is true-code?</summary>
-          <p>
-            An MIT-licensed, open-source agentic coding harness written in Rust. It drives coding
-            models through a transparent agent loop with tools - read_file, glob, grep, patch,
-            shell - and shows every step as it happens.
+
+      <!-- ============================================================ FEATURES -->
+      <section class="section" id="features" aria-labelledby="features-title">
+        <div class="wrap">
+          <div class="section-head reveal">
+            <h2 id="features-title">More receipts, less theatre.</h2>
+            <p>
+              Every part of true-code exists because something went wrong in a normal agent loop: the bill
+              arrived late, the diff landed unseen, the “done” was not true. Here is what it does about each.
+            </p>
+          </div>
+
+          <!-- 1. Cost -->
+          <div class="feature">
+            <div class="feature-copy reveal">
+              <h3>The bill arrives with the answer.</h3>
+              <p>
+                Every turn ends with tokens, cache hits and dollars — in the transcript, not in a dashboard you
+                visit later. Providers earn on token volume. This harness has no reason to hide the meter, so
+                it doesn't.
+              </p>
+              <ul class="feature-checks">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Cost and token accounting for every provider, including prompt-cache reads.</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>A session budget in <code>config.toml</code> that halts the run when reached, with a warning before it.</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Guard rails that stop with a reason — budget, turn limit, or a loop — never a silent stop.</li>
+              </ul>
+            </div>
+            <div class="feature-visual reveal" style="--d: 100ms">
+              <div class="cost-panel" id="costPanel" aria-hidden="true">
+                <div class="cost-top">
+                  <div>
+                    <div class="cost-now">$0.0042<span>this turn</span></div>
+                    <p class="cost-sub">A small patch turn with 73% cache hits.</p>
+                  </div>
+                  <span class="tc-badge tc-badge--success">under budget</span>
+                </div>
+                <div class="cost-bars">
+                  <i style="--h: 16%; --n: 0"></i><i style="--h: 26%; --n: 1"></i><i style="--h: 19%; --n: 2"></i><i style="--h: 34%; --n: 3"></i><i style="--h: 24%; --n: 4"></i><i style="--h: 42%; --n: 5"></i>
+                  <i style="--h: 30%; --n: 6"></i><i style="--h: 51%; --n: 7"></i><i style="--h: 38%; --n: 8"></i><i style="--h: 47%; --n: 9"></i><i style="--h: 61%; --n: 10"></i><i style="--h: 44%; --n: 11"></i>
+                  <i style="--h: 69%; --n: 12"></i><i style="--h: 55%; --n: 13"></i><i class="hot" style="--h: 82%; --n: 14"></i><i class="now" style="--h: 94%; --n: 15"></i>
+                </div>
+                <div class="cost-rows">
+                  <div class="cost-kv"><b>12.4k</b><span>input tokens</span></div>
+                  <div class="cost-kv"><b>9.1k</b><span>served from cache</span></div>
+                  <div class="cost-kv"><b>842</b><span>output tokens</span></div>
+                  <div class="cost-kv"><b>73%</b><span>cache hit rate</span></div>
+                </div>
+                <div class="cost-budget">
+                  <div class="cost-budget-row"><span>Session budget</span><strong>$0.11 of $2.00</strong></div>
+                  <div class="tc-progress"><div class="tc-progress__bar" style="width: 6%"></div></div>
+                  <div class="cost-budget-row"><span>Warn at 80%</span><span>then stop at 100%</span></div>
+                </div>
+              </div>
+              <p class="demo-note">Illustrative values. Your provider sets the prices; true-code does the arithmetic.</p>
+            </div>
+          </div>
+
+          <!-- 2. Approval -->
+          <div class="feature feature--flip">
+            <div class="feature-copy reveal">
+              <h3>Nothing lands until you say so.</h3>
+              <p>
+                Writes, shell commands and URL fetches are previewed before they run. A file change appears as
+                a diff; a command appears with its exact text. You approve each one, allow a tool for the rest of
+                the session, deny it, or stop the run.
+              </p>
+              <ul class="feature-checks">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><strong>Enter never approves.</strong> Enter is the send key everywhere else; muscle memory must not be able to apply a change.</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Catastrophic commands are refused outright; headless runs refuse changes unless <code>--yes</code> is given.</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Every decision is recorded in the session log — who allowed what, and when.</li>
+              </ul>
+            </div>
+            <div class="feature-visual reveal" style="--d: 100ms">
+              <div class="demo-card" data-demo="approval">
+                <div class="demo-tabs" role="tablist" aria-label="What waits for approval">
+                  <button class="demo-tab" id="tab-approve-file" role="tab" aria-selected="true" aria-controls="panel-approve-file" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#i-file-text"></use></svg>File write
+                  </button>
+                  <button class="demo-tab" id="tab-approve-shell" role="tab" aria-selected="false" aria-controls="panel-approve-shell" type="button" tabindex="-1">
+                    <svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>Shell command
+                  </button>
+                  <button class="demo-tab" id="tab-approve-fetch" role="tab" aria-selected="false" aria-controls="panel-approve-fetch" type="button" tabindex="-1">
+                    <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>Web fetch
+                  </button>
+                </div>
+                <div class="demo-panel" id="panel-approve-file" role="tabpanel" aria-labelledby="tab-approve-file">
+                  <div class="tc-diff">
+                    <div class="tc-diff__head">
+                      <span class="tc-diff__file">src/routes/login.rs</span>
+                      <span class="tc-diff__stat"><span class="add">+7</span><span class="del">−1</span></span>
+                    </div>
+                    <div class="tc-diff__body">
+                      <span class="tc-diff__line is-hunk">@@ -1,5 +1,11 @@</span>
+                      <span class="tc-diff__line"> use axum::{routing::post, Router};</span>
+                      <span class="tc-diff__line is-add">+use tower_governor::{GovernorConfigBuilder, GovernorLayer};</span>
+                      <span class="tc-diff__line"> </span>
+                      <span class="tc-diff__line"> pub fn router() -&gt; Router {</span>
+                      <span class="tc-diff__line is-del">-    Router::new().route("/login", post(login))</span>
+                      <span class="tc-diff__line is-add">+    let governor = GovernorConfigBuilder::default()</span>
+                      <span class="tc-diff__line is-add">+        .per_second(2)</span>
+                      <span class="tc-diff__line is-add">+        .burst_size(5)</span>
+                      <span class="tc-diff__line is-add">+        .finish()</span>
+                      <span class="tc-diff__line is-add">+        .expect("governor config");</span>
+                      <span class="tc-diff__line is-add">+    Router::new().route("/login", post(login)).layer(GovernorLayer { config: governor })</span>
+                      <span class="tc-diff__line"> }</span>
+                    </div>
+                  </div>
+                  <div class="keys">
+                    <span><kbd class="tc-kbd">y</kbd> apply</span>
+                    <span><kbd class="tc-kbd">n</kbd> skip</span>
+                    <span><kbd class="tc-kbd">a</kbd> always for this tool</span>
+                    <span><kbd class="tc-kbd">Esc</kbd> stop</span>
+                  </div>
+                </div>
+                <div class="demo-panel" id="panel-approve-shell" role="tabpanel" aria-labelledby="tab-approve-shell" hidden>
+                  <div class="exec-card">
+                    <div class="exec-head">
+                      <span class="badge-mono is-accent">shell · full access</span>
+                      <span class="badge-mono is-warn">shown before it runs</span>
+                    </div>
+                    <pre class="exec-cmd"><span class="prompt">$</span>cargo test --workspace</pre>
+                    <p class="exec-note">
+                      The exact command is shown before it runs. A destructive pattern is refused outright; everything
+                      else waits for a key. Deny it and the model is told the command was declined.
+                    </p>
+                    <div class="keys">
+                      <span><kbd class="tc-kbd">y</kbd> run</span>
+                      <span><kbd class="tc-kbd">n</kbd> skip</span>
+                      <span><kbd class="tc-kbd">a</kbd> always this tool</span>
+                      <span><kbd class="tc-kbd">Esc</kbd> stop</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="demo-panel" id="panel-approve-fetch" role="tabpanel" aria-labelledby="tab-approve-fetch" hidden>
+                  <div class="exec-card">
+                    <div class="exec-head">
+                      <span class="badge-mono is-accent">webfetch</span>
+                      <span class="badge-mono">public addresses only</span>
+                    </div>
+                    <pre class="exec-cmd"><span class="prompt">GET</span>https://docs.rs/serde/latest/serde/</pre>
+                    <p class="exec-note">
+                      Local and private addresses are refused. The URL is shown before the request leaves your machine,
+                      and the result is capped so one page cannot flood the context window.
+                    </p>
+                    <div class="keys">
+                      <span><kbd class="tc-kbd">y</kbd> fetch</span>
+                      <span><kbd class="tc-kbd">n</kbd> skip</span>
+                      <span><kbd class="tc-kbd">Esc</kbd> stop</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Proof -->
+          <div class="feature">
+            <div class="feature-copy reveal">
+              <h3>“Done” is not a status. It's evidence.</h3>
+              <p>
+                true-code does not ask the model whether it worked. Every run ends with what the harness watched
+                happen: files changed, commands run, exit codes. If nothing checked the change, it says
+                <strong>UNVERIFIED</strong> in red.
+              </p>
+              <ul class="feature-checks">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><code>truecode verify</code> works out your build, test and lint commands from the project's shape — no configuration.</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Changed code that nothing checked is reported as unverified, and an alarming verdict exits non-zero in headless mode.</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>The second state is the feature: anything can print a green tick; refusing to print one that wasn't earned is the point.</li>
+              </ul>
+            </div>
+            <div class="feature-visual reveal" style="--d: 100ms">
+              <div class="demo-card" data-demo="proof">
+                <div class="demo-tabs" role="tablist" aria-label="Proof states">
+                  <button class="demo-tab" id="tab-proof-ok" role="tab" aria-selected="true" aria-controls="panel-proof-ok" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Verified
+                  </button>
+                  <button class="demo-tab" id="tab-proof-no" role="tab" aria-selected="false" aria-controls="panel-proof-no" type="button" tabindex="-1">
+                    <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>Unverified
+                  </button>
+                </div>
+                <div class="demo-panel" id="panel-proof-ok" role="tabpanel" aria-labelledby="tab-proof-ok">
+                  <div class="tc-proof tc-proof--verified">
+                    <div class="tc-proof__verdict">proof VERIFIED</div>
+                    <ul class="tc-proof__list">
+                      <li>changed src/routes/login.rs</li>
+                      <li class="ok">ok  test  cargo test --workspace (exit 0)</li>
+                      <li class="ok">ok  lint  cargo clippy -- -D warnings (exit 0)</li>
+                    </ul>
+                    <p class="tc-proof__advice">Every line above was observed by the harness, not reported by the model.</p>
+                  </div>
+                </div>
+                <div class="demo-panel" id="panel-proof-no" role="tabpanel" aria-labelledby="tab-proof-no" hidden>
+                  <div class="tc-proof tc-proof--unverified">
+                    <div class="tc-proof__verdict">proof UNVERIFIED</div>
+                    <ul class="tc-proof__list">
+                      <li>changed src/routes/login.rs</li>
+                      <li class="fail">no command checked this change</li>
+                    </ul>
+                    <p class="tc-proof__advice">
+                      Nothing here has been checked. Run <code>truecode verify</code>, or use full access so the agent can
+                      run the tests itself.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <p class="demo-note">The same block closes a TUI session, a headless run and a desktop turn.</p>
+            </div>
+          </div>
+
+          <!-- 4. Permission modes -->
+          <div class="feature feature--flip">
+            <div class="feature-copy reveal">
+              <h3>Access is a dial, not a leap of faith.</h3>
+              <p>
+                Three permission modes, defaulting to the safe one. A tool the current mode does not allow is
+                never offered to the model at all — not hidden by a prompt, absent from its schema.
+              </p>
+              <ul class="feature-checks">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Mode is fixed for a session, so access cannot quietly widen halfway through a task.</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Headless <code>-p</code> runs stay read-only unless you opt in; <code>--yes</code> still refuses rule breaks.</li>
+              </ul>
+            </div>
+            <div class="feature-visual reveal" style="--d: 100ms">
+              <div class="demo-card" data-demo="modes">
+                <div class="mode-list" role="group" aria-label="Permission mode">
+                  <button class="mode-btn" type="button" data-mode="read-only" aria-pressed="true">
+                    <b>read-only</b><span>Inspects the project. Default.</span>
+                  </button>
+                  <button class="mode-btn" type="button" data-mode="write" aria-pressed="false">
+                    <b>write</b><span>Adds file edits, each with a diff.</span>
+                  </button>
+                  <button class="mode-btn" type="button" data-mode="full" aria-pressed="false">
+                    <b>full</b><span>Adds shell commands, each shown first.</span>
+                  </button>
+                </div>
+                <div class="mode-panel" data-mode-panel="read-only">
+                  <p>Only tools that cannot change your project are offered. URL fetches are still confirmed one by one.</p>
+                  <div class="chip-row" aria-label="Available tools in read-only mode">
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>read_file</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>list_dir</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>glob</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>grep</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>todo</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>skill</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>webfetch</span>
+                    <span class="tool-chip tool-chip--off">write_file</span>
+                    <span class="tool-chip tool-chip--off">patch</span>
+                    <span class="tool-chip tool-chip--off">multi_edit</span>
+                    <span class="tool-chip tool-chip--off">shell</span>
+                  </div>
+                </div>
+                <div class="mode-panel" data-mode-panel="write" hidden>
+                  <p>File creation and editing are added. Every change is previewed as a diff and waits for confirmation; shell stays out.</p>
+                  <div class="chip-row" aria-label="Available tools in write mode">
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>read_file</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>list_dir</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>glob</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>grep</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>todo</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>skill</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>webfetch</span>
+                    <span class="tool-chip tool-chip--new"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>write_file</span>
+                    <span class="tool-chip tool-chip--new"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>patch</span>
+                    <span class="tool-chip tool-chip--new"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>multi_edit</span>
+                    <span class="tool-chip tool-chip--off">shell</span>
+                  </div>
+                </div>
+                <div class="mode-panel" data-mode-panel="full" hidden>
+                  <p>Everything is available. Every write is still a diff and every command still waits — “full” means the model may ask, not that it may skip you.</p>
+                  <div class="chip-row" aria-label="Available tools in full mode">
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>read_file</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>list_dir</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>glob</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>grep</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>todo</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>skill</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>webfetch</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>write_file</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>patch</span>
+                    <span class="tool-chip"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>multi_edit</span>
+                    <span class="tool-chip tool-chip--new"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>shell</span>
+                  </div>
+                </div>
+                <p class="mode-blocked">Every tool is bounded to the project root. Results are capped at 32 kB with a visible truncation marker.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. Bento -->
+          <div class="bento-head reveal">
+            <h3>And the parts you'll reach for next.</h3>
+            <p>
+              The harness is bigger than one loop. Providers, themes, MCP, rules, skills, hooks, undo and a
+              learning mode all live in the same config and show up in the CLI, the TUI and the desktop app.
+            </p>
+          </div>
+
+          <div class="bento">
+            <article class="bento-tile bento-tile--wide reveal">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg>Ten providers, one harness.</h3>
+              <p>
+                Native protocols where they exist, one OpenAI-compatible client for the rest. Keys are read from
+                your environment or the OS keyring — never from a file true-code writes.
+              </p>
+              <div class="bento-visual">
+                <div class="chips">
+                  <span class="chip">Anthropic</span>
+                  <span class="chip">OpenAI</span>
+                  <span class="chip">Google Gemini</span>
+                  <span class="chip">DeepSeek</span>
+                  <span class="chip">OpenRouter</span>
+                  <span class="chip">Grok</span>
+                  <span class="chip chip--local">Ollama</span>
+                  <span class="chip chip--local">llama.cpp</span>
+                  <span class="chip chip--local">LM Studio</span>
+                  <span class="chip chip--custom">Custom endpoint</span>
+                </div>
+                <p class="tile-note">
+                  Local servers need no key. A custom endpoint speaks OpenAI, Anthropic or Google — with or without
+                  <code>/v1</code> in the base URL.
+                </p>
+              </div>
+            </article>
+
+            <article class="bento-tile bento-tile--wide reveal" style="--d: 70ms">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-palette"></use></svg>Twelve themes. Switch them right here.</h3>
+              <p>
+                The same palettes ship in the TUI, the desktop app and this page. Pick one and the whole site
+                repaints from the same tokens.
+              </p>
+              <div class="bento-visual">
+                <div class="theme-grid" role="group" aria-label="Preview a theme">
+                  <button class="theme-btn" type="button" data-theme-pick="midnight" aria-pressed="true"><span class="theme-sw" aria-hidden="true"><i style="background: #09090c"></i><i style="background: #38bdf8"></i><i style="background: #a78bfa"></i></span>midnight</button>
+                  <button class="theme-btn" type="button" data-theme-pick="aurora" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #0b1120"></i><i style="background: #2dd4bf"></i><i style="background: #818cf8"></i></span>aurora</button>
+                  <button class="theme-btn" type="button" data-theme-pick="sunset" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #120d0c"></i><i style="background: #fb923c"></i><i style="background: #f472b6"></i></span>sunset</button>
+                  <button class="theme-btn" type="button" data-theme-pick="forest" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #0a120e"></i><i style="background: #4ade80"></i><i style="background: #a3e635"></i></span>forest</button>
+                  <button class="theme-btn" type="button" data-theme-pick="ocean" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #071019"></i><i style="background: #22d3ee"></i><i style="background: #3b82f6"></i></span>ocean</button>
+                  <button class="theme-btn" type="button" data-theme-pick="candy" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #140b13"></i><i style="background: #f472b6"></i><i style="background: #c084fc"></i></span>candy</button>
+                  <button class="theme-btn" type="button" data-theme-pick="tokyo" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #16161e"></i><i style="background: #7aa2f7"></i><i style="background: #bb9af7"></i></span>tokyo</button>
+                  <button class="theme-btn" type="button" data-theme-pick="nord" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #242933"></i><i style="background: #88c0d0"></i><i style="background: #b48ead"></i></span>nord</button>
+                  <button class="theme-btn" type="button" data-theme-pick="gruvbox" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #282828"></i><i style="background: #fabd2f"></i><i style="background: #fe8019"></i></span>gruvbox</button>
+                  <button class="theme-btn" type="button" data-theme-pick="amber" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #0d0903"></i><i style="background: #ffb000"></i><i style="background: #ff8c00"></i></span>amber</button>
+                  <button class="theme-btn" type="button" data-theme-pick="matrix" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #020a06"></i><i style="background: #00ff9c"></i><i style="background: #22d3a7"></i></span>matrix</button>
+                  <button class="theme-btn" type="button" data-theme-pick="mono" aria-pressed="false"><span class="theme-sw" aria-hidden="true"><i style="background: #0b0b0d"></i><i style="background: #f4f4f5"></i><i style="background: #a1a1aa"></i></span>mono</button>
+                </div>
+                <p class="tile-note">Colours, border style, ASCII glyphs, bold, italic and the boot intro are editable in <code>Settings</code> — saved to your user config, never the project.</p>
+              </div>
+            </article>
+
+            <article class="bento-tile reveal">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"></use></svg>MCP, always confirmed.</h3>
+              <p>
+                Any Model Context Protocol server, namespaced <code>mcp__server__tool</code>. A server's read-only hint is
+                a hint, not a promise — every call waits for a human.
+              </p>
+              <div class="bento-visual">
+                <pre class="tile-code"><span class="c"># .truecode/mcp.toml</span>
+[servers.files]
+command = <span class="s">"npx"</span>
+args = [<span class="s">"-y"</span>, <span class="s">"@modelcontextprotocol/server-filesystem"</span>, <span class="s">"."</span>]</pre>
+              </div>
+            </article>
+
+            <article class="bento-tile reveal" style="--d: 60ms">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>Rules that get checked.</h3>
+              <p>
+                Write a constraint once. It is restated to the model on every request and verified against each
+                change before it applies. Reminders stay reminders — labelled as unchecked.
+              </p>
+              <div class="bento-visual">
+                <pre class="tile-code"><span class="c"># .truecode/constraints.toml</span>
+[[constraint]]
+description = <span class="s">"No unwrap() in production code"</span>
+forbid_added = <span class="s">'\\.unwrap\\('</span>
+in_files = [<span class="s">"**/src/**/*.rs"</span>]</pre>
+              </div>
+            </article>
+
+            <article class="bento-tile reveal" style="--d: 120ms">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-list-check"></use></svg>Skills and slash commands.</h3>
+              <p>
+                Longer instructions load only when the task matches. A Markdown file in <code>.truecode/commands/</code>
+                becomes a slash command — plain text, no shell.
+              </p>
+              <div class="bento-visual">
+                <pre class="tile-code">.truecode/
+  skills/release/<span class="k">SKILL.md</span>   <span class="c"># loads on demand</span>
+  commands/review.md  <span class="arrow">→</span> <span class="k">/review</span> <span class="c">[focus]</span>
+  TRUECODE.md         <span class="c"># always in context</span></pre>
+              </div>
+            </article>
+
+            <article class="bento-tile reveal">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-zap"></use></svg>Hooks with a veto.</h3>
+              <p>
+                Shell commands before a tool, after it, or at the end of a run. A pre-tool hook exiting <code>2</code> refuses
+                the call and tells the model why. Any other failure is reported but does not block.
+              </p>
+              <div class="bento-visual">
+                <pre class="tile-code"><span class="c"># .truecode/hooks.toml</span>
+[[hook]]
+event = <span class="s">"pre-tool"</span>
+matches = <span class="s">"write_file|patch"</span>
+command = <span class="s">"cargo fmt --check"</span></pre>
+              </div>
+            </article>
+
+            <article class="bento-tile reveal" style="--d: 60ms">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-undo"></use></svg>Undo that outlives the shell.</h3>
+              <p>
+                Every write is checkpointed before it lands. <code>/undo</code> or <code>truecode undo</code> steps back
+                through the newest session log — today or next week.
+              </p>
+              <div class="bento-visual">
+                <pre class="tile-code"><span class="c">$ truecode undo</span>
+restored src/routes/login.rs
+  <span class="c">from checkpoint before patch</span>
+  <span class="c">2 changes can still be taken back</span></pre>
+              </div>
+            </article>
+
+            <article class="bento-tile reveal" style="--d: 120ms">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-grad"></use></svg>Learn without the scoreboard.</h3>
+              <p>
+                Run <code>--learn</code> and true-code asks one question about the change it just made, then explains it
+                — right or wrong. No points, no streaks. <code>truecode learn</code> shows what to revisit.
+              </p>
+              <div class="bento-visual">
+                <div class="mini-q">
+                  <b>Why does the new layer run before the handler?</b>
+                  <span class="opt">A · It replaces the route table</span>
+                  <span class="opt is-ok">B · Layers wrap the route, outermost first</span>
+                  <span class="opt">C · The handler runs it itself</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="bento-tile bento-tile--wide reveal">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>Three surfaces, one config.</h3>
+              <p>
+                Headless CLI for scripts and CI, a full TUI for the terminal, a native Tauri window for review.
+                Same engine, same <code>.truecode/</code> files, same session log.
+              </p>
+              <div class="bento-visual">
+                <div class="surface-row"><code>truecode -p "explain this error"</code><span>one answer on stdout, pipeable, CI-friendly</span></div>
+                <div class="surface-row"><code>truecode</code><span>TUI: transcript, sidebar, diff approvals, themes, boot intro</span></div>
+                <div class="surface-row"><code>true-code desktop</code><span>Tauri app: chat, providers, doctor, sessions, file editors</span></div>
+              </div>
+            </article>
+
+            <article class="bento-tile bento-tile--wide reveal" style="--d: 70ms">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-file-text"></use></svg>A log you can audit.</h3>
+              <p>
+                The append-only session log in <code>.truecode/sessions/</code> records what ran, what you approved and
+                what can still be taken back. The desktop app lists every session with its timeline and undo.
+              </p>
+              <div class="bento-visual">
+                <div class="log-mini">
+                  <span><b>tool_called</b>patch · src/routes/login.rs</span>
+                  <span><b>approval_decided</b>patch · <span class="ok">approved by you</span></span>
+                  <span><b>checkpointed</b>src/routes/login.rs · backup saved first</span>
+                  <span><b>turn_completed</b>test · lint · $0.0042</span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ TRUST -->
+      <section class="section" id="trust" aria-labelledby="trust-title">
+        <div class="wrap">
+          <div class="trust-layout">
+            <div class="trust-statement reveal">
+              <h2 id="trust-title">Trust is designed in, not promised.</h2>
+              <p>
+                You are handing an agent your repository and your API key. That deserves more than a confident
+                README line. true-code is open source, keeps secrets out of your files, and states its limits
+                where you can read them.
+              </p>
+              <div class="repo-card">
+                <div class="repo-card-top">
+                  <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
+                  philppplik/true-code <span>public repository</span>
+                </div>
+                <div class="repo-pills">
+                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>MIT license</span>
+                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Rust 1.88+ · no unsafe</span>
+                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CI: Windows · macOS · Linux</span>
+                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CodeQL · RustSec · dependency review</span>
+                </div>
+                <div class="repo-links">
+                  <a href="https://github.com/philppplik/true-code" rel="noopener">Read the source <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
+                  <a href="https://github.com/philppplik/true-code/blob/main/SECURITY.md" rel="noopener">Security policy <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
+                  <a href="https://github.com/philppplik/true-code/releases/latest" rel="noopener">Releases <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
+                </div>
+              </div>
+            </div>
+
+            <div class="trust-side">
+              <div class="trust-list">
+                <div class="trust-item reveal">
+                  <span class="trust-icon"><svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg></span>
+                  <div>
+                    <h3>Open source, MIT, one engine.</h3>
+                    <p>
+                      The whole harness is readable and forkable. Architecture law #1: the engine never depends on
+                      the UI — everything the agent does is testable in CI and scriptable without a screen.
+                    </p>
+                  </div>
+                </div>
+                <div class="trust-item reveal" style="--d: 50ms">
+                  <span class="trust-icon"><svg class="icon" aria-hidden="true"><use href="#i-gauge"></use></svg></span>
+                  <div>
+                    <h3>Guard rails that stop with a reason.</h3>
+                    <p>
+                      Turn limit, session budget and loop detection halt the run and say why. No silent stops, and
+                      no green tick for work that was never checked.
+                    </p>
+                  </div>
+                </div>
+                <div class="trust-item reveal" style="--d: 100ms">
+                  <span class="trust-icon"><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg></span>
+                  <div>
+                    <h3>Your key stays yours.</h3>
+                    <p>
+                      Keys come from the environment or the OS keyring and are never written into a config file.
+                      <code>unsafe</code> code is forbidden across the workspace.
+                    </p>
+                  </div>
+                </div>
+                <div class="trust-item reveal" style="--d: 150ms">
+                  <span class="trust-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
+                  <div>
+                    <h3>Updates you can verify.</h3>
+                    <p>
+                      <code>truecode update --yes</code> checks the download against <code>SHA256SUMS.txt</code> and leaves
+                      your binary untouched on a mismatch. CLI release binaries carry GitHub build-provenance attestations.
+                    </p>
+                  </div>
+                </div>
+                <div class="trust-item reveal" style="--d: 200ms">
+                  <span class="trust-icon"><svg class="icon" aria-hidden="true"><use href="#i-file-text"></use></svg></span>
+                  <div>
+                    <h3>Auditable by design.</h3>
+                    <p>
+                      The append-only session log records every tool call, every approval decision and every
+                      checkpoint. You can reconstruct who allowed what — long after the session ended.
+                    </p>
+                  </div>
+                </div>
+                <div class="trust-item reveal" style="--d: 250ms">
+                  <span class="trust-icon"><svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg></span>
+                  <div>
+                    <h3>No telemetry. No account.</h3>
+                    <p>
+                      true-code has no analytics and no sign-in. This site loads no cookies, no trackers and no
+                      external fonts. Your code goes only to the provider endpoint you configure.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="limits reveal" style="--d: 120ms">
+                <h3><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>What it does not do</h3>
+                <ul>
+                  <li><b>It is not version control.</b> Undo restores checkpoints from the session log; it knows nothing about edits you made by hand afterwards and restoring one will overwrite them. Commit your work.</li>
+                  <li><b>It is not a container sandbox.</b> File tools are bounded to the project root, but shell in full mode runs with your privileges.</li>
+                  <li><b><code>--yes</code> is as dangerous as it sounds.</b> It approves everything in headless runs. It still refuses a change that breaks a project rule, but nothing else asks.</li>
+                  <li><b>The desktop builds are young.</b> Not code-signed on Windows, not notarized on macOS, and there is no winget, Homebrew or Microsoft Store package yet.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ COMPARISON -->
+      <section class="section" id="compare" aria-labelledby="compare-title">
+        <div class="wrap">
+          <div class="section-head reveal">
+            <h2 id="compare-title">How it stacks up.</h2>
+            <p>
+              A feature comparison, not a benchmark. Every agent here can write code. The differences are in what
+              it shows you while it does, who can audit it, and what you pay to keep it running.
+            </p>
+          </div>
+
+          <div class="compare-scroll reveal" tabindex="0" role="region" aria-label="Feature comparison of true-code, Claude Code, Codex CLI, Aider and Cursor. Scroll horizontally to see every column.">
+            <table class="compare-table">
+              <caption class="tc-sr-only">
+                Feature comparison of true-code, Claude Code, Codex CLI, Aider and Cursor, based on public documentation
+                as of December 2026.
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Capability</th>
+                  <th scope="col" class="col-true">
+                    <span class="plan-name"><b><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg>true-code</b><span>open source · MIT</span></span>
+                  </th>
+                  <th scope="col">
+                    <span class="plan-name"><b>Claude Code</b><span>proprietary</span></span>
+                  </th>
+                  <th scope="col">
+                    <span class="plan-name"><b>Codex CLI</b><span>Apache-2.0</span></span>
+                  </th>
+                  <th scope="col">
+                    <span class="plan-name"><b>Aider</b><span>Apache-2.0</span></span>
+                  </th>
+                  <th scope="col">
+                    <span class="plan-name"><b>Cursor</b><span>proprietary IDE</span></span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Open source</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">MIT, whole harness</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Proprietary</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Apache-2.0</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Apache-2.0</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Proprietary</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Terminal UI and headless mode</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">TUI and <code>truecode -p</code></span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Terminal and print mode</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Terminal TUI</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Terminal</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">IDE only</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Native desktop app</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Tauri 2, optional</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Inside Claude apps</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">IDE extension</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Terminal only</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">The editor itself</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Live cost per turn</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Every turn, in dollars</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Usage views</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Token usage</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Per-message cost</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Usage dashboard</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Hard session budget cap in the harness</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Stops the run at the limit</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Plan usage limits</span></td>
+                  <td><span class="mark mark--unknown"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg>Unknown</span><span class="cell-note">Not clear from public docs</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Context limit only</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Team / admin limits</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Diff before every write</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Enter never approves</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Permission prompts</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Approval modes</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Git diffs</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Review step</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Proof block with exit codes</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Observed, not self-reported</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Model summary</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Model summary</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Model summary</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">Model summary</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Project rules checked before each change</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note"><code>constraints.toml</code>, mechanically</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Instruction files and hooks</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">AGENTS.md guidance</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Conventions files</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Rules files</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">MCP tools always require confirmation</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">readOnlyHint ignored</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Permission rules and allowlists</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Approval modes</span></td>
+                  <td><span class="mark mark--unknown"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg>Unknown</span><span class="cell-note">Not stated in public docs</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Per-tool approvals</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Local models and custom endpoints</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Ollama, llama.cpp, LM Studio, custom</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Via cloud gateways or proxies</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">OSS models via Ollama</span></td>
+                  <td><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note">Wide provider list</span></td>
+                  <td><span class="mark mark--partial"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg>Partial</span><span class="cell-note">Some BYO-key models</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Comprehension / learning mode</th>
+                  <td class="col-true"><span class="mark mark--yes"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Yes</span><span class="cell-note"><code>--learn</code>, no scores</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">—</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">—</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">—</span></td>
+                  <td><span class="mark mark--no"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>No</span><span class="cell-note">—</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="compare-notes reveal">
+            <div class="compare-note">
+              <b>Pick true-code if…</b>
+              you want the bill and the evidence in the same place, in a terminal or a native window you own, with
+              no account and no telemetry in the loop.
+            </div>
+            <div class="compare-note">
+              <b>Pick Cursor if…</b>
+              you want a complete IDE with autocomplete, extensions and an integrated editor. That is a different
+              job, and it does it well.
+            </div>
+            <div class="compare-note">
+              <b>Pick a vendor's own agent if…</b>
+              you are already deep in that vendor's plan and want the tightest integration with its models and
+              billing.
+            </div>
+          </div>
+
+          <p class="footnote">
+            Based on public documentation as of December 2026. Competing products change quickly and features can
+            differ by plan. “Partial” means the capability exists with limits or in a different form; “Unknown”
+            means public docs were not clear enough to call it. No benchmarks were run. Spotted something out of
+            date? <a href="https://github.com/philppplik/true-code/issues" rel="noopener">Open an issue</a>.
           </p>
-        </details>
-        <details>
-          <summary>What do I need to start?</summary>
-          <p>
-            The one-line installer (or Rust 1.88+ to build from source) and an API key for a
-            hosted provider — Anthropic, OpenAI, Google, DeepSeek, OpenRouter or Grok — or a local
-            server such as Ollama, llama.cpp or LM Studio with no key. Keys go into your OS
-            keyring on first run, or into the standard environment variables.
-          </p>
-        </details>
-        <details>
-          <summary>What works today, and what is planned?</summary>
-          <p>
-            Working in v0.3.0: the agent loop with tools, diff preview and confirmation, budget
-            caps, live cost per turn, cache accounting, evidence blocks, MCP client, hooks, LEARN
-            mode, verified self-update, ten provider endpoints, twelve themes, a settings screen and
-            a boot intro. Not built yet: OS sandboxing and signed installers (SmartScreen may warn
-            on first run).
-          </p>
-        </details>
-        <details>
-          <summary>Is this website a running product?</summary>
-          <p>
-            No. This page explains the project. true-code runs locally on your machine; your code
-            and your keys never touch this site.
-          </p>
-        </details>
+        </div>
+      </section>
+
+      <!-- ============================================================ SECURITY -->
+      <section class="section" id="security" aria-labelledby="security-title">
+        <div class="wrap">
+          <div class="security-panel reveal">
+            <div class="security-layout">
+              <div class="security-copy">
+                <h2 id="security-title">Built so you don't have to take our word for it.</h2>
+                <p>
+                  Security in an agent is mostly about what it is allowed to touch and what it is required to show
+                  you first. Here is the model, in plain terms.
+                </p>
+                <p>
+                  Hardening is continuous. A CodeQL cleartext-logging alert on the CLI's auth output was fixed by
+                  removing API-key environment variable names from printed output, and open CodeQL alerts are kept
+                  at zero.
+                </p>
+                <div class="security-links">
+                  <a class="security-link" href="https://github.com/philppplik/true-code/blob/main/SECURITY.md" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>Security policy
+                    <span>SECURITY.md</span>
+                  </a>
+                  <a class="security-link" href="https://github.com/philppplik/true-code/security/advisories" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>Report a vulnerability
+                    <span>private advisory</span>
+                  </a>
+                  <a class="security-link" href="https://github.com/philppplik/true-code/actions" rel="noopener">
+                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CI, CodeQL and audit runs
+                    <span>Actions</span>
+                  </a>
+                </div>
+              </div>
+
+              <div>
+                <div class="security-grid">
+                  <div class="sec-card reveal">
+                    <div class="sec-card-head">
+                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg></span>
+                      <h3>Keys never touch disk</h3>
+                    </div>
+                    <p>
+                      Provider keys are read from the environment first, then the OS keyring. A committed config can
+                      name an environment variable; it never holds the secret.
+                    </p>
+                  </div>
+                  <div class="sec-card reveal" style="--d: 50ms">
+                    <div class="sec-card-head">
+                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg></span>
+                      <h3>Hard path boundary</h3>
+                    </div>
+                    <p>
+                      Every file tool resolves inside the project root. Path traversal is refused, and URL fetches
+                      reject local and private addresses.
+                    </p>
+                  </div>
+                  <div class="sec-card reveal" style="--d: 100ms">
+                    <div class="sec-card-head">
+                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg></span>
+                      <h3>Foreign tools are never trusted</h3>
+                    </div>
+                    <p>
+                      MCP servers are third-party code. Their <code>readOnlyHint</code> is ignored, namespaced tools
+                      cannot shadow built-ins, and every call waits for a human.
+                    </p>
+                  </div>
+                  <div class="sec-card reveal" style="--d: 150ms">
+                    <div class="sec-card-head">
+                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-zap"></use></svg></span>
+                      <h3>Hooks are visible and can refuse</h3>
+                    </div>
+                    <p>
+                      <code>truecode hooks</code> shows the shell commands your project will run before a session
+                      does. A pre-tool hook exiting <code>2</code> blocks the call with a reason.
+                    </p>
+                  </div>
+                  <div class="sec-card reveal" style="--d: 200ms">
+                    <div class="sec-card-head">
+                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
+                      <h3>Verified updates and builds</h3>
+                    </div>
+                    <p>
+                      Self-update compares SHA-256 against the release's <code>SHA256SUMS.txt</code> and deletes the
+                      download on a mismatch. CLI release binaries carry build-provenance attestations.
+                    </p>
+                  </div>
+                  <div class="sec-card reveal" style="--d: 250ms">
+                    <div class="sec-card-head">
+                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+                      <h3>Watched by CI</h3>
+                    </div>
+                    <p>
+                      CodeQL analysis for Rust on pushes, pull requests and a weekly schedule; dependency review on
+                      every PR; a RustSec advisory check; secret scanning and push protection; <code>unsafe</code>
+                      forbidden workspace-wide.
+                    </p>
+                  </div>
+                </div>
+                <div class="sec-log reveal">
+                  <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+                  <p>
+                    <b>Hardening log · December 2026.</b> CodeQL cleartext-logging alert fixed: the CLI no longer
+                    prints API-key environment variable names. Main is protected by required CI checks, review and no
+                    direct pushes.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ FAQ -->
+      <section class="section" id="faq" aria-labelledby="faq-title">
+        <div class="wrap">
+          <div class="section-head reveal">
+            <h2 id="faq-title">Questions worth asking.</h2>
+            <p>Straight answers about cost, data, platforms and what the tool actually is.</p>
+          </div>
+
+          <div class="faq-layout">
+            <div class="faq-list reveal">
+              <details class="faq-item" open>
+                <summary>
+                  Is true-code free?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    Yes. true-code is MIT-licensed and the whole harness is free to use, read and modify. You pay your
+                    model provider directly for tokens — or nothing at all if you run a local model.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  Does it send my code anywhere?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    Only to the provider endpoint you configure. true-code has no telemetry and no account, and this
+                    website has no cookies, trackers or external fonts. Sessions, checkpoints and rules stay under
+                    <code>.truecode/</code> in your project; keys stay in your OS keyring or environment.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  Can I use it with local models?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    Yes. Ollama, llama.cpp and LM Studio are first-class providers and need no key. Any other gateway
+                    that speaks the OpenAI, Anthropic or Google protocol works as a custom endpoint, with or without
+                    <code>/v1</code> in the base URL.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  Do I need an API key to try it?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    Only for hosted providers. A local server works keyless. For hosted models, store a key in the
+                    system keyring with <code>truecode auth login &lt;provider&gt;</code> or set the provider's
+                    environment variable; <code>truecode doctor</code> tells you what is still missing.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  Which systems does it run on?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    Windows, macOS and Linux. CI runs the full suite on all three, and releases ship CLI binaries for
+                    x64 and ARM64 on every platform. The desktop app is a Tauri 2 window (WebView2 on Windows,
+                    WebKitGTK 4.1 on Linux, WKWebView on macOS). It is not code-signed or notarized yet.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  Do I need the desktop app?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    No. The CLI and TUI are the full harness. The desktop app is a second interface over the same
+                    engine for reviewing diffs, browsing sessions, editing project files and managing providers with a
+                    mouse. All three share the same config and session logs.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  How does it differ from other terminal agents?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    The usual agent shows a transcript and says it is done. true-code adds three things on top: live
+                    cost per turn with a hard session budget, a proof block built from observed exit codes instead of
+                    self-reporting, and a comprehension check that asks you one question about the change. The
+                    <a href="#compare">comparison table</a> goes into detail.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  How do I undo a change?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    Run <code>truecode undo</code> from a fresh shell, or <code>/undo</code> in the TUI. Each write is
+                    checkpointed before it lands and the newest session log is read, so undo works long after the
+                    session ended; run it again to step further back. It is not version control — commit as usual.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  What does <code>--learn</code> do?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    After a change, true-code asks one question about that change and then explains the answer,
+                    whether you got it right or not. No score, no streak, no badges. <code>truecode learn</code> shows
+                    what you have been asked and what is worth revisiting.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  Where does it keep its files?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    In <code>.truecode/</code> inside your project: sessions and undo backups, rules, themes, skills,
+                    commands and MCP config. User-wide settings — theme, colours, boot intro — live in your OS config
+                    directory, never in the repository.
+                  </p>
+                </div>
+              </details>
+            </div>
+
+            <aside class="faq-aside reveal" style="--d: 100ms" aria-label="More help">
+              <h3>Still deciding?</h3>
+              <p>Skim the source, or read how to set up a provider and a first session.</p>
+              <a class="tc-btn tc-btn--primary" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">
+                <svg class="icon" aria-hidden="true"><use href="#i-file-text"></use></svg>Install guide
+              </a>
+              <a class="tc-btn tc-btn--secondary" href="https://github.com/philppplik/true-code#readme" rel="noopener">
+                <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>README on GitHub
+              </a>
+              <a class="tc-btn tc-btn--ghost" href="https://github.com/philppplik/true-code/issues" rel="noopener">
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>Ask a question
+              </a>
+            </aside>
+          </div>
+        </div>
       </section>
     </main>
-    <script type="application/ld+json">
-    {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "true-code",
-      "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux",
-      "softwareVersion": "0.3.0",
-      "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
-      "license": "https://opensource.org/licenses/MIT",
-      "codeRepository": "https://github.com/philppplik/true-code", "url": "https://trc.philipp-paulik.de/",
-      "author": {"@id": "https://philipp-paulik.de/#person"}}
-    </script>
-    <footer class="wrap">
-      <span>A project by <a href="./entwickler/philipp-paulik/">Philipp Paulik</a> · Open Source · MIT</span>
-      <div class="links">
-        <a href="impressum">Impressum</a
-        ><a href="datenschutz">Datenschutz</a
-        ><a href="https://hob.philipp-paulik.de/">Daily Hob</a
-        ><a href="https://kifachblatt.de/">KI Fachblatt</a>
+
+    <!-- ============================================================ FOOTER -->
+    <footer class="site-footer">
+      <div class="footer-glow" aria-hidden="true"></div>
+      <div class="wrap footer-inner">
+        <div class="footer-cta reveal">
+          <div>
+            <h2>Your next change can come <em>with a receipt.</em></h2>
+            <p>Open source, MIT licensed, no account. Install the CLI in one line or take the desktop app for your platform.</p>
+          </div>
+          <div class="footer-cta-actions">
+            <a class="tc-btn tc-btn--primary btn-xl" href="#install">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>Download
+            </a>
+            <a class="tc-btn tc-btn--outline btn-xl" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">
+              Read the docs
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+            </a>
+          </div>
+        </div>
+
+        <div class="footer-brand" aria-hidden="true">
+          <img src="assets/logo-gradient.svg" alt="" width="46" height="46" loading="lazy" />
+          <span class="footer-brand-name">true<span>-</span>code</span>
+          <span class="footer-brand-tag">an agentic coding harness that shows you what it did — and what it cost.</span>
+        </div>
+
+        <div class="footer-grid">
+          <div class="footer-col">
+            <h3>Product</h3>
+            <ul>
+              <li><a href="#features">Features</a></li>
+              <li><a href="#trust">Trust and honest limits</a></li>
+              <li><a href="#compare">Comparison</a></li>
+              <li><a href="#security">Security model</a></li>
+              <li><a href="#faq">FAQ</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h3>Download &amp; install</h3>
+            <ul>
+              <li><a href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-windows-x64-setup.exe" rel="noopener">Desktop for Windows (.exe)</a></li>
+              <li><a href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-macos-arm64.dmg" rel="noopener">Desktop for macOS (.dmg)</a></li>
+              <li><a href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-linux-x64.AppImage" rel="noopener">Desktop for Linux (.AppImage)</a></li>
+              <li><a href="https://github.com/philppplik/true-code/releases/latest" rel="noopener">All releases and checksums</a></li>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">Install guide</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h3>Project</h3>
+            <ul>
+              <li><a href="https://github.com/philppplik/true-code" rel="noopener">GitHub repository <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a></li>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/README.md" rel="noopener">README</a></li>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/CHANGELOG.md" rel="noopener">Changelog</a></li>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/design/index.html" rel="noopener">Design system docs</a></li>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/docs/UX-AUDIT-2026-12.md" rel="noopener">UX audit</a></li>
+              <li><a href="entwickler/philipp-paulik/">About the developer</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h3>Legal &amp; security</h3>
+            <ul>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/SECURITY.md" rel="noopener">Security policy</a></li>
+              <li><a href="https://github.com/philppplik/true-code/security/advisories" rel="noopener">Security advisories</a></li>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/THIRD-PARTY-NOTICES.md" rel="noopener">Third-party notices</a></li>
+              <li><a href="https://github.com/philppplik/true-code/blob/main/LICENSE" rel="noopener">License (MIT)</a></li>
+              <li><a href="impressum.html">Impressum</a></li>
+              <li><a href="datenschutz.html">Datenschutz</a></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="footer-bottom">
+          <p>© 2026 Philipp Paulik · MIT licensed · Built in Rust · No cookies, no trackers, no external fonts.</p>
+          <div class="footer-bottom-links">
+            <a href="entwickler/philipp-paulik/">Developer</a>
+            <a href="impressum.html">Impressum</a>
+            <a href="datenschutz.html">Datenschutz</a>
+            <a href="#top">Back to top ↑</a>
+          </div>
+        </div>
       </div>
     </footer>
+
+    <div class="tc-sr-only" id="copyStatus" role="status" aria-live="polite"></div>
+
+    <script src="assets/site.js" defer></script>
   </body>
 </html>

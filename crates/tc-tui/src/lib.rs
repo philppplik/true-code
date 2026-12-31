@@ -15,13 +15,14 @@ pub mod setup;
 pub mod theme;
 mod ui;
 
+use std::fmt::Write as _;
 use std::io::{Stdout, stdout};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEvent,
-    KeyEventKind, KeyModifiers,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -67,6 +68,9 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 /// Lines moved by one page-scroll key press.
 const PAGE_SCROLL: u16 = 10;
 
+/// Starter content for `/init`: every rule is commented out on purpose.
+const STARTER_RULES: &str = "# Project rules for true-code. Uncomment and edit what you need.\n# See docs/RULES.md for every check.\n\n[forbid]\n# paths = [\"secrets/**\", \".env\"]\n# commands = [\"rm -rf\\ *\", \"git\\ push\\ --force\\ *\"]\n\n[require]\n# tests = true      # run verification after a change\n";
+
 /// Creates the approver the TUI answers, together with its request channel.
 ///
 /// Returned as a pair because the agent is constructed before the event loop
@@ -78,6 +82,7 @@ pub fn approver() -> (Arc<TuiApprover>, mpsc::Receiver<ApprovalMessage>) {
 }
 
 /// Runs the interactive TUI until the user quits.
+#[allow(clippy::too_many_lines)]
 pub async fn run(
     agent: Agent,
     config: &Config,
@@ -98,6 +103,7 @@ pub async fn run(
     app.cwd = cwd.to_path_buf();
     app.theme_config = config.theme.clone();
     app.boot_config = config.boot.clone();
+    app.effort = config.effort;
     let _ = theme::apply(&app.theme_config, &app.cwd);
 
     let agent = Arc::new(Mutex::new(agent));
@@ -173,6 +179,32 @@ pub async fn run(
                     Event::Paste(text) => {
                         for ch in text.chars().filter(|ch| !ch.is_control()) {
                             app.insert_char(ch);
+                        }
+                    }
+                    // Mouse wheel scrolls whatever is in front of the user:
+                    // the transcript, a proposed diff, or the About screen.
+                    Event::Mouse(mouse) => {
+                        const WHEEL: u16 = 3;
+                        match mouse.kind {
+                            MouseEventKind::ScrollUp => {
+                                if answer.is_some() {
+                                    app.scroll_pending_up(WHEEL);
+                                } else if app.about.is_some() {
+                                    app.about_scroll_up(WHEEL);
+                                } else if app.settings.is_none() && app.question.is_none() {
+                                    app.scroll_up(WHEEL);
+                                }
+                            }
+                            MouseEventKind::ScrollDown => {
+                                if answer.is_some() {
+                                    app.scroll_pending_down(WHEEL);
+                                } else if app.about.is_some() {
+                                    app.about_scroll_down(WHEEL);
+                                } else if app.settings.is_none() && app.question.is_none() {
+                                    app.scroll_down(WHEEL);
+                                }
+                            }
+                            _ => continue,
                         }
                     }
                     Event::Resize(_, _) => {}
@@ -401,6 +433,7 @@ fn handle_key(
     config: &Config,
 ) {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
 
     match key.code {
         KeyCode::Char('c' | 'd') if ctrl => app.should_quit = true,
@@ -438,20 +471,208 @@ fn handle_key(
             Some(Submission::About) => app.open_about(),
             Some(Submission::Settings) => app.open_settings(),
             Some(Submission::Theme(request)) => switch_theme(request.as_deref(), app, config),
+            Some(Submission::New) => {
+                app.clear_transcript();
+                app.note("Started a new conversation.");
+                let agent = agent.clone();
+                tokio::spawn(async move {
+                    agent.lock().await.reset_conversation();
+                });
+            }
+            Some(Submission::Clear) => app.clear_transcript(),
+            Some(Submission::Status) => app.note(status_text(app)),
+            Some(Submission::Effort(request)) => {
+                set_effort(request.as_deref(), app, agent);
+            }
+            Some(Submission::Export) => app.note(export_transcript(app)),
+            Some(Submission::Init) => app.note(write_starter_rules(&app.cwd)),
+            Some(Submission::Sessions) => app.note(list_sessions(&app.cwd)),
+            Some(Submission::Logs) => app.note(recent_errors()),
+            Some(Submission::Quit) => app.should_quit = true,
             None => {}
         },
 
+        // Keys with Ctrl/Shift come first: a plain arrow key or a printable
+        // character must never steal their meaning.
+        KeyCode::Up if shift => app.scroll_up(1),
+        KeyCode::Down if shift => app.scroll_down(1),
+        KeyCode::Up => app.history_prev(),
+        KeyCode::Down => app.history_next(),
+        KeyCode::Left if ctrl && shift => app.select_word_left(),
+        KeyCode::Right if ctrl && shift => app.select_word_right(),
+        KeyCode::Left if shift => app.select_left(),
+        KeyCode::Right if shift => app.select_right(),
+        KeyCode::Left if ctrl => app.cursor_word_left(),
+        KeyCode::Right if ctrl => app.cursor_word_right(),
+        KeyCode::Left => app.cursor_left(),
+        KeyCode::Right => app.cursor_right(),
+        KeyCode::Home => app.cursor_home(),
+        KeyCode::End => app.cursor_end(),
+        KeyCode::Delete => app.delete_forward(),
+        KeyCode::Char('a') if ctrl => app.select_all(),
+        KeyCode::Char('e') if ctrl => app.cursor_end(),
+        KeyCode::Char('k') if ctrl => app.kill_to_end(),
+        KeyCode::Char('u') if ctrl => app.kill_to_start(),
+        KeyCode::Char('w') if ctrl => app.delete_word_back(),
         KeyCode::Tab => {
             app.complete_slash();
         }
         KeyCode::Backspace => app.backspace(),
-        KeyCode::Left => app.cursor_left(),
-        KeyCode::Right => app.cursor_right(),
         KeyCode::PageUp => app.scroll_up(PAGE_SCROLL),
         KeyCode::PageDown => app.scroll_down(PAGE_SCROLL),
         KeyCode::Char(ch) if !ctrl => app.insert_char(ch),
         _ => {}
     }
+}
+
+/// One-line summary for `/status`.
+fn status_text(app: &App) -> String {
+    format!(
+        "Model:    {}\nMode:     {:?}\nEffort:   {}\nProject:  {}\nContext:  {:>3.0}% of {} tokens\nSpent:    ${:.4} of ${:.2} budget\nRules:    {}\nHistory:  {}",
+        app.model,
+        app.mode,
+        app.effort.label(),
+        app.cwd.display(),
+        app.context_fill() * 100.0,
+        app.context_window,
+        app.cost.usd,
+        app.budget.session_limit_usd,
+        app.rules,
+        app.history.len(),
+    )
+}
+
+/// Handles `/effort`: shows the level, or changes it and saves the choice.
+///
+/// Saved to the user config on purpose: how much reasoning you want is a
+/// preference that should hold across sessions without a flag every launch.
+fn set_effort(request: Option<&str>, app: &mut App, agent: &Arc<Mutex<Agent>>) {
+    let levels =
+        tc_config::Effort::ALL.iter().map(|level| level.label()).collect::<Vec<_>>().join(", ");
+    let Some(raw) = request else {
+        app.note(format!(
+            "Reasoning effort: {}\nLevels: {levels}\n\nChange with `/effort <level>`. It is saved in your user config and sent to the model on every turn.",
+            app.effort.label()
+        ));
+        return;
+    };
+    let Some(level) = tc_config::Effort::parse(raw) else {
+        app.note(format!("Unknown effort `{raw}`. Use one of: {levels}."));
+        return;
+    };
+    app.effort = level;
+    let saved = Config { effort: level, ..Config::default() }.save_effort();
+    let notice = match saved {
+        Ok(_) => format!("Reasoning effort set to {} and saved.", level.label()),
+        Err(err) => format!(
+            "Reasoning effort set to {} for this session (could not save: {err}).",
+            level.label()
+        ),
+    };
+    app.note(notice);
+    let agent = agent.clone();
+    tokio::spawn(async move {
+        agent.lock().await.set_effort(level);
+    });
+}
+
+/// Writes the visible transcript to a markdown file and reports the path.
+fn export_transcript(app: &App) -> String {
+    let dir = app.cwd.join(tc_config::PROJECT_DIR).join("exports");
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        return format!("Could not create {}: {err}", dir.display());
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let path = dir.join(format!("session-{stamp}.md"));
+    let mut out = format!(
+        "# true-code transcript\n\n- Model: {}\n- Effort: {}\n- Mode: {:?}\n\n",
+        app.model,
+        app.effort.label(),
+        app.mode
+    );
+    for entry in &app.entries {
+        match entry {
+            crate::app::Entry::User(text) => {
+                let _ = writeln!(out, "## You\n\n{text}\n");
+            }
+            crate::app::Entry::Assistant(text) => {
+                let _ = writeln!(out, "## true-code\n\n{text}\n");
+            }
+            crate::app::Entry::Tool { tool, summary, state } => {
+                let _ = writeln!(out, "- tool `{tool}` ({state:?}): {summary}");
+            }
+            crate::app::Entry::Proof(proof) => {
+                let _ = writeln!(out, "- proof: {}", proof.verdict().label());
+            }
+        }
+    }
+    match std::fs::write(&path, out) {
+        Ok(()) => format!("Transcript written to {}", path.display()),
+        Err(err) => format!("Could not write {}: {err}", path.display()),
+    }
+}
+
+/// Writes a small starter rules file when the project has none.
+fn write_starter_rules(cwd: &std::path::Path) -> String {
+    let path = cwd.join(tc_config::PROJECT_DIR).join("constraints.toml");
+    if path.exists() {
+        return format!("{} already exists. Edit it rather than overwriting it.", path.display());
+    }
+    if let Some(parent) = path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        return format!("Could not create {}: {err}", parent.display());
+    }
+    match std::fs::write(&path, STARTER_RULES) {
+        Ok(()) => format!(
+            "Wrote {}.\nUncomment the rules you mean, then run `truecode constraints` to check them.",
+            path.display()
+        ),
+        Err(err) => format!("Could not write {}: {err}", path.display()),
+    }
+}
+
+/// Lists the saved sessions for this project, newest first.
+fn list_sessions(cwd: &std::path::Path) -> String {
+    let dir = cwd.join(tc_config::PROJECT_DIR).join("sessions");
+    let Ok(read) = std::fs::read_dir(&dir) else {
+        return format!("No sessions yet in {}.", dir.display());
+    };
+    let mut files: Vec<(std::time::SystemTime, String, u64)> = read
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .map(|entry| {
+            let modified =
+                entry.metadata().and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            let size = entry.metadata().map_or(0, |meta| meta.len());
+            (modified, entry.file_name().to_string_lossy().into_owned(), size)
+        })
+        .collect();
+    if files.is_empty() {
+        return format!("No sessions yet in {}.", dir.display());
+    }
+    files.sort_by_key(|file| std::cmp::Reverse(file.0));
+    let lines: Vec<String> =
+        files.iter().take(12).map(|(_, name, size)| format!("  {name}  ({size} bytes)")).collect();
+    format!("Sessions in {} ({}):\n{}", dir.display(), files.len(), lines.join("\n"))
+}
+
+/// Shows the newest recorded errors, or says there are none.
+fn recent_errors() -> String {
+    let entries = tc_config::errorlog::recent(8);
+    if entries.is_empty() {
+        return "No errors recorded. The error log is empty.".to_owned();
+    }
+    let mut out =
+        format!("Newest recorded errors ({} shown). Full log: `truecode logs`:\n", entries.len());
+    for entry in entries {
+        let first = entry.message.lines().next().unwrap_or("");
+        let short: String = first.chars().take(160).collect();
+        let _ = write!(out, "\n  {}  [{}] {short}", entry.at, entry.scope);
+    }
+    out
 }
 
 /// Undoes the last change and reports the outcome.
@@ -610,7 +831,7 @@ impl TerminalGuard {
         }));
 
         enable_raw_mode()?;
-        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, EnableMouseCapture)?;
         Ok(Self { inner: Terminal::new(CrosstermBackend::new(stdout()))? })
     }
 }
@@ -628,5 +849,5 @@ impl Drop for TerminalGuard {
 /// the original problem.
 fn restore() {
     let _ = disable_raw_mode();
-    let _ = execute!(stdout(), LeaveAlternateScreen, DisableBracketedPaste);
+    let _ = execute!(stdout(), LeaveAlternateScreen, DisableBracketedPaste, DisableMouseCapture);
 }

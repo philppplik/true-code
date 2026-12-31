@@ -305,6 +305,8 @@ pub struct Agent {
     history: Vec<Message>,
     /// Running session total.
     spent: Cost,
+    /// Reasoning / effort level sent with every request this session.
+    effort: tc_config::Effort,
     log: SessionLog,
 }
 
@@ -402,6 +404,7 @@ impl Agent {
             profile,
             history: Vec::new(),
             spent: Cost::default(),
+            effort: config.effort,
             log,
         };
 
@@ -422,6 +425,26 @@ impl Agent {
     #[must_use]
     pub fn model_id(&self) -> &str {
         self.provider.id()
+    }
+
+    /// The reasoning effort used for the next request.
+    #[must_use]
+    pub const fn effort(&self) -> tc_config::Effort {
+        self.effort
+    }
+
+    /// Changes the reasoning effort. Takes effect on the next request.
+    pub fn set_effort(&mut self, effort: tc_config::Effort) {
+        self.effort = effort;
+    }
+
+    /// Clears the conversation so the next prompt starts a new session.
+    ///
+    /// The append-only log stays: past sessions are history, not scratch space.
+    pub fn reset_conversation(&mut self) {
+        self.history.clear();
+        self.proof = Proof::default();
+        self.approved_tools.clear();
     }
 
     /// Switches to a different model, keeping the conversation.
@@ -490,6 +513,11 @@ impl Agent {
                 Ok(outcome) => outcome,
                 Err(message) => {
                     self.log.append(EventKind::Error { message: message.clone() });
+                    tc_config::errorlog::record(
+                        "agent",
+                        &message,
+                        serde_json::json!({ "model": self.model_id(), "effort": self.effort.label() }),
+                    );
                     if !self.proof.is_empty() {
                         send(events, AgentEvent::Proven { proof: self.proof.clone() }).await;
                     }
@@ -655,7 +683,8 @@ impl Agent {
     /// Streams a single model turn and collects what it produced.
     async fn one_turn(&mut self, events: &mpsc::Sender<AgentEvent>) -> Result<Turn, String> {
         let request = Request::new(Some(self.system_prompt.clone()), self.history.clone())
-            .with_tools(self.schemas.clone());
+            .with_tools(self.schemas.clone())
+            .with_effort(self.effort);
 
         let mut stream = self.provider.stream(request).await.map_err(|err| err.explain())?;
 

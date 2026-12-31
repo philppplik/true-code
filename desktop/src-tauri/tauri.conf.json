@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "true-code",
+  "version": "0.4.0",
+  "identifier": "de.philipppaulik.truecode",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "true-code",
+        "width": 1440,
+        "height": 920,
+        "minWidth": 1060,
+        "minHeight": 680,
+        "resizable": true,
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#09090c"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "An agentic coding harness that shows what it did and what it cost",
+    "longDescription": "true-code desktop: chat with an agent that reads your project, previews every diff, confirms every command, tracks cost per turn, proves what it verified, and shares themes and settings with the CLI and TUI.",
+    "copyright": "© 2026 Philipp Paulik. MIT licensed.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    }
+  }
+}
