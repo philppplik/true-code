@@ -12,7 +12,7 @@
 
 pub mod app;
 pub mod setup;
-mod theme;
+pub mod theme;
 mod ui;
 
 use std::io::{Stdout, stdout};
@@ -84,6 +84,7 @@ pub async fn run(
     mode: PermissionMode,
     mut approvals: mpsc::Receiver<ApprovalMessage>,
     commands: Vec<tc_agent::UserCommand>,
+    cwd: &std::path::Path,
 ) -> anyhow::Result<()> {
     let mut app = App::new(
         agent.model_id().to_owned(),
@@ -94,9 +95,17 @@ pub async fn run(
         agent.rule_count(),
     );
     app.commands = commands;
+    app.cwd = cwd.to_path_buf();
+    app.theme_config = config.theme.clone();
+    app.boot_config = config.boot.clone();
+    let _ = theme::apply(&app.theme_config, &app.cwd);
 
     let agent = Arc::new(Mutex::new(agent));
     let mut terminal = TerminalGuard::enter()?;
+
+    if config.boot.enabled && config.boot.animation_label() != "none" {
+        run_boot(&mut terminal, config).await;
+    }
 
     let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
     let mut run: Option<tokio::task::JoinHandle<()>> = None;
@@ -139,6 +148,9 @@ pub async fn run(
                     // While a change is on screen it owns the keyboard. Typing a
                     // prompt into a confirmation is how people approve things
                     // they never read.
+                    Event::Key(key) if key.kind == KeyEventKind::Press && app.settings.is_some() => {
+                        handle_settings_key(key, &mut app);
+                    }
                     Event::Key(key) if key.kind == KeyEventKind::Press && app.about.is_some() => {
                         handle_about_key(key, &mut app);
                     }
@@ -179,6 +191,99 @@ pub async fn run(
         handle.abort();
     }
     Ok(())
+}
+
+/// Plays the boot intro until it finishes, or until a key skips it.
+async fn run_boot(terminal: &mut TerminalGuard, config: &Config) {
+    let duration = Duration::from_millis(config.boot.duration_ms.clamp(200, 10_000));
+    let animation = config.boot.animation_label().to_owned();
+    let started = tokio::time::Instant::now();
+    let mut keys = EventStream::new();
+    let mut ticks = tokio::time::interval(Duration::from_millis(16));
+
+    loop {
+        let progress = (started.elapsed().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+        if terminal.inner.draw(|frame| crate::ui::draw_boot(frame, progress, &animation)).is_err() {
+            break;
+        }
+        if progress >= 1.0 {
+            break;
+        }
+        tokio::select! {
+            _ = ticks.tick() => {}
+            Some(Ok(_)) = keys.next() => {
+                if config.boot.skip_on_key {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Interprets a key press while the settings screen is open.
+///
+/// The preview is applied on every key; committed changes are written to the
+/// user config, never to the repository, so switching a colour never dirties a
+/// working tree.
+fn handle_settings_key(key: KeyEvent, app: &mut App) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
+        app.should_quit = true;
+        return;
+    }
+
+    let editing = app.settings.as_ref().is_some_and(|state| state.editing.is_some());
+
+    if editing {
+        match key.code {
+            KeyCode::Esc => {
+                app.settings_back();
+            }
+            KeyCode::Enter => {
+                app.settings_activate();
+            }
+            KeyCode::Backspace => app.settings_backspace(),
+            KeyCode::Char(ch) if ch.is_ascii_hexdigit() || ch == '#' => app.settings_edit_char(ch),
+            _ => {}
+        }
+    } else {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                app.close_settings();
+            }
+            KeyCode::Left | KeyCode::Char('h') => app.settings_prev_tab(),
+            KeyCode::Right | KeyCode::Char('l') => app.settings_next_tab(),
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.settings_move(-1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                app.settings_move(1);
+            }
+            KeyCode::Char(ch @ '1'..='4') => {
+                if let Some(digit) = ch.to_digit(10) {
+                    app.settings_tab(digit as usize - 1);
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                app.settings_activate();
+            }
+            KeyCode::Char('r' | 'R') => {
+                app.settings_reset_overrides();
+            }
+            _ => {}
+        }
+    }
+
+    let preview = app.settings_preview();
+    let _ = theme::apply(&preview, &app.cwd);
+    if let Some((theme_config, boot_config)) = app.take_settings_persist() {
+        let saved = Config { theme: theme_config, boot: boot_config, ..Config::default() };
+        let theme_result = saved.save_theme();
+        let boot_result = saved.save_boot();
+        if let Err(err) = theme_result.and(boot_result) {
+            app.note(format!("Settings applied, but could not be saved: {err}"));
+        }
+    }
 }
 
 /// Interprets a key press while the About screen is open.
@@ -331,6 +436,8 @@ fn handle_key(
                 tokio::spawn(compact(agent.clone(), tx.clone()));
             }
             Some(Submission::About) => app.open_about(),
+            Some(Submission::Settings) => app.open_settings(),
+            Some(Submission::Theme(request)) => switch_theme(request.as_deref(), app, config),
             None => {}
         },
 
@@ -356,6 +463,43 @@ async fn undo(agent: Arc<Mutex<Agent>>, tx: mpsc::Sender<AgentEvent>) {
         Err(err) => err.to_string(),
     };
     let _ = tx.send(AgentEvent::Notice { text }).await;
+}
+
+/// Handles `/theme`.
+///
+/// Lists the available themes, or switches to one by name and saves the choice
+/// to the user config. Unknown names are refused with the list rather than
+/// silently falling back, because a typo should be visible.
+fn switch_theme(request: Option<&str>, app: &mut App, config: &Config) {
+    let themes = tc_config::theme::list_themes(&app.cwd);
+    let names: Vec<&str> = themes.iter().map(|entry| entry.name.as_str()).collect();
+
+    let Some(wanted) = request else {
+        app.note(format!(
+            "Theme: {}\nAvailable: {}\n\nSwitch with `/theme <name>` or open `/settings` to preview them live.",
+            app.theme_config.name,
+            names.join(", ")
+        ));
+        return;
+    };
+
+    if themes.iter().any(|entry| entry.name == wanted) {
+        wanted.clone_into(&mut app.theme_config.name);
+        let _ = theme::apply(&app.theme_config, &app.cwd);
+        let saved = Config {
+            theme: app.theme_config.clone(),
+            boot: app.boot_config.clone(),
+            ..config.clone()
+        };
+        let result = saved.save_theme();
+        let notice = match result {
+            Ok(_) => format!("Theme set to {wanted} and saved."),
+            Err(err) => format!("Theme set to {wanted} for this session (could not save: {err})."),
+        };
+        app.note(notice);
+    } else {
+        app.note(format!("No theme named `{wanted}`. Available: {}", names.join(", ")));
+    }
 }
 
 /// Handles `/model`.

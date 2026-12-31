@@ -81,6 +81,67 @@ fn per_mtok(model: &serde_json::Value, field: &str) -> String {
     }
 }
 
+/// Prints the models an OpenAI-compatible server lists at `/v1/models`.
+///
+/// Works for Ollama, llama.cpp, LM Studio and a custom endpoint. Returns `false`
+/// when the server cannot be reached or does not answer in the expected shape,
+/// so the caller can fall back to a clear message instead of failing the
+/// `models` command on an offline machine.
+pub fn print_openai_models(
+    base_url: &str,
+    api_key: &str,
+    filter: Option<&str>,
+) -> anyhow::Result<bool> {
+    let base = base_url.trim_end_matches('/');
+    let url =
+        if base.ends_with("/v1") { format!("{base}/models") } else { format!("{base}/v1/models") };
+
+    let mut request = client()?.get(url).header("Accept", "application/json");
+    if !api_key.trim().is_empty() {
+        request = request.bearer_auth(api_key);
+    }
+    let Ok(response) = request.send() else {
+        return Ok(false);
+    };
+    if !response.status().is_success() {
+        return Ok(false);
+    }
+    let Ok(body) = response.json::<serde_json::Value>() else {
+        return Ok(false);
+    };
+    let Some(models) = body.get("data").and_then(serde_json::Value::as_array) else {
+        return Ok(false);
+    };
+
+    let needle = filter.map(str::to_lowercase);
+    let mut shown = 0usize;
+    println!("{:<52} OWNED BY", "MODEL");
+    for model in models {
+        let Some(id) = model.get("id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if let Some(needle) = &needle
+            && !id.to_lowercase().contains(needle)
+        {
+            continue;
+        }
+        let owner = model.get("owned_by").and_then(serde_json::Value::as_str).unwrap_or("—");
+        println!("{id:<52} {owner}");
+        shown += 1;
+    }
+
+    if shown == 0 {
+        match filter {
+            Some(filter) => println!("\nNothing matches `{filter}`."),
+            None => println!("\nThe server returned no models."),
+        }
+    } else {
+        println!("\n{shown} of {} model(s). Use one with:", models.len());
+        println!("  truecode --model <id>");
+    }
+    Ok(true)
+}
+
 /// Builds the HTTP client.
 fn client() -> anyhow::Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder().timeout(TIMEOUT).user_agent(USER_AGENT).build()?)

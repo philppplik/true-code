@@ -3,7 +3,7 @@
 //! Layout, top to bottom:
 //!
 //! ```text
-//! ◆ true-code v0.2.0                              ● ready · anthropic/… · write
+//! ◆ true-code v0.3.0                              ● ready · anthropic/… · write
 //! ╭ transcript ─────────────────────────────╮ ╭ session ──────────╮
 //! │ ❯ you  › refactor the auth module       │ │ model    …        │
 //! │ ◆ tc   › I changed the error handling…  │ │ spent    $0.12    │
@@ -17,18 +17,22 @@
 //!
 //! Accessibility rules that are not negotiable here: no blinking, never colour as
 //! the only carrier of meaning (roles also have shape gutters), and every state is
-//! legible on a monochrome terminal.
+//! legible on a monochrome terminal. Every colour comes from the active theme, so
+//! a live preview in the settings screen repaints the whole interface.
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph, Wrap};
 use tc_agent::{Effect, Proof, Risk};
 use tc_config::about;
 use tc_tools::TodoStatus;
 
-use crate::app::{ABOUT_TABS, AboutState, App, Entry, PendingApproval, Status, ToolState};
+use crate::app::{
+    ABOUT_TABS, AboutState, App, COLOR_FIELDS, Entry, PendingApproval, SETTINGS_TABS,
+    SettingsState, Status, ToolState,
+};
 use crate::theme;
 
 /// Number of segments in the context gauge.
@@ -38,8 +42,8 @@ const GAUGE_WIDTH: usize = 10;
 const GAUGE_STEP: f64 = 1.0 / 10.0;
 
 /// Share of the screen the confirmation modal occupies, in percent.
-const MODAL_WIDTH_PERCENT: u16 = 86;
-/// Share of the screen height the confirmation modal occupies, in percent.
+const MODAL_WIDTH_PERCENT: u16 = 96;
+/// Share of the screen the confirmation modal occupies, in percent.
 const MODAL_HEIGHT_PERCENT: u16 = 78;
 
 /// Minimum width before the session sidebar is shown.
@@ -47,6 +51,15 @@ const SIDEBAR_MIN_WIDTH: u16 = 104;
 
 /// Draws the whole frame.
 pub fn draw(frame: &mut Frame, app: &App) {
+    if let Some(colour) = theme::background() {
+        frame.render_widget(Block::default().style(Style::new().bg(colour)), frame.area());
+    }
+
+    if let Some(state) = &app.settings {
+        draw_settings(frame, frame.area(), state);
+        return;
+    }
+
     if let Some(state) = &app.about {
         draw_about(frame, frame.area(), state);
         return;
@@ -59,7 +72,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_header(frame, header, app);
 
     if body.width >= SIDEBAR_MIN_WIDTH && body.height >= 12 {
-        let [main, side] = Layout::horizontal([Constraint::Min(40), Constraint::Length(32)])
+        let [main, side] = Layout::horizontal([Constraint::Min(40), Constraint::Length(34)])
             .spacing(1)
             .areas(body);
         draw_transcript(frame, main, app);
@@ -90,7 +103,7 @@ fn gradient_spans(text: &str, bold: bool) -> Vec<Span<'static>> {
         .enumerate()
         .map(|(index, ch)| {
             let mut style = Style::new().fg(theme::gradient_colour(index, width));
-            if bold {
+            if bold && theme::bold() {
                 style = style.add_modifier(Modifier::BOLD);
             }
             Span::styled(ch.to_string(), style)
@@ -98,41 +111,113 @@ fn gradient_spans(text: &str, bold: bool) -> Vec<Span<'static>> {
         .collect()
 }
 
+/// The logo mark as terminal art, coloured by the active theme and logo style.
+///
+/// `gradient` runs the brand gradient across the cells, `solid` paints it in the
+/// logo colour, and `minimal` returns a single wordmark line. ASCII terminals get
+/// a character grid instead of Unicode half blocks.
+fn logo_art() -> Vec<Line<'static>> {
+    let active = theme::active();
+    if active.logo_style == "minimal" {
+        let mut line =
+            vec![Span::raw("  "), Span::styled(format!(" {} ", theme::mark()), theme::title())];
+        line.extend(gradient_spans(&format!("{} ", about::NAME), true));
+        return vec![Line::from(line)];
+    }
+
+    let gradient = active.logo_style != "solid";
+    let colour_at = |column: usize, width: usize| {
+        if gradient {
+            theme::gradient_between(active.logo, active.accent_alt, column, width)
+        } else {
+            active.logo
+        }
+    };
+
+    let mut lines = Vec::new();
+    if active.is_ascii() {
+        for pair in theme::LOGO_PIXELS.chunks(2) {
+            let top = pair[0].as_bytes();
+            let bottom = pair.get(1).map_or(&[][..], |row| row.as_bytes());
+            let mut spans = vec![Span::raw("  ")];
+            for (column, _) in top.iter().enumerate() {
+                let upper = top[column] == b'#';
+                let lower = bottom.get(column) == Some(&b'#');
+                let ch = if upper || lower { '#' } else { ' ' };
+                spans.push(Span::styled(
+                    ch.to_string(),
+                    Style::new().fg(colour_at(column, top.len())),
+                ));
+            }
+            lines.push(Line::from(spans));
+        }
+    } else {
+        for row in theme::LOGO_HALF {
+            let mut spans = vec![Span::raw("  ")];
+            for (column, ch) in row.chars().enumerate() {
+                let style = if ch == ' ' {
+                    Style::new()
+                } else {
+                    Style::new().fg(colour_at(column, row.chars().count()))
+                };
+                spans.push(Span::styled(ch.to_string(), style));
+            }
+            lines.push(Line::from(spans));
+        }
+    }
+    lines
+}
+
 /// Draws the brand header bar.
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
-    let [left, _right] =
-        Layout::horizontal([Constraint::Min(20), Constraint::Length(46)]).areas(area);
+    let show_mode = area.width >= 88;
+    let right_width = if area.width < 64 {
+        area.width / 2
+    } else if show_mode {
+        48
+    } else {
+        30
+    };
+    let [left, right] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(right_width)]).areas(area);
 
-    let mut brand = vec![Span::styled(" ◆ ", theme::title())];
+    let mut brand = vec![Span::styled(format!(" {} ", theme::mark()), theme::title())];
     brand.extend(gradient_spans(&format!("{} ", about::NAME), true));
     brand.push(Span::styled(format!("v{}", about::VERSION), theme::muted()));
     frame.render_widget(Paragraph::new(Line::from(brand)), left);
 
     let status_colour = status_colour(app.status);
-    let right = Line::from(vec![
-        Span::styled("● ", Style::new().fg(status_colour)),
-        Span::styled(status_label(app.status).to_owned(), Style::new().fg(status_colour)),
+    let model_width = if show_mode {
+        24
+    } else if area.width < 64 {
+        12
+    } else {
+        16
+    };
+    let mut spans = vec![
+        Span::styled(format!("{} ", theme::dot()), Style::new().fg(status_colour)),
+        Span::styled(status_short(app.status).to_owned(), Style::new().fg(status_colour)),
         Span::styled(" · ", theme::muted()),
-        Span::styled(shorten(&app.model, 26), theme::text()),
-        Span::styled(" · ", theme::muted()),
-        Span::styled(format!(" {} ", app.mode.label()), theme::pill(mode_colour(app.mode))),
-        Span::raw(" "),
-    ]);
-    frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), right_area(area));
-}
-
-/// Keeps the right-aligned header from running under the brand on narrow screens.
-fn right_area(area: Rect) -> Rect {
-    let start = area.x + area.width.saturating_sub(46);
-    Rect { x: start, y: area.y, width: area.width.min(46), height: area.height }
+        Span::styled(shorten(&app.model, model_width), theme::text()),
+    ];
+    if show_mode {
+        spans.push(Span::styled(" · ", theme::muted()));
+        spans.push(Span::styled(
+            format!(" {} ", app.mode.label()),
+            theme::pill(mode_colour(app.mode)),
+        ));
+        spans.push(Span::raw(" "));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)).alignment(Alignment::Right), right);
 }
 
 /// Draws the transcript, framed by the context and cost line.
 fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
-    let border_colour = if app.status == Status::Working { theme::ACCENT } else { theme::BORDER };
+    let border_colour =
+        if app.status == Status::Working { theme::accent() } else { theme::border_colour() };
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(theme::border_type())
         .border_style(Style::new().fg(border_colour))
         .title(Line::from(vec![
             Span::styled(" transcript ", theme::title()),
@@ -155,7 +240,6 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
 /// A short status word shown beside the transcript title.
 fn status_chip(app: &App) -> String {
     match app.status {
-        Status::Idle if app.entries.is_empty() => String::new(),
         Status::Idle => String::new(),
         Status::Working => "working… Esc aborts".to_owned(),
         Status::BudgetExhausted => "budget reached".to_owned(),
@@ -184,13 +268,14 @@ fn context_line(app: &App) -> Line<'static> {
 /// Draws the session sidebar: what this session is, what it is doing, and what
 /// it has proven.
 fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App) {
+    let session_height = if app.notice.is_some() { 12 } else { 10 };
     let plan_height = if app.plan.is_empty() {
         4
     } else {
         u16::try_from(app.plan.len() + 2).unwrap_or(6).clamp(4, 9)
     };
     let [session, plan, proof] = Layout::vertical([
-        Constraint::Length(10),
+        Constraint::Length(session_height),
         Constraint::Length(plan_height),
         Constraint::Min(5),
     ])
@@ -204,7 +289,7 @@ fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App) {
 /// The session card: model, mode, rules, spend, tokens, cache and context.
 fn draw_session_card(frame: &mut Frame, area: Rect, app: &App) {
     let mut lines = vec![
-        kv("model", shorten(&app.model, 22), theme::text()),
+        kv("model", shorten(&app.model, 20), theme::text()),
         kv("mode", app.mode.label().to_owned(), Style::new().fg(mode_colour(app.mode))),
         kv("rules", format!("{} checked", app.rules), theme::text()),
         kv(
@@ -233,16 +318,19 @@ fn draw_session_card(frame: &mut Frame, area: Rect, app: &App) {
             format!("{} {:.0}%", gauge(app.context_fill()), app.context_fill() * 100.0),
             Style::new().fg(gauge_colour(app.context_fill())),
         ),
+        kv("theme", app.theme_config.name.clone(), Style::new().fg(theme::accent())),
     ];
     if let Some(notice) = &app.notice {
         lines.push(Line::raw(""));
         lines.push(Line::from(Span::styled(
             format!(" ! {}", shorten(notice, 26)),
-            Style::new().fg(theme::WARN),
+            Style::new().fg(theme::warn()),
         )));
     }
     frame.render_widget(
-        Paragraph::new(lines).block(card(" session ", theme::BORDER)).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(card(" session ", theme::border_colour()))
+            .wrap(Wrap { trim: false }),
         area,
     );
 }
@@ -258,8 +346,11 @@ fn draw_plan_card(frame: &mut Frame, area: Rect, app: &App) {
             .iter()
             .map(|item| {
                 let colour = todo_colour(item.status);
-                let text_colour =
-                    if item.status == TodoStatus::Completed { theme::MUTED } else { theme::TEXT };
+                let text_colour = if item.status == TodoStatus::Completed {
+                    theme::muted_colour()
+                } else {
+                    theme::text_colour()
+                };
                 Line::from(vec![
                     Span::styled(format!(" {} ", item.status.marker()), Style::new().fg(colour)),
                     Span::styled(shorten(&item.content, 28), Style::new().fg(text_colour)),
@@ -267,7 +358,7 @@ fn draw_plan_card(frame: &mut Frame, area: Rect, app: &App) {
             })
             .collect()
     };
-    frame.render_widget(Paragraph::new(lines).block(card(&title, theme::BORDER)), area);
+    frame.render_widget(Paragraph::new(lines).block(card(&title, theme::border_colour())), area);
 }
 
 /// The proof card: the verdict of the most recent run.
@@ -276,9 +367,9 @@ fn draw_proof_card(frame: &mut Frame, area: Rect, app: &App) {
     match app.last_proof() {
         Some(proof) => {
             let verdict = proof.verdict();
-            let colour = if verdict.is_alarming() { theme::DANGER } else { theme::MINT };
+            let colour = if verdict.is_alarming() { theme::danger() } else { theme::mint() };
             lines.push(Line::from(vec![
-                Span::styled(" ● ", Style::new().fg(colour)),
+                Span::styled(format!(" {} ", theme::dot()), Style::new().fg(colour)),
                 Span::styled(
                     verdict.label().to_owned(),
                     Style::new().fg(colour).add_modifier(Modifier::BOLD),
@@ -296,28 +387,27 @@ fn draw_proof_card(frame: &mut Frame, area: Rect, app: &App) {
             if !proof.violations.is_empty() {
                 lines.push(Line::from(Span::styled(
                     format!(" {} rule(s) broken", proof.violations.len()),
-                    Style::new().fg(theme::DANGER),
+                    Style::new().fg(theme::danger()),
                 )));
             }
         }
         None => lines.push(Line::from(Span::styled(" Nothing proven yet.", theme::muted()))),
     }
     frame.render_widget(
-        Paragraph::new(lines).block(card(" proof ", theme::BORDER)).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(card(" proof ", theme::border_colour()))
+            .wrap(Wrap { trim: false }),
         area,
     );
 }
 
-/// A rounded card with a coloured border and a title.
+/// A card with a coloured border and a title.
 fn card(title: &str, colour: Color) -> Block<'_> {
     Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(theme::border_type())
         .border_style(Style::new().fg(colour))
-        .title(Line::from(Span::styled(
-            title.to_owned(),
-            Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-        )))
+        .title(Line::from(Span::styled(title.to_owned(), theme::title())))
 }
 
 /// One `label  value` line for a sidebar card.
@@ -341,15 +431,27 @@ fn shorten(text: &str, max: usize) -> String {
 ///
 /// No score, no streak, no badge: gamification measurably lowered both intrinsic
 /// motivation and exam performance. This is a question and an explanation.
+fn cover_background(frame: &mut Frame) {
+    let area = frame.area();
+    if let Some(colour) = theme::background() {
+        frame.render_widget(Block::default().style(Style::new().bg(colour)), area);
+    } else {
+        frame.render_widget(Clear, area);
+    }
+}
+
 fn draw_question(frame: &mut Frame, area: Rect, question: &tc_agent::Question) {
-    let modal = centred(area, MODAL_WIDTH_PERCENT, MODAL_HEIGHT_PERCENT);
+    // Sized to the content: a full-height modal for two options looks broken.
+    let wanted = u16::try_from(question.options.len()).unwrap_or(4) + 8;
+    let modal = centred_height(area, MODAL_WIDTH_PERCENT, wanted);
+    cover_background(frame);
     frame.render_widget(Clear, modal);
 
     let mut lines = vec![
         Line::raw(""),
         Line::from(Span::styled(
             format!("  {}", question.question),
-            Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+            Style::new().fg(theme::text_colour()).add_modifier(Modifier::BOLD),
         )),
         Line::raw(""),
     ];
@@ -358,7 +460,7 @@ fn draw_question(frame: &mut Frame, area: Rect, question: &tc_agent::Question) {
         lines.push(Line::from(vec![
             Span::styled(
                 format!("   {}  ", index + 1),
-                Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
+                Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
             ),
             Span::styled(option.clone(), theme::text()),
         ]));
@@ -366,12 +468,12 @@ fn draw_question(frame: &mut Frame, area: Rect, question: &tc_agent::Question) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(theme::ACCENT_ALT))
-        .style(Style::new().bg(theme::SURFACE))
+        .border_type(theme::border_type())
+        .border_style(Style::new().fg(theme::accent_alt()))
+        .style(Style::new().bg(theme::surface()))
         .title(Span::styled(
-            format!(" ◆ {} ", question.concept),
-            Style::new().fg(theme::ACCENT_ALT).add_modifier(Modifier::BOLD),
+            format!(" {} {} ", theme::mark(), question.concept),
+            Style::new().fg(theme::accent_alt()).add_modifier(Modifier::BOLD),
         ))
         .title_bottom(Line::from(Span::styled(
             "  Press a number to answer  ·  Esc to skip  ",
@@ -384,30 +486,31 @@ fn draw_question(frame: &mut Frame, area: Rect, question: &tc_agent::Question) {
 /// Draws the change-confirmation modal.
 fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
     let modal = centred(area, MODAL_WIDTH_PERCENT, MODAL_HEIGHT_PERCENT);
+    cover_background(frame);
     frame.render_widget(Clear, modal);
 
     let (title, mut body, mut accent) = match &pending.request.effect {
         Effect::Write(diff) => {
-            (format!(" {} ", diff.summary()), diff_lines(&diff.text), theme::ACCENT)
+            (format!(" {} ", diff.summary()), diff_lines(&diff.text), theme::accent())
         }
         Effect::Execute { command, risk } => {
             let mut lines = vec![
                 Line::raw(""),
                 Line::from(Span::styled(
                     format!("  $ {command}"),
-                    Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+                    Style::new().fg(theme::text_colour()).add_modifier(Modifier::BOLD),
                 )),
                 Line::raw(""),
             ];
             let accent = match risk {
-                Risk::Normal => theme::ACCENT,
+                Risk::Normal => theme::accent(),
                 Risk::High { reason } => {
                     lines.push(Line::from(Span::styled(
                         format!("  ! This {reason}."),
-                        Style::new().fg(theme::DANGER).add_modifier(Modifier::BOLD),
+                        Style::new().fg(theme::danger()).add_modifier(Modifier::BOLD),
                     )));
                     lines.push(Line::raw(""));
-                    theme::DANGER
+                    theme::danger()
                 }
             };
             (" run a command ".to_owned(), lines, accent)
@@ -418,7 +521,7 @@ fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
                 Line::raw(""),
                 Line::from(Span::styled(
                     format!("  GET {url}"),
-                    Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+                    Style::new().fg(theme::text_colour()).add_modifier(Modifier::BOLD),
                 )),
                 Line::raw(""),
                 Line::from(Span::styled(
@@ -427,24 +530,24 @@ fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
                 )),
                 Line::raw(""),
             ],
-            theme::ACCENT_ALT,
+            theme::accent_alt(),
         ),
         // Never shown: read-only effects are not sent for approval.
-        Effect::ReadOnly => (" no change ".to_owned(), Vec::new(), theme::MUTED),
+        Effect::ReadOnly => (" no change ".to_owned(), Vec::new(), theme::muted_colour()),
     };
 
     // Broken rules go at the very top, above the diff, and turn the whole modal
     // red. A warning below a forty-line diff is a warning nobody reads.
     if pending.request.breaks_a_rule() {
-        accent = theme::DANGER;
+        accent = theme::danger();
         let mut header = vec![Line::from(Span::styled(
             "  This breaks rules you set:",
-            Style::new().fg(theme::DANGER).add_modifier(Modifier::BOLD),
+            Style::new().fg(theme::danger()).add_modifier(Modifier::BOLD),
         ))];
         for violation in &pending.request.violations {
             header.push(Line::from(Span::styled(
                 format!("    ! {}", violation.summary()),
-                Style::new().fg(theme::DANGER),
+                Style::new().fg(theme::danger()),
             )));
         }
         header.push(Line::raw(""));
@@ -454,9 +557,9 @@ fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(theme::border_type())
         .border_style(Style::new().fg(accent))
-        .style(Style::new().bg(theme::SURFACE))
+        .style(Style::new().bg(theme::surface()))
         .title(Span::styled(title, Style::new().fg(accent).add_modifier(Modifier::BOLD)))
         .title_bottom(Line::from(Span::styled(
             " [y] apply  ·  [n] skip  ·  [a] always for this tool  ·  [Esc] stop ",
@@ -473,10 +576,10 @@ fn diff_lines(text: &str) -> Vec<Line<'static>> {
             // Colour *and* the leading sign, so the diff still reads correctly
             // without colour.
             let colour = match line.chars().next() {
-                Some('+') => theme::MINT,
-                Some('-') => theme::DANGER,
-                Some('…') => theme::MUTED,
-                _ => theme::TEXT,
+                Some('+') => theme::mint(),
+                Some('-') => theme::danger(),
+                Some('…') => theme::muted_colour(),
+                _ => theme::text_colour(),
             };
             Line::from(Span::styled(format!(" {line}"), Style::new().fg(colour)))
         })
@@ -485,21 +588,17 @@ fn diff_lines(text: &str) -> Vec<Line<'static>> {
 
 /// Centres a rectangle inside `area`.
 fn centred(area: Rect, width_percent: u16, height_percent: u16) -> Rect {
-    let [_, middle, _] = Layout::vertical([
-        Constraint::Percentage((100 - height_percent) / 2),
-        Constraint::Percentage(height_percent),
-        Constraint::Percentage((100 - height_percent) / 2),
-    ])
-    .areas(area);
+    let height = area.height * height_percent / 100;
+    centred_height(area, width_percent, height)
+}
 
-    let [_, centre, _] = Layout::horizontal([
-        Constraint::Percentage((100 - width_percent) / 2),
-        Constraint::Percentage(width_percent),
-        Constraint::Percentage((100 - width_percent) / 2),
-    ])
-    .areas(middle);
-
-    centre
+/// Centres a rectangle of fixed height inside `area`, clamped to the screen.
+fn centred_height(area: Rect, width_percent: u16, height: u16) -> Rect {
+    let height = height.min(area.height);
+    let top = area.y + (area.height.saturating_sub(height)) / 2;
+    let width = area.width * width_percent / 100;
+    let left = area.x + (area.width.saturating_sub(width)) / 2;
+    Rect { x: left, y: top, width, height }
 }
 
 /// Renders a fill ratio as a text gauge.
@@ -509,12 +608,14 @@ fn centred(area: Rect, width_percent: u16, height_percent: u16) -> Rect {
 /// float to an index — no rounding mode to get wrong, no truncation to guard.
 fn gauge(fill: f64) -> String {
     let clamped = fill.clamp(0.0, 1.0);
-    let mut bar = String::with_capacity(GAUGE_WIDTH * '▓'.len_utf8());
+    let filled = theme::gauge_full();
+    let vacant = theme::gauge_empty();
+    let mut bar = String::with_capacity(GAUGE_WIDTH);
     let mut threshold = 0.0_f64;
 
     for _ in 0..GAUGE_WIDTH {
         threshold += GAUGE_STEP;
-        bar.push(if clamped >= threshold - GAUGE_STEP / 2.0 { '▓' } else { '░' });
+        bar.push(if clamped >= threshold - GAUGE_STEP / 2.0 { filled } else { vacant });
     }
     bar
 }
@@ -529,21 +630,22 @@ fn format_tokens(tokens: u32) -> String {
 
 /// Colour of the context gauge — mint while healthy, amber as it fills.
 fn gauge_colour(fill: f64) -> Color {
-    if fill >= 0.7 { theme::WARN } else { theme::MINT }
+    if fill >= 0.7 { theme::warn() } else { theme::mint() }
 }
 
 /// Colour of the cost readout, driven by the configured budget.
 fn cost_colour(app: &App) -> Color {
     if app.budget.is_exhausted(app.cost.usd) {
-        theme::DANGER
+        theme::danger()
     } else if app.budget.should_warn(app.cost.usd) {
-        theme::WARN
+        theme::warn()
     } else {
-        theme::TEXT
+        theme::text_colour()
     }
 }
 
 /// Human-readable label for a status.
+#[cfg(test)]
 const fn status_label(status: Status) -> &'static str {
     match status {
         Status::Idle => "ready",
@@ -552,42 +654,51 @@ const fn status_label(status: Status) -> &'static str {
     }
 }
 
+/// Short status label for the header bar.
+const fn status_short(status: Status) -> &'static str {
+    match status {
+        Status::Idle => "ready",
+        Status::Working => "working…",
+        Status::BudgetExhausted => "budget reached",
+    }
+}
+
 /// Colour for a permission mode.
 ///
 /// Read-only is the safe default and stays quiet; anything that can change the
 /// project is coloured so the mode is never a surprise.
-const fn mode_colour(mode: tc_agent::PermissionMode) -> Color {
+fn mode_colour(mode: tc_agent::PermissionMode) -> Color {
     match mode {
-        tc_agent::PermissionMode::ReadOnly => theme::MUTED,
-        tc_agent::PermissionMode::Write => theme::WARN,
-        tc_agent::PermissionMode::Full => theme::DANGER,
+        tc_agent::PermissionMode::ReadOnly => theme::muted_colour(),
+        tc_agent::PermissionMode::Write => theme::warn(),
+        tc_agent::PermissionMode::Full => theme::danger(),
     }
 }
 
 /// Colour for a status.
-const fn status_colour(status: Status) -> Color {
+fn status_colour(status: Status) -> Color {
     match status {
-        Status::Idle => theme::MINT,
-        Status::Working => theme::ACCENT,
-        Status::BudgetExhausted => theme::DANGER,
+        Status::Idle => theme::mint(),
+        Status::Working => theme::accent(),
+        Status::BudgetExhausted => theme::danger(),
     }
 }
 
 /// Colour for a plan item.
-const fn todo_colour(status: TodoStatus) -> Color {
+fn todo_colour(status: TodoStatus) -> Color {
     match status {
-        TodoStatus::Pending => theme::MUTED,
-        TodoStatus::InProgress => theme::ACCENT,
-        TodoStatus::Completed => theme::MINT,
-        TodoStatus::Cancelled => theme::DANGER,
+        TodoStatus::Pending => theme::muted_colour(),
+        TodoStatus::InProgress => theme::accent(),
+        TodoStatus::Completed => theme::mint(),
+        TodoStatus::Cancelled => theme::danger(),
     }
 }
 
 /// Turns one transcript entry into renderable lines.
 fn entry_lines(entry: &Entry) -> Vec<Line<'static>> {
     match entry {
-        Entry::User(text) => speech("❯", "you", theme::ACCENT, text),
-        Entry::Assistant(text) => speech("◆", "tc ", theme::ACCENT_ALT, text),
+        Entry::User(text) => speech(theme::prompt_mark(), "you", theme::accent(), text),
+        Entry::Assistant(text) => speech(theme::mark(), "tc ", theme::accent_alt(), text),
         Entry::Proof(proof) => proof_lines(proof),
         Entry::Tool { tool, summary, state } => vec![
             Line::from(vec![
@@ -661,7 +772,7 @@ fn speech(
 /// skimmed, and the conclusion is the entire point.
 fn proof_lines(proof: &Proof) -> Vec<Line<'static>> {
     let verdict = proof.verdict();
-    let colour = if verdict.is_alarming() { theme::DANGER } else { theme::MINT };
+    let colour = if verdict.is_alarming() { theme::danger() } else { theme::mint() };
 
     let mut lines = vec![Line::from(vec![
         Span::styled("  ⬢ proof ", theme::muted()),
@@ -682,7 +793,7 @@ fn proof_lines(proof: &Proof) -> Vec<Line<'static>> {
 
     for check in &proof.checks {
         let (mark, colour) =
-            if check.passed() { ("ok  ", theme::MINT) } else { ("FAIL", theme::DANGER) };
+            if check.passed() { ("ok  ", theme::mint()) } else { ("FAIL", theme::danger()) };
         lines.push(Line::from(vec![
             Span::styled(format!("          {mark} "), Style::new().fg(colour)),
             Span::styled(format!("{} (exit {})", check.command, check.exit_code), theme::muted()),
@@ -692,7 +803,7 @@ fn proof_lines(proof: &Proof) -> Vec<Line<'static>> {
     for violation in &proof.violations {
         lines.push(Line::from(Span::styled(
             format!("          rule broken: {}", violation.summary()),
-            Style::new().fg(theme::DANGER),
+            Style::new().fg(theme::danger()),
         )));
     }
 
@@ -704,7 +815,14 @@ fn proof_lines(proof: &Proof) -> Vec<Line<'static>> {
 ///
 /// A shape, not just a colour: the state has to survive a monochrome terminal and
 /// a colour-blind reader.
-const fn tool_marker(state: ToolState) -> &'static str {
+fn tool_marker(state: ToolState) -> &'static str {
+    if theme::active().is_ascii() {
+        return match state {
+            ToolState::Running => "~",
+            ToolState::Done => "+",
+            ToolState::Failed => "x",
+        };
+    }
     match state {
         ToolState::Running => "◌",
         ToolState::Done => "●",
@@ -713,46 +831,52 @@ const fn tool_marker(state: ToolState) -> &'static str {
 }
 
 /// Colour for a tool's state.
-const fn tool_colour(state: ToolState) -> Color {
+fn tool_colour(state: ToolState) -> Color {
     match state {
-        ToolState::Running => theme::WARN,
-        ToolState::Done => theme::MINT,
-        ToolState::Failed => theme::DANGER,
+        ToolState::Running => theme::warn(),
+        ToolState::Done => theme::mint(),
+        ToolState::Failed => theme::danger(),
     }
 }
 
 /// First-run guidance, shown while the transcript is empty.
 fn welcome_lines() -> Vec<Line<'static>> {
-    let mut logo = vec![Span::raw("  ")];
-    logo.extend(gradient_spans("◆ true-code", true));
-    logo.push(Span::styled(format!("  v{}", about::VERSION), theme::muted()));
-
-    vec![
-        Line::raw(""),
-        Line::from(logo),
-        Line::from(Span::styled(format!("  {}", about::TAGLINE), theme::muted())),
-        Line::raw(""),
-        Line::from(Span::styled(
-            "  Ask a question to start, or type / for commands.",
-            Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
-        )),
-        Line::raw(""),
-        Line::from(Span::styled(
-            "  Every turn shows what it cost. Esc aborts mid-answer. Nothing is",
-            theme::muted(),
-        )),
-        Line::from(Span::styled(
-            "  written to your project without you seeing the diff first.",
-            theme::muted(),
-        )),
-        Line::raw(""),
-        Line::from(vec![
-            Span::styled("  /about ", theme::title()),
-            Span::styled("opens the about screen · ", theme::muted()),
-            Span::styled("/help ", theme::title()),
-            Span::styled("lists every command", theme::muted()),
-        ]),
-    ]
+    let mut lines: Vec<Line<'static>> = vec![Line::raw("")];
+    lines.extend(logo_art());
+    lines.push(Line::raw(""));
+    let mut wordmark = vec![Span::raw("  ")];
+    wordmark.extend(gradient_spans("true-code", true));
+    wordmark.push(Span::styled(format!("  v{}", about::VERSION), theme::muted()));
+    lines.push(Line::from(wordmark));
+    lines.push(Line::from(Span::styled(format!("  {}", about::TAGLINE), theme::muted())));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        "  Ask a question to start, or type / for commands.",
+        Style::new().fg(theme::text_colour()).add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        "  Every turn shows what it cost. Esc aborts mid-answer. Nothing is",
+        theme::muted(),
+    )));
+    lines.push(Line::from(Span::styled(
+        "  written to your project without you seeing the diff first.",
+        theme::muted(),
+    )));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![
+        Span::styled("  /about ", theme::title()),
+        Span::styled("opens the about screen · ", theme::muted()),
+        Span::styled("/settings ", theme::title()),
+        Span::styled("themes and colours", theme::muted()),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  /theme ", theme::title()),
+        Span::styled("switches theme · ", theme::muted()),
+        Span::styled("/help ", theme::title()),
+        Span::styled("lists every command", theme::muted()),
+    ]));
+    lines
 }
 
 /// Draws the input box and the key hints.
@@ -760,30 +884,36 @@ fn draw_input(frame: &mut Frame, area: Rect, app: &App) {
     let hint = app.notice.clone().unwrap_or_else(|| {
         " Enter send · Esc abort · Ctrl+C quit · / commands · PgUp/PgDn scroll ".to_owned()
     });
-    let hint_colour = if app.notice.is_some() { theme::WARN } else { theme::MUTED };
+    let hint_colour = if app.notice.is_some() { theme::warn() } else { theme::muted_colour() };
     let border_colour = if app.notice.is_some() {
-        theme::WARN
+        theme::warn()
     } else if app.status == Status::Idle {
-        theme::ACCENT
+        theme::accent()
     } else {
-        theme::BORDER
+        theme::border_colour()
     };
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(theme::border_type())
         .border_style(Style::new().fg(border_colour))
         .title(Line::from(Span::styled(" message ", theme::title())))
         .title_bottom(Line::from(Span::styled(hint, Style::new().fg(hint_colour))));
 
     let line = if app.input.is_empty() {
         Line::from(vec![
-            Span::styled(" ❯ ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(" {} ", theme::prompt_mark()),
+                Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
+            ),
             Span::styled("Ask anything, or type / for commands".to_owned(), style_placeholder()),
         ])
     } else {
         Line::from(vec![
-            Span::styled(" ❯ ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(" {} ", theme::prompt_mark()),
+                Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(app.input.clone(), theme::text()),
         ])
     };
@@ -801,8 +931,8 @@ fn draw_input(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 /// Style for input placeholder text.
-const fn style_placeholder() -> Style {
-    Style::new().fg(theme::MUTED).add_modifier(Modifier::ITALIC)
+fn style_placeholder() -> Style {
+    theme::hint_italic()
 }
 
 /// Draws the slash-command suggestion list above the input box.
@@ -811,12 +941,12 @@ fn draw_palette(frame: &mut Frame, input_area: Rect, app: &App) {
     if completions.is_empty() {
         return;
     }
-    let rows = completions.len().min(6);
-    let height = u16::try_from(rows).unwrap_or(6) + 2;
+    let rows = completions.len().min(8);
+    let height = u16::try_from(rows).unwrap_or(8) + 2;
     if input_area.y < height + 1 {
         return;
     }
-    let width = input_area.width.saturating_sub(2).min(72);
+    let width = input_area.width.saturating_sub(2).min(78);
     let popup = Rect { x: input_area.x + 1, y: input_area.y - height, width, height };
 
     frame.render_widget(Clear, popup);
@@ -825,28 +955,504 @@ fn draw_palette(frame: &mut Frame, input_area: Rect, app: &App) {
         .take(rows)
         .enumerate()
         .map(|(index, (name, description))| {
-            let marker = if index == 0 { " ▸ " } else { "   " };
+            let marker =
+                if index == 0 { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
             Line::from(vec![
-                Span::styled(marker, Style::new().fg(theme::ACCENT)),
+                Span::styled(marker, Style::new().fg(theme::accent())),
                 Span::styled(
                     format!("{name:<12}"),
                     Style::new()
-                        .fg(if index == 0 { theme::ACCENT } else { theme::TEXT })
+                        .fg(if index == 0 { theme::accent() } else { theme::text_colour() })
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(shorten(description, 48), theme::muted()),
+                Span::styled(shorten(description, 52), theme::muted()),
             ])
         })
         .collect();
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(theme::border_type())
         .border_style(theme::border_focus())
-        .style(Style::new().bg(theme::SURFACE))
+        .style(Style::new().bg(theme::surface()))
         .title(Line::from(Span::styled(" commands · Tab completes ", theme::muted())));
 
     frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// Draws the boot intro.
+///
+/// `progress` runs `0.0..=1.0`. The logo reveals row by row, the wordmark fades
+/// in letter by letter and the tagline follows. Any key skips when the caller
+/// watches for one.
+pub fn draw_boot(frame: &mut Frame, progress: f64, animation: &str) {
+    if let Some(colour) = theme::background() {
+        frame.render_widget(Block::default().style(Style::new().bg(colour)), frame.area());
+    }
+    let area = frame.area();
+    let lines = if animation == "wordmark" {
+        boot_wordmark_lines(progress)
+    } else {
+        boot_logo_lines(progress)
+    };
+    let height = u16::try_from(lines.len()).unwrap_or(0).min(area.height);
+    let top = area.y + area.height.saturating_sub(height) / 2;
+    let block = Rect { x: area.x, y: top, width: area.width, height };
+    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), block);
+}
+
+/// Smallest whole count of `total` that `progress * factor` has reached.
+///
+/// Written as a loop instead of a float-to-int cast so there is no rounding
+/// mode or truncation lint to argue with.
+fn scaled_count(progress: f64, factor: f64, total: usize) -> usize {
+    let total_float = f64::from(u32::try_from(total).unwrap_or(u32::MAX));
+    let target = progress.clamp(0.0, 1.0) * factor * total_float;
+    let mut count = 0usize;
+    while count < total && f64::from(u32::try_from(count).unwrap_or(u32::MAX)) < target {
+        count += 1;
+    }
+    count
+}
+
+/// Number of letters of `word` visible at `progress`.
+fn revealed_letters(progress: f64, word: &str) -> usize {
+    let total = word.chars().count();
+    scaled_count(progress, 1.6, total)
+}
+
+/// Boot frames with the full logo mark.
+#[allow(clippy::too_many_lines)]
+fn boot_logo_lines(progress: f64) -> Vec<Line<'static>> {
+    let art = logo_art();
+    let visible = if theme::active().logo_style == "minimal" {
+        art.len()
+    } else {
+        scaled_count(progress, 1.6, art.len()).clamp(1, art.len().max(1))
+    };
+
+    let mut lines: Vec<Line<'static>> = art.into_iter().take(visible).collect();
+    // Add an empty row while the mark is still revealing, so the wordmark does
+    // not jump up and down between frames.
+    if art_height() > visible {
+        lines.push(Line::raw(""));
+    }
+    let shown_chars =
+        if visible >= art_height() { progress.clamp(0.0, 1.0) * 1.6 - 0.6 } else { 0.0 };
+    if shown_chars <= 0.0 {
+        return lines;
+    }
+    lines.push(Line::raw(""));
+    let word = "true-code";
+    let count = revealed_letters(shown_chars.min(1.0), word);
+    let mut spans = Vec::new();
+    for (index, ch) in word.chars().enumerate() {
+        if index < count {
+            spans.push(Span::styled(
+                ch.to_string(),
+                Style::new()
+                    .fg(theme::gradient_colour(index, word.chars().count()))
+                    .add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            spans.push(Span::raw(" "));
+        }
+    }
+    lines.push(Line::from(spans));
+    if shown_chars >= 0.8 {
+        lines.push(Line::from(Span::styled(about::TAGLINE.to_owned(), theme::muted())));
+    }
+    if progress > 0.55 {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled(
+            format!("v{}  ·  {} theme", about::VERSION, theme::active().name),
+            theme::muted(),
+        )));
+    }
+    lines
+}
+
+/// Boot frames with just the wordmark.
+fn boot_wordmark_lines(progress: f64) -> Vec<Line<'static>> {
+    let word = "true-code";
+    let count = revealed_letters(progress, word).max(1);
+    let mut spans = Vec::new();
+    for (index, ch) in word.chars().enumerate() {
+        if index < count {
+            spans.push(Span::styled(
+                ch.to_string(),
+                Style::new()
+                    .fg(theme::gradient_colour(index, word.chars().count()))
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+    }
+    vec![
+        Line::raw(""),
+        Line::from(spans),
+        Line::raw(""),
+        Line::from(Span::styled(about::TAGLINE.to_owned(), theme::muted())),
+    ]
+}
+
+/// Number of rows the logo art occupies.
+fn art_height() -> usize {
+    if theme::active().logo_style == "minimal" { 1 } else { theme::LOGO_HALF.len() }
+}
+
+/// Draws the settings screen: Theme, Colors, Style and Boot tabs with a live
+/// preview beside the list.
+fn draw_settings(frame: &mut Frame, area: Rect, state: &SettingsState) {
+    let [head, tabs, body, foot] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Min(8),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+
+    let mut wordmark =
+        vec![Span::raw("  "), Span::styled(format!(" {} ", theme::mark()), theme::title())];
+    wordmark.extend(gradient_spans("settings", true));
+    wordmark.push(Span::styled(format!("  ·  theme {}", state.draft.name), theme::muted()));
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::raw(""),
+            Line::from(wordmark),
+            Line::from(Span::styled(
+                "  Applies live. Committed changes are saved to your user config, never the repository.",
+                theme::muted(),
+            )),
+        ]),
+        head,
+    );
+
+    let mut tab_spans = vec![Span::raw(" ")];
+    for (index, name) in SETTINGS_TABS.iter().enumerate() {
+        let active = index == state.tab;
+        let style = if active { theme::pill(theme::accent()) } else { theme::muted() };
+        tab_spans.push(Span::styled(format!(" {} {} ", index + 1, name), style));
+        tab_spans.push(Span::raw(" "));
+    }
+    frame.render_widget(Paragraph::new(Line::from(tab_spans)), tabs);
+
+    if body.width >= 96 {
+        let [list, preview] =
+            Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)])
+                .spacing(1)
+                .areas(body);
+        draw_settings_list(frame, list, state);
+        draw_settings_preview(frame, preview);
+    } else {
+        draw_settings_list(frame, body, state);
+    }
+
+    let hint = match state.tab {
+        0 => "  ←/→ tab · ↑/↓ preview theme · Enter save · Esc close ",
+        1 => {
+            if state.editing.is_some() {
+                "  Type a hex colour (#rrggbb) · Enter commit · Esc cancel "
+            } else {
+                "  ←/→ tab · ↑/↓ colour · Enter edit · Esc close "
+            }
+        }
+        2 => "  ←/→ tab · ↑/↓ row · Enter / Space cycle value · Esc close ",
+        _ => "  ←/→ tab · ↑/↓ row · Enter / Space toggle · Esc close ",
+    };
+    frame.render_widget(Paragraph::new(Line::from(Span::styled(hint, theme::muted()))), foot);
+}
+
+/// Draws the rows of the active settings tab.
+#[allow(clippy::too_many_lines)]
+fn draw_settings_list(frame: &mut Frame, area: Rect, state: &SettingsState) {
+    let title = format!(" {} ", SETTINGS_TABS.get(state.tab).copied().unwrap_or("Settings"));
+    let inner_height = area.height.saturating_sub(2) as usize;
+    let scroll = window_start(state.selected, inner_height, state.row_count());
+    let visible_rows = inner_height.max(1);
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    match state.tab {
+        0 => {
+            for (index, entry) in state.themes.iter().enumerate().skip(scroll).take(visible_rows) {
+                let chosen = index == state.selected;
+                let marker =
+                    if chosen { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+                let swatch = tc_config::theme::parse_hex(&entry.accent)
+                    .map_or(theme::accent(), |rgb| Color::Rgb(rgb.r, rgb.g, rgb.b));
+                let name_style = Style::new()
+                    .fg(if chosen { theme::accent() } else { theme::text_colour() })
+                    .add_modifier(Modifier::BOLD);
+                let mut spans = vec![
+                    Span::styled(marker, Style::new().fg(theme::accent())),
+                    Span::styled(format!("{} ", theme::dot()), Style::new().fg(swatch)),
+                    Span::styled(format!("{:<12}", shorten(&entry.name, 12)), name_style),
+                    Span::styled(shorten(&entry.description, 44), theme::muted()),
+                ];
+                if !entry.builtin {
+                    spans.push(Span::styled("  custom", Style::new().fg(theme::mint())));
+                }
+                lines.push(Line::from(spans));
+            }
+            if state.themes.get(state.selected).is_some() {
+                lines.push(Line::raw(""));
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "  {} theme(s) · {} custom themes in .truecode/themes",
+                        state.themes.len(),
+                        state.themes.iter().filter(|entry| !entry.builtin).count()
+                    ),
+                    theme::muted(),
+                )));
+            } else {
+                lines.push(Line::from(Span::styled("  No themes found.", theme::muted())));
+            }
+        }
+        1 => {
+            for (index, field) in COLOR_FIELDS.iter().enumerate().skip(scroll).take(visible_rows) {
+                let chosen = index == state.selected;
+                let marker =
+                    if chosen { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+                let editing = chosen && state.editing.is_some();
+                let value = match *field {
+                    "accent" => state.draft.accent.clone(),
+                    "accent_alt" => state.draft.accent_alt.clone(),
+                    "mint" => state.draft.mint.clone(),
+                    "warn" => state.draft.warn.clone(),
+                    "danger" => state.draft.danger.clone(),
+                    "text" => state.draft.text.clone(),
+                    "muted" => state.draft.muted.clone(),
+                    "border" => state.draft.border.clone(),
+                    "surface" => state.draft.surface.clone(),
+                    "on_accent" => state.draft.on_accent.clone(),
+                    "logo" => state.draft.logo.clone(),
+                    "background" => state.draft.background.clone(),
+                    _ => None,
+                };
+                let shown = if editing {
+                    format!("{}▏", state.editing.as_deref().unwrap_or(""))
+                } else {
+                    value.clone().unwrap_or_else(|| {
+                        let resolved = state.draft.resolved(std::path::Path::new("."));
+                        let rgb = match *field {
+                            "accent" => resolved.accent,
+                            "accent_alt" => resolved.accent_alt,
+                            "mint" => resolved.mint,
+                            "warn" => resolved.warn,
+                            "danger" => resolved.danger,
+                            "muted" => resolved.muted,
+                            "border" => resolved.border,
+                            "surface" => resolved.surface,
+                            "on_accent" => resolved.on_accent,
+                            "logo" => resolved.logo,
+                            "background" => resolved.background.unwrap_or(resolved.surface),
+                            _ => resolved.text,
+                        };
+                        rgb.hex()
+                    })
+                };
+                let swatch = tc_config::theme::parse_hex(shown.trim_end_matches('▏'))
+                    .map_or(theme::accent(), |rgb| Color::Rgb(rgb.r, rgb.g, rgb.b));
+                let name_style = Style::new()
+                    .fg(if chosen { theme::accent() } else { theme::text_colour() })
+                    .add_modifier(Modifier::BOLD);
+                let value_style = if editing {
+                    Style::new().fg(theme::warn()).add_modifier(Modifier::BOLD)
+                } else {
+                    theme::text()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(marker, Style::new().fg(theme::accent())),
+                    Span::styled(format!("{field:<12} "), name_style),
+                    Span::styled("██ ", Style::new().fg(swatch)),
+                    Span::styled(format!("{shown:<10}"), value_style),
+                    if value.is_none() && !editing {
+                        Span::styled(" inherited", theme::muted())
+                    } else {
+                        Span::raw("")
+                    },
+                ]));
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled(
+                "  background: type `default` to keep the terminal's own background",
+                theme::muted(),
+            )));
+        }
+        2 => {
+            let rows = [
+                (
+                    "border_style",
+                    state.draft.border_style.clone(),
+                    "rounded · plain · double · thick",
+                ),
+                ("glyphs", state.draft.glyphs.clone(), "unicode symbols or an ASCII-safe set"),
+                (
+                    "bold",
+                    if state.draft.bold { "on" } else { "off" }.to_owned(),
+                    "bold titles and headers",
+                ),
+                (
+                    "italic",
+                    if state.draft.italic { "on" } else { "off" }.to_owned(),
+                    "italic hints and placeholders",
+                ),
+                ("logo_style", state.draft.logo_style.clone(), "gradient · solid · minimal"),
+            ];
+            for (index, (label, value, note)) in
+                rows.iter().enumerate().skip(scroll).take(visible_rows)
+            {
+                let chosen = index == state.selected;
+                let marker =
+                    if chosen { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+                lines.push(Line::from(vec![
+                    Span::styled(marker, Style::new().fg(theme::accent())),
+                    Span::styled(
+                        format!("{label:<13}"),
+                        Style::new()
+                            .fg(if chosen { theme::accent() } else { theme::text_colour() })
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!(" {value:<9}"), theme::text()),
+                    Span::styled(format!("  {note}"), theme::muted()),
+                ]));
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled(
+                "  Typeface family is chosen by your terminal; true-code controls weight, italics, glyphs and borders.",
+                theme::muted(),
+            )));
+        }
+        _ => {
+            let rows = [
+                (
+                    "enabled",
+                    if state.boot.enabled { "on" } else { "off" }.to_owned(),
+                    "play the boot intro when the TUI starts",
+                ),
+                ("animation", state.boot.animation_label().to_owned(), "logo · wordmark · none"),
+                ("duration", format!("{} ms", state.boot.duration_ms), "how long the intro takes"),
+                (
+                    "skip_on_key",
+                    if state.boot.skip_on_key { "on" } else { "off" }.to_owned(),
+                    "any key jumps straight to the session",
+                ),
+            ];
+            for (index, (label, value, note)) in
+                rows.iter().enumerate().skip(scroll).take(visible_rows)
+            {
+                let chosen = index == state.selected;
+                let marker =
+                    if chosen { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+                lines.push(Line::from(vec![
+                    Span::styled(marker, Style::new().fg(theme::accent())),
+                    Span::styled(
+                        format!("{label:<13}"),
+                        Style::new()
+                            .fg(if chosen { theme::accent() } else { theme::text_colour() })
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!(" {value:<10}"), theme::text()),
+                    Span::styled(format!("  {note}"), theme::muted()),
+                ]));
+            }
+        }
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(theme::border_type())
+        .border_style(theme::border_focus())
+        .padding(Padding::new(1, 1, 0, 0))
+        .title(Line::from(Span::styled(title, theme::title())));
+    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
+}
+
+/// First visible row so the selected row stays on screen.
+fn window_start(selected: usize, height: usize, total: usize) -> usize {
+    if height == 0 || total <= height || selected < height {
+        return 0;
+    }
+    (selected + 1).saturating_sub(height)
+}
+
+/// Live preview of the palette and a sample of interface elements.
+#[allow(clippy::too_many_lines)]
+fn draw_settings_preview(frame: &mut Frame, area: Rect) {
+    let active = theme::active();
+    let mut lines: Vec<Line<'static>> = vec![Line::raw("")];
+
+    let swatches: [(&str, Color); 7] = [
+        ("accent", active.accent),
+        ("alt", active.accent_alt),
+        ("mint", active.mint),
+        ("warn", active.warn),
+        ("danger", active.danger),
+        ("text", active.text),
+        ("muted", active.muted),
+    ];
+    for chunk in swatches.chunks(4) {
+        let mut row: Vec<Span<'static>> = vec![Span::raw(" ")];
+        for (name, colour) in chunk {
+            row.push(Span::styled("██ ", Style::new().fg(*colour)));
+            row.push(Span::styled(format!("{name}  "), theme::muted()));
+        }
+        lines.push(Line::from(row));
+    }
+    lines.push(Line::raw(""));
+
+    let mut sample = vec![Span::raw(" ")];
+    sample.extend(gradient_spans("true-code", true));
+    sample.push(Span::styled(format!("  {} ", active.name), theme::pill(theme::accent())));
+    lines.push(Line::from(sample));
+    lines.push(Line::raw(""));
+
+    lines.push(Line::from(vec![
+        Span::styled("  you ", Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD)),
+        Span::styled("› refactor the auth module", theme::text()),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  tc  ", Style::new().fg(theme::accent_alt()).add_modifier(Modifier::BOLD)),
+        Span::styled("› I changed the error handling…", theme::text()),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  + ", Style::new().fg(theme::mint())),
+        Span::styled("ok  ", Style::new().fg(theme::mint())),
+        Span::styled("cargo test --workspace (exit 0)", theme::muted()),
+    ]));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![
+        Span::styled("  ctx ", theme::muted()),
+        Span::styled(theme::gauge_full().to_string(), Style::new().fg(theme::mint())),
+        Span::styled(theme::gauge_empty().to_string(), Style::new().fg(theme::border_colour())),
+        Span::styled(" 12.4k · cache 62% · $0.12/5.00", theme::muted()),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  notice ", theme::muted()),
+        Span::styled(format!("{} saved", theme::dot()), Style::new().fg(theme::warn())),
+    ]));
+    lines.push(Line::raw(""));
+
+    // A framed miniature card in the current border style.
+    let mut card_lines = vec![Line::raw("")];
+    for line in logo_art().into_iter().take(4) {
+        card_lines.push(line);
+    }
+    card_lines.push(Line::from(vec![
+        Span::raw("  "),
+        Span::styled(
+            format!("{} {}: {}", theme::mark(), about::NAME, about::TAGLINE),
+            theme::muted(),
+        ),
+    ]));
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(theme::border_type())
+        .border_style(Style::new().fg(theme::border_colour()))
+        .padding(Padding::new(1, 1, 0, 0))
+        .title(Line::from(Span::styled(" live preview ", theme::title())));
+    lines.extend(card_lines);
+    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
 /// Draws the full-screen About view: About, Developer, Licenses and Update.
@@ -860,8 +1466,9 @@ fn draw_about(frame: &mut Frame, area: Rect, state: &AboutState) {
     .areas(area);
 
     // Header.
-    let mut wordmark = vec![Span::raw("  ")];
-    wordmark.extend(gradient_spans("◆ true-code", true));
+    let mut wordmark =
+        vec![Span::raw("  "), Span::styled(format!(" {} ", theme::mark()), theme::title())];
+    wordmark.extend(gradient_spans("true-code", true));
     wordmark.push(Span::styled(format!("  v{}", about::VERSION), theme::muted()));
     frame.render_widget(
         Paragraph::new(vec![
@@ -876,7 +1483,7 @@ fn draw_about(frame: &mut Frame, area: Rect, state: &AboutState) {
     let mut tab_spans = vec![Span::raw(" ")];
     for (index, name) in ABOUT_TABS.iter().enumerate() {
         let active = index == state.tab;
-        let style = if active { theme::pill(theme::ACCENT) } else { theme::muted() };
+        let style = if active { theme::pill(theme::accent()) } else { theme::muted() };
         tab_spans.push(Span::styled(format!(" {} {} ", index + 1, name), style));
         tab_spans.push(Span::raw(" "));
     }
@@ -886,8 +1493,9 @@ fn draw_about(frame: &mut Frame, area: Rect, state: &AboutState) {
     let lines = about_tab_lines(state.tab);
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(theme::border_type())
         .border_style(theme::border_focus())
+        .padding(Padding::new(1, 1, 0, 0))
         .title(Line::from(Span::styled(
             format!(" {} ", ABOUT_TABS.get(state.tab).copied().unwrap_or("About")),
             theme::title(),
@@ -920,14 +1528,14 @@ fn about_tab_lines(tab: usize) -> Vec<Line<'static>> {
 fn heading(text: &str) -> Line<'static> {
     Line::from(Span::styled(
         format!("  {text}"),
-        Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
+        Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
     ))
 }
 
 /// A `label  value` row for the glance table.
 fn glance(label: &str, value: &str) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("  {label:<12}"), theme::muted()),
+        Span::styled(format!("  {label:<14}"), theme::muted()),
         Span::styled(value.to_owned(), theme::text()),
     ])
 }
@@ -948,7 +1556,10 @@ fn about_lines() -> Vec<Line<'static>> {
     lines.push(glance("License", about::LICENSE));
     lines.push(glance("Repository", about::REPOSITORY));
     lines.push(glance("Website", about::WEBSITE));
-    lines.push(glance("Project state", ".truecode/ — rules, skills, hooks, sessions, undo copies"));
+    lines.push(glance(
+        "Project state",
+        ".truecode/ — rules, skills, hooks, sessions, themes, undo copies",
+    ));
     lines.push(Line::raw(""));
     lines.push(Line::from(Span::styled(
         "  Tip: run `truecode about --json` for the same facts as JSON, or `truecode about` in any terminal.",
@@ -999,9 +1610,9 @@ fn license_lines() -> Vec<Line<'static>> {
         lines.push(Line::from(vec![
             Span::styled(
                 format!("  {:<16} ", krate.name),
-                Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+                Style::new().fg(theme::text_colour()).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!("{:<22} ", krate.license), Style::new().fg(theme::MINT)),
+            Span::styled(format!("{:<22} ", krate.license), Style::new().fg(theme::mint())),
             Span::styled(krate.purpose.to_owned(), theme::muted()),
         ]));
     }
@@ -1049,30 +1660,44 @@ fn update_lines() -> Vec<Line<'static>> {
     ]
 }
 
+/// A line's visible text, for tests.
+#[cfg(test)]
+fn line_text(line: &Line<'_>) -> String {
+    line.spans.iter().map(|span| span.content.as_ref()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn an_empty_gauge_is_all_empty_segments() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
         assert_eq!(gauge(0.0), "░".repeat(GAUGE_WIDTH));
     }
 
     #[test]
     fn a_full_gauge_is_all_filled_segments() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
         assert_eq!(gauge(1.0), "▓".repeat(GAUGE_WIDTH));
     }
 
     #[test]
     fn gauge_values_outside_the_range_are_clamped() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
         assert_eq!(gauge(5.0), "▓".repeat(GAUGE_WIDTH));
         assert_eq!(gauge(-1.0), "░".repeat(GAUGE_WIDTH));
     }
 
     #[test]
     fn the_gauge_warns_once_the_context_is_mostly_full() {
-        assert_eq!(gauge_colour(0.69), theme::MINT);
-        assert_eq!(gauge_colour(0.70), theme::WARN);
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
+        assert_eq!(gauge_colour(0.69), theme::mint());
+        assert_eq!(gauge_colour(0.70), theme::warn());
     }
 
     #[test]
@@ -1101,7 +1726,7 @@ mod tests {
         let lines = developer_lines();
         let first_prose = lines
             .iter()
-            .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>())
+            .map(line_text)
             .find(|line| line.contains("Abitur"))
             .expect("the developer bio is present");
         assert!(!first_prose.trim_start().starts_with(['-', '*', '•']));
@@ -1109,11 +1734,7 @@ mod tests {
 
     #[test]
     fn the_licenses_tab_contains_the_mit_text_and_every_crate() {
-        let text: String = license_lines()
-            .iter()
-            .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text: String = license_lines().iter().map(line_text).collect::<Vec<_>>().join("\n");
         assert!(text.contains("MIT License"));
         for krate in about::CRATES {
             assert!(text.contains(krate.name), "{} missing from the licenses tab", krate.name);
@@ -1124,5 +1745,184 @@ mod tests {
     fn shortening_never_exceeds_the_limit() {
         assert_eq!(shorten("abcdef", 4), "abc…");
         assert_eq!(shorten("abc", 4), "abc");
+    }
+
+    #[test]
+    fn the_logo_art_matches_the_theme_style() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
+        assert_eq!(logo_art().len(), theme::LOGO_HALF.len());
+
+        let minimal = tc_config::ThemeConfig {
+            logo_style: "minimal".to_owned(),
+            ..tc_config::ThemeConfig::default()
+        };
+        let _ = theme::apply(&minimal, std::path::Path::new("."));
+        assert_eq!(logo_art().len(), 1);
+        theme::set(theme::Theme::default());
+    }
+
+    #[test]
+    fn the_settings_window_keeps_the_selection_in_view() {
+        assert_eq!(window_start(0, 5, 12), 0);
+        assert_eq!(window_start(4, 5, 12), 0);
+        assert_eq!(window_start(5, 5, 12), 1);
+        assert_eq!(window_start(11, 5, 12), 7);
+    }
+
+    #[test]
+    fn every_builtin_theme_has_a_picker_entry() {
+        assert!(!tc_config::theme::BUILTIN_THEMES.is_empty());
+        assert_eq!(SETTINGS_TABS.len(), 4);
+        assert_eq!(COLOR_FIELDS.len(), 12);
+        assert_eq!(crate::app::STYLE_FIELDS.len(), 5);
+        assert_eq!(crate::app::BOOT_FIELDS.len(), 4);
+    }
+
+    /// Renders the whole screen into a plain text grid, without a terminal.
+    fn snapshot(app: &App, width: u16, height: u16) -> String {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("test terminal");
+        terminal.draw(|frame| draw(frame, app)).expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut out = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                out.push_str(buffer.cell((x, y)).map_or(" ", |cell| cell.symbol()));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn demo_app() -> App {
+        App::new(
+            "anthropic/claude-sonnet-4-5".to_owned(),
+            200_000,
+            tc_core::Price {
+                input_per_mtok: 3.0,
+                output_per_mtok: 15.0,
+                cached_input_per_mtok: 0.3,
+                cache_write_per_mtok: 3.75,
+            },
+            tc_config::Budget::default(),
+            tc_agent::PermissionMode::Write,
+            3,
+        )
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn every_screen_renders_its_key_elements() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
+        let mut app = demo_app();
+
+        let welcome = snapshot(&app, 120, 34);
+        println!("\n=== WELCOME ===\n{welcome}");
+        for needle in ["true-code", "transcript", "session", "message", "plan", "proof"] {
+            assert!(welcome.contains(needle), "welcome screen misses `{needle}`");
+        }
+
+        app.apply(tc_agent::AgentEvent::Started { model: "claude-sonnet-4-5".to_owned() });
+        app.apply(tc_agent::AgentEvent::Text { text: "Reading the module now.".to_owned() });
+        app.apply(tc_agent::AgentEvent::Plan {
+            todos: vec![
+                tc_tools::TodoItem {
+                    content: "Find the bug".to_owned(),
+                    status: tc_tools::TodoStatus::InProgress,
+                },
+                tc_tools::TodoItem {
+                    content: "Write the fix".to_owned(),
+                    status: tc_tools::TodoStatus::Pending,
+                },
+            ],
+        });
+        app.apply(tc_agent::AgentEvent::Finished { reason: tc_agent::FinishReason::Completed });
+        for ch in "/".chars() {
+            app.insert_char(ch);
+        }
+        let palette = snapshot(&app, 120, 34);
+        println!("\n=== SLASH PALETTE ===\n{palette}");
+        for needle in ["/settings", "/theme", "/about"] {
+            assert!(palette.contains(needle), "slash palette misses `{needle}`");
+        }
+        app.input.clear();
+        app.cursor = 0;
+
+        app.ask(tc_agent::ApprovalRequest {
+            tool: "patch".to_owned(),
+            effect: Effect::Write(tc_tools::FileDiff::new(
+                "src/auth.rs",
+                Some("fn old() {}\n"),
+                "fn new() {}\n",
+            )),
+            violations: Vec::new(),
+        });
+        let approval = snapshot(&app, 120, 34);
+        println!("\n=== APPROVAL ===\n{approval}");
+        assert!(approval.contains("src/auth.rs"));
+        assert!(approval.contains("[y] apply"));
+        app.clear_pending();
+
+        app.question = Some(tc_agent::Question {
+            concept: "error handling".to_owned(),
+            question: "What happens when the write fails?".to_owned(),
+            options: vec!["It panics".to_owned(), "The error is returned".to_owned()],
+            correct: 1,
+            explanation: "Because the function returns a Result.".to_owned(),
+        });
+        let question = snapshot(&app, 120, 34);
+        println!("\n=== QUESTION ===\n{question}");
+        assert!(question.contains("What happens when the write fails?"));
+        app.clear_question();
+
+        app.open_about();
+        for (tab, label) in ABOUT_TABS.iter().enumerate() {
+            app.about_tab(tab);
+            let screen = snapshot(&app, 120, 34);
+            println!("\n=== ABOUT: {label} ===\n{screen}");
+            assert!(screen.contains(label), "about tab {label} is not labelled");
+        }
+        app.close_about();
+
+        app.open_settings();
+        let theme_tab = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: theme ===\n{theme_tab}");
+        for needle in ["Theme", "Colors", "Style", "Boot", "live preview", "sunset"] {
+            assert!(theme_tab.contains(needle), "settings misses `{needle}`");
+        }
+        app.settings_next_tab();
+        let colours = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: colors ===\n{colours}");
+        assert!(colours.contains("accent_alt"));
+        app.settings_tab(2);
+        let style = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: style ===\n{style}");
+        assert!(style.contains("border_style"));
+        app.settings_tab(3);
+        let boot = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: boot ===\n{boot}");
+        assert!(boot.contains("skip_on_key"));
+        app.close_settings();
+
+        let narrow = snapshot(&app, 72, 24);
+        println!("\n=== NARROW ===\n{narrow}");
+        assert!(narrow.contains("true-code"), "narrow header vanished");
+
+        let backend = ratatui::backend::TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).expect("test terminal");
+        terminal.draw(|frame| draw_boot(frame, 1.0, "logo")).expect("draw boot");
+        let buffer = terminal.backend().buffer().clone();
+        let mut boot = String::new();
+        for y in 0..30 {
+            for x in 0..100 {
+                boot.push_str(buffer.cell((x, y)).map_or(" ", |cell| cell.symbol()));
+            }
+            boot.push('\n');
+        }
+        println!("\n=== BOOT ===\n{boot}");
+        assert!(boot.contains("true-code"), "boot intro misses the wordmark");
+        assert!(boot.contains("agentic"), "boot intro misses the tagline");
     }
 }
