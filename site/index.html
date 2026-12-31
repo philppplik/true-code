@@ -7,6 +7,8 @@
     <meta name="description" content="An open-source agentic coding harness in Rust that shows you what it did and what it cost: live cost per turn, budget caps, diff previews before every write, and evidence blocks instead of self-reported success." />
     <link rel="canonical" href="https://trc.philipp-paulik.de/" />
     <meta name="theme-color" content="#111313" />
+    <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+    <meta property="og:image" content="https://trc.philipp-paulik.de/assets/icon.png" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="true-code" />
@@ -405,7 +407,7 @@
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <header class="wrap nav">
-      <a class="brand" href="./">true-code</a>
+      <a class="brand" href="./"><img src="assets/logo-gradient.svg" alt="" width="22" height="22" />true-code</a>
       <nav>
         <a href="./#features">Features</a
         ><a href="https://github.com/philppplik/true-code#readme">Documentation ↗</a
@@ -414,6 +416,7 @@
     </header>
     <main id="main" class="wrap">
       <section class="hero">
+        <img src="assets/logo-gradient.svg" alt="true-code logo" width="64" height="64" style="display: block; margin-bottom: 18px" />
         <span class="eyebrow">OPEN SOURCE · AGENTIC CODING HARNESS</span>
         <h1>Shows you what it did.<br /><em>And what it cost.</em></h1>
         <p class="lead">
@@ -422,12 +425,12 @@
           per turn, and ends each run with machine-checkable evidence instead of a confident summary.
         </p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/philppplik/true-code#install">Install from source ↗</a
+          <a class="button primary" href="#install">Install true-code ↓</a
           ><a class="button" href="https://github.com/philppplik/true-code">View source ↗</a>
         </div>
         <div class="meta">
-          OPEN SOURCE / MIT · Rust 1.88+ · Anthropic, OpenAI and OpenRouter<br />
-          Status: Phase P1 · October 2026
+          OPEN SOURCE / MIT · Rust 1.88+ · Windows, macOS, Linux · 10 provider endpoints<br />
+          Status: v0.3.0 · December 2026
         </div>
       </section>
       <figure class="visual" style="margin-left: 0; margin-right: 0">
@@ -472,30 +475,35 @@
             <span class="number">04</span>
             <h3>Your keys stay yours</h3>
             <p>
-              Anthropic, OpenAI or OpenRouter: one key each, stored in your OS keyring, never in a
-              file. Prompt-cache accounting on every call.
+              Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Grok, Ollama, llama.cpp, LM Studio
+              or your own endpoint. Keys stay in your OS keyring; local servers need none. Twelve
+              themes and a /settings screen make the TUI yours.
             </p>
           </article>
         </div>
       </section>
-      <section class="section install">
+      <section class="section install" id="install">
         <div>
           <span class="eyebrow">GET STARTED</span>
-          <h2>One binary.<br /><em>Your provider key.</em></h2>
+          <h2>One install line.<br /><em>Your provider key.</em></h2>
           <p>
-            Requires Rust 1.88 or newer; there is no installer yet. On first run true-code asks for
-            a provider and stores the key in your OS keyring.
+            Prebuilt binaries for Windows, Linux and macOS, x64 and ARM64. The installer verifies
+            the download against the release checksums; builds from source need Rust 1.88 or
+            newer. On first run true-code asks for a provider and stores the key in your OS
+            keyring — or use Ollama, llama.cpp or LM Studio with no key at all.
           </p>
           <a class="button" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md">Full install guide ↗</a>
         </div>
         <div>
-          <pre>git clone https://github.com/philppplik/true-code
-cd true-code
-cargo install --path crates/tc-cli
+          <pre># Windows (PowerShell)
+irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex
 
-truecode auth login openrouter  # or: anthropic, openai
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh
+
+truecode auth login openrouter  # or: anthropic, openai, google, deepseek, grok
 truecode</pre>
-          <p class="meta">That puts the truecode binary on your PATH. Keys can also come from the usual environment variables.</p>
+          <p class="meta">Installs truecode to your user folder and updates PATH. Keys can also come from the usual environment variables.</p>
         </div>
       </section>
       <section class="section faq">
@@ -512,24 +520,27 @@ truecode</pre>
         <details>
           <summary>What do I need to start?</summary>
           <p>
-            Rust 1.88+ to build, and an API key for Anthropic, OpenAI or OpenRouter. The key goes
-            into your OS keyring on first run, or into the standard environment variables.
+            The one-line installer (or Rust 1.88+ to build from source) and an API key for a
+            hosted provider — Anthropic, OpenAI, Google, DeepSeek, OpenRouter or Grok — or a local
+            server such as Ollama, llama.cpp or LM Studio with no key. Keys go into your OS
+            keyring on first run, or into the standard environment variables.
           </p>
         </details>
         <details>
           <summary>What works today, and what is planned?</summary>
           <p>
-            Working in Phase P1: the agent loop with tools, diff preview and confirmation, budget
-            caps, live cost per turn, cache accounting and evidence blocks. On the roadmap and not
-            built yet: OS sandboxing, MCP and the LEARN mode that explains changes before applying
-            them.
+            Working in v0.3.0: the agent loop with tools, diff preview and confirmation, budget
+            caps, live cost per turn, cache accounting, evidence blocks, MCP client, hooks, LEARN
+            mode, verified self-update, ten provider endpoints, twelve themes, a settings screen and
+            a boot intro. Not built yet: OS sandboxing and signed installers (SmartScreen may warn
+            on first run).
           </p>
         </details>
         <details>
           <summary>Is this website a running product?</summary>
           <p>
-            No. This page explains the project. true-code is source you build and run locally; your
-            code and your keys never touch this site.
+            No. This page explains the project. true-code runs locally on your machine; your code
+            and your keys never touch this site.
           </p>
         </details>
       </section>
@@ -537,6 +548,7 @@ truecode</pre>
     <script type="application/ld+json">
     {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "true-code",
       "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux",
+      "softwareVersion": "0.3.0",
       "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
       "license": "https://opensource.org/licenses/MIT",
       "codeRepository": "https://github.com/philppplik/true-code", "url": "https://trc.philipp-paulik.de/",

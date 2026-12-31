@@ -8,6 +8,66 @@ While the version is `0.x`, breaking changes can land in a minor release.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+Ten provider endpoints, a theme engine with a full settings screen, themed
+branding and a boot intro — plus a fix for the Windows ARM64 installer.
+
+### Added
+
+- **Ten provider endpoints.** Anthropic, OpenAI, Google Gemini (native API with
+  tool calls and usage metadata), DeepSeek, OpenRouter, Grok (xAI), Ollama,
+  llama.cpp and LM Studio, plus any **custom endpoint** with `base_url`,
+  `api_style` (`openai`, `anthropic` or `google`) and an optional `api_key_env`.
+  Every OpenAI-compatible gateway and local server shares one client; local
+  endpoints need no API key. Base URLs that end in `/v1` are normalised
+  ([ADR 0015](docs/adr/0015-providers-themes-and-boot.md)).
+- **`truecode themes`** lists built-in and custom themes with their accent.
+- **Theme engine** with twelve built-in themes (midnight, aurora, sunset,
+  forest, ocean, candy, tokyo, nord, gruvbox, amber, matrix, mono) and optional
+  overrides for accent, alternate, mint, warn, danger, text, muted, border,
+  surface, on-accent, logo and background colours. Custom themes live in
+  `.truecode/themes/<name>.toml` (project) or the user config `themes/` folder.
+- **`/settings` screen** with four tabs — **Theme**, **Colors**, **Style**,
+  **Boot** — and a live preview. Colours are edited as hex with a built-in
+  editor; border style, ASCII glyphs, bold, italic and logo style can be cycled;
+  boot animation, duration, skip-on-key and on/off are configurable. Changes
+  apply immediately and are saved to the **user** config, never to the project.
+  `/theme [name]` switches themes from the command line.
+- **Boot intro** with a row-by-row logo reveal, letter-by-letter wordmark and
+  tagline; any key skips it. Configurable via `[boot]` in the user config.
+- **Themeable logo and app icon.** `assets/logo.svg` (white source),
+  `assets/logo-gradient.svg`, `assets/icon.svg`, `assets/icon.png` and
+  `assets/icon.ico`; `scripts/generate-icons.py` regenerates the raster icons.
+- **Tests**: provider catalogue, secret lookup, theme resolution and custom
+  themes, settings state and full-screen render snapshots of welcome, slash
+  palette, approval, question, About, Settings, narrow layout and boot intro.
+- **TUI**: theme name in the session card, `/settings` and `/theme` in slash
+  suggestions and help.
+
+### Changed
+
+- The TUI palette is now dynamic: the whole interface — header, borders, logo
+  art, preview, modals and boot intro — follows the active theme and style.
+- The sidebar is 34 columns wide so long model ids no longer wrap; the header
+  adapts to narrow widths; modals cover the screen behind them cleanly.
+- Request shaping is per protocol: `max_completion_tokens` only for OpenAI,
+  `max_tokens` for OpenAI-compatible gateways and Anthropic; Google uses its
+  native `streamGenerateContent` SSE format.
+- `truecode doctor`, `auth status`, `config`, `models` and the setup screen
+  understand every provider, including keyless local servers and live
+  `/v1/models` listings for local and custom endpoints.
+
+### Fixed
+
+- **Windows ARM64 installer under PowerShell 5.1**: GitHub serves
+  `SHA256SUMS.txt` as `application/octet-stream`, so `Invoke-WebRequest` handed
+  the script a `System.Byte[]` instead of text. Splitting that produced no
+  filenames and the script refused with "SHA256SUMS.txt does not list
+  truecode-windows-arm64.exe". The script now decodes the bytes as UTF-8,
+  strips a BOM and splits on CRLF/LF. Added `TRUECODE_INSTALL_DIR` support and
+  only edits `PATH` when installing to the default location.
+
 ## [0.2.0] - 2026-12-31
 
 The first tagged release: an agent you can install in one line, update with one
