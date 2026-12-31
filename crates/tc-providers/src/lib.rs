@@ -21,6 +21,42 @@ use futures::Stream;
 use tc_config::{ModelInfo, catalog::ProviderKind};
 use tc_core::{Content, Delta, Message, Price};
 
+/// Removes a leading UTF-8 byte order mark from an event stream.
+///
+/// The SSE parser in use (0.2.3) slices a leading BOM at byte index 1 and panics,
+/// because U+FEFF is three bytes in UTF-8 (RUSTSEC-2026-0733, no patched release
+/// yet). A valid event stream may start with a BOM, so the bytes are held back
+/// until it is clear whether the first three form one, then the rest is passed on.
+pub(crate) fn without_bom<S, E>(stream: S) -> impl Stream<Item = Result<bytes::Bytes, E>>
+where
+    S: Stream<Item = Result<bytes::Bytes, E>>,
+{
+    use futures::StreamExt as _;
+
+    const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+    let mut pending: Vec<u8> = Vec::new();
+    let mut decided = false;
+
+    stream.map(move |chunk| {
+        let bytes = chunk?;
+        if decided {
+            return Ok(bytes);
+        }
+        pending.extend_from_slice(&bytes);
+        if pending.starts_with(&BOM) {
+            decided = true;
+            let rest = pending.split_off(BOM.len());
+            return Ok(bytes::Bytes::from(rest));
+        }
+        if BOM.starts_with(&pending) && pending.len() < BOM.len() {
+            // Too short to tell; hold these bytes until the next chunk arrives.
+            return Ok(bytes::Bytes::new());
+        }
+        decided = true;
+        Ok(bytes::Bytes::from(std::mem::take(&mut pending)))
+    })
+}
+
 /// A stream of normalised response increments.
 pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, ProviderError>> + Send>>;
 
@@ -301,5 +337,35 @@ mod tests {
     fn requests_default_to_a_bounded_output_length() {
         let request = Request::new(None, vec![Message::user("hi")]);
         assert_eq!(request.max_tokens, DEFAULT_MAX_TOKENS);
+    }
+}
+
+#[cfg(test)]
+mod bom_tests {
+    use super::*;
+    use futures::StreamExt as _;
+
+    async fn collected(chunks: Vec<&'static [u8]>) -> Vec<u8> {
+        let stream = futures::stream::iter(
+            chunks.into_iter().map(|chunk| Ok::<_, ()>(bytes::Bytes::from_static(chunk))),
+        );
+        let out: Vec<Vec<u8>> =
+            without_bom(stream).map(|chunk| chunk.expect("infallible").to_vec()).collect().await;
+        out.concat()
+    }
+
+    #[tokio::test]
+    async fn a_leading_bom_is_removed() {
+        assert_eq!(collected(vec![b"\xEF\xBB\xBFdata: hi", b"\n\n"]).await, b"data: hi\n\n");
+    }
+
+    #[tokio::test]
+    async fn a_bom_split_across_chunks_is_removed() {
+        assert_eq!(collected(vec![b"\xEF", b"\xBB", b"\xBFdata: hi"]).await, b"data: hi");
+    }
+
+    #[tokio::test]
+    async fn ordinary_content_passes_through_unchanged() {
+        assert_eq!(collected(vec![b"data: hi", b"\n\n"]).await, b"data: hi\n\n");
     }
 }

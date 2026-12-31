@@ -12,6 +12,7 @@ authors.workspace = true
 tc-core = { workspace = true }
 tc-config = { workspace = true }
 async-trait = { workspace = true }
+bytes = { workspace = true }
 eventsource-stream = { workspace = true }
 futures = { workspace = true }
 reqwest = { workspace = true }

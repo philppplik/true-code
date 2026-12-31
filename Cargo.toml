@@ -40,6 +40,7 @@ rmcp = { version = "3.3", default-features = false, features = [
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 tokio-util = "0.7"
 futures = "0.3"
+bytes = "1"
 
 # HTTP / streaming
 # Native TLS: Schannel on Windows, Security.framework on macOS, OpenSSL on Linux.
