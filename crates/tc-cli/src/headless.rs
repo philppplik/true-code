@@ -90,6 +90,21 @@ pub async fn run(mut agent: Agent, prompt: &str) -> anyhow::Result<i32> {
 
             // Goes to stderr with everything else that is not the answer, so a
             // piped run still yields exactly the answer.
+            AgentEvent::Plan { todos } => {
+                if todos.is_empty() {
+                    eprintln!("· plan cleared");
+                } else {
+                    let done = todos
+                        .iter()
+                        .filter(|item| item.status == tc_tools::TodoStatus::Completed)
+                        .count();
+                    eprintln!("· plan {done}/{}", todos.len());
+                    for item in &todos {
+                        eprintln!("  {} {}", item.status.marker(), item.content);
+                    }
+                }
+            }
+
             AgentEvent::Notice { text } => eprintln!("· {text}"),
 
             AgentEvent::Failed { message } => {
