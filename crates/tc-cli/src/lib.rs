@@ -561,7 +561,7 @@ fn auth(action: &AuthAction) -> anyhow::Result<()> {
                 let setup = if vendor.key_required {
                     format!("truecode auth login {}", vendor.id)
                 } else {
-                    vendor.api_key_env.to_owned()
+                    "no key needed".to_owned()
                 };
                 println!(
                     "{:<16} {:<16} {:<20} {}",
@@ -745,13 +745,12 @@ fn doctor(config: &Config, cwd: &Path) -> bool {
                 None if vendor.key_required => {
                     Err(tc_config::secrets::key_for(vendor).expect_err("missing").to_string())
                 }
-                // Naming the provider's own variable matters: a hardcoded
-                // ANTHROPIC_API_KEY hint sends an OpenRouter user to set a key
-                // that will never be read.
+                // The environment variable names live in docs/INSTALL.md, so this
+                // line need not echo a name that could have come from the config.
                 None => Ok(if vendor.local {
                     "not needed (local)".to_owned()
                 } else {
-                    format!("not needed (optional: set {})", vendor.api_key_env)
+                    "not needed (optional key)".to_owned()
                 }),
             }
         }),
@@ -989,8 +988,8 @@ fn print_config(config: &Config, cwd: &Path) {
     if let Some(style) = &config.api_style {
         println!("api style          {style}");
     }
-    if let Some(env) = &config.api_key_env {
-        println!("api key env        {env}");
+    if config.api_key_env.is_some() {
+        println!("api key env        custom variable from config");
     }
     println!("budget (session)   ${:.2}", config.budget.session_limit_usd);
     println!("warn at            {} %", config.budget.warn_at_percent);
