@@ -101,7 +101,7 @@ Any OpenAI-, Anthropic- or Google-compatible endpoint works as a custom
 provider:
 
 ```toml
-# .truecode/config.toml or ~/.config/true-code/config.toml
+# .truecode/config.toml or your user config (see Themes below)
 provider = "custom"
 model = "my-model"
 base_url = "https://gateway.example.com/v1"   # `/v1` is optional
@@ -213,7 +213,7 @@ switch, `Esc` closes):
 
 Every change applies live and is saved to your **user** config
 (`~/.config/true-code/config.toml` on Unix,
-`%APPDATA%\true-code\config.toml` on Windows) — never to the repository.
+`%APPDATA%\true-code\config\config.toml` on Windows) — never to the repository.
 `/theme <name>` switches themes without opening settings; `truecode themes`
 lists what is available.
 
