@@ -73,18 +73,41 @@ in a file true-code wrote, so a config you commit can never leak a credential.
 **Or from the command line:**
 
 ```bash
-truecode auth login anthropic     # or: openai, openrouter
+truecode auth login anthropic     # or: openai, google, deepseek, openrouter, grok
 truecode auth status              # which providers have a key
 truecode auth logout openai       # remove one
 ```
 
 The key is read without echo, so it does not land in your shell history.
 
-| Provider | Key from | Why |
+| Provider | Key from | Default endpoint |
 |---|---|---|
-| **Anthropic** | [console.anthropic.com](https://console.anthropic.com/settings/keys) | The default model, `anthropic/claude-sonnet-4-5` |
-| **OpenAI** | [platform.openai.com](https://platform.openai.com/api-keys) | `openai/gpt-4.1`, `openai/gpt-4.1-mini` |
-| **OpenRouter** | [openrouter.ai/keys](https://openrouter.ai/keys) | **One key, every vendor.** Easiest if you want to try several |
+| **Anthropic** | [console.anthropic.com](https://console.anthropic.com/settings/keys) | `https://api.anthropic.com` |
+| **OpenAI** | [platform.openai.com](https://platform.openai.com/api-keys) | `https://api.openai.com` |
+| **Google Gemini** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `https://generativelanguage.googleapis.com` |
+| **DeepSeek** | [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) | `https://api.deepseek.com` |
+| **OpenRouter** | [openrouter.ai/keys](https://openrouter.ai/keys) | `https://openrouter.ai/api` |
+| **Grok (xAI)** | [console.x.ai](https://console.x.ai) | `https://api.x.ai` |
+| **Ollama** | none | `http://localhost:11434` |
+| **llama.cpp** | none | `http://localhost:8080` |
+| **LM Studio** | none | `http://localhost:1234` |
+| **Custom** | optional (`api_key_env`) | your `base_url` |
+
+Ollama, llama.cpp and LM Studio run locally and need no key — start the server,
+set the provider and model, and go. `truecode models <filter>` asks local and
+custom endpoints for their live model list.
+
+Any OpenAI-, Anthropic- or Google-compatible endpoint works as a custom
+provider:
+
+```toml
+# .truecode/config.toml or ~/.config/true-code/config.toml
+provider = "custom"
+model = "my-model"
+base_url = "https://gateway.example.com/v1"   # `/v1` is optional
+api_style = "openai"                          # openai | anthropic | google
+api_key_env = "MY_GATEWAY_KEY"                # optional; omit for keyless servers
+```
 
 OpenRouter is worth knowing about if you do not want an account per vendor. Any
 model it proxies works, whether or not this build has heard of it:
@@ -99,7 +122,8 @@ than a guessed one**.
 
 ### Environment variables still work
 
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OPENROUTER_API_KEY` are read first and
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`,
+`OPENROUTER_API_KEY`, `XAI_API_KEY` and `CUSTOM_API_KEY` are read first and
 **always win** over the keyring, so CI stays predictable.
 
 ```powershell
@@ -145,7 +169,8 @@ somewhere else.
 | `truecode auth status` | Which providers have a key |
 | `truecode learn` | What you have been asked about, and how it went |
 | `truecode init` | Write a starter rule file for this project |
-| `truecode models <filter>` | Find a model id — live list with OpenRouter |
+| `truecode models <filter>` | Find a model id — live list for OpenRouter, local and custom endpoints |
+| `truecode themes` | List built-in and custom themes |
 | `truecode constraints` | Show the project rules in force |
 | `truecode mcp` | Check the MCP servers and list the tools they offer |
 | `truecode hooks` | Show the shell hooks this project runs |
@@ -154,7 +179,8 @@ somewhere else.
 
 Inside a session: `Enter` sends · `Esc` aborts · `/` lists commands · `Tab`
 completes · `PgUp`/`PgDn` scroll · `Ctrl+C` quits. Commands: `/undo`,
-`/compact`, `/handoff`, `/model`, `/about`, `/help` plus your own commands.
+`/compact`, `/handoff`, `/model`, `/theme`, `/settings`, `/about`, `/help` plus
+your own commands.
 
 ### The About screen
 
@@ -168,6 +194,46 @@ completes · `PgUp`/`PgDn` scroll · `Ctrl+C` quits. Commands: `/undo`,
 
 `truecode about --json` returns the same facts for scripts, including the full
 licence text and the crate list.
+
+### Themes, settings and the boot intro
+
+`/settings` opens a full-screen editor with four tabs (`←`/`→` or `1`–`4` to
+switch, `Esc` closes):
+
+- **Theme** — twelve built-in themes (midnight, aurora, sunset, forest, ocean,
+  candy, tokyo, nord, gruvbox, amber, matrix, mono) plus custom themes. `R`
+  resets the colour overrides.
+- **Colors** — accent, accent_alt, mint, warn, danger, text, muted, border,
+  surface, on_accent, logo and background. `Enter` opens the hex editor for the
+  selected colour; `default` as background keeps the terminal's own.
+- **Style** — border style (rounded, plain, double, thick), glyphs (unicode or
+  ASCII), bold, italic and logo style (gradient, solid, minimal).
+- **Boot** — the start-up intro: on/off, animation (logo, wordmark, none),
+  duration in milliseconds and skip-on-key.
+
+Every change applies live and is saved to your **user** config
+(`~/.config/true-code/config.toml` on Unix,
+`%APPDATA%\true-code\config.toml` on Windows) — never to the repository.
+`/theme <name>` switches themes without opening settings; `truecode themes`
+lists what is available.
+
+Custom themes are TOML files in `.truecode/themes/<name>.toml` (project) or the
+user config `themes/` folder. `name` names the built-in theme the file starts
+from; every other field overrides the palette or style:
+
+```toml
+# .truecode/themes/neon-night.toml
+name = "midnight"
+description = "Midnight with a hot pink accent"
+accent = "#ff4fd8"
+accent_alt = "#7c5cff"
+logo = "#ff4fd8"
+border_style = "double"
+```
+
+The logo is a white SVG (`assets/logo.svg`); the TUI paints it with the theme's
+gradient. `assets/logo-gradient.svg` is the pre-coloured version used on the
+website, and `assets/icon.svg` / `icon.png` / `icon.ico` are the app icon.
 
 ## Your own commands and notes
 

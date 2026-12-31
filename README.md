@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo-gradient.svg" alt="true-code logo" width="88" height="88" />
+
 # true-code
 
 **An agentic coding harness that shows you what it did — and what it cost.**
@@ -36,8 +38,9 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 
 ## Status
 
-**v0.2.0 — a coding agent you can trust with your repository, in a terminal UI
-built for it.** What works today:
+**v0.3.0 — a coding agent you can trust with your repository, in a terminal UI
+built for it — with themes, a boot intro and ten provider endpoints.** What
+works today:
 
 - **Agent loop with tools.** The agent reads your actual code before answering:
   `read_file`, `list_dir`, `glob`, `grep`, `todo`, `webfetch` — and in write mode
@@ -80,12 +83,25 @@ built for it.** What works today:
   ([ADR 0007](docs/adr/0007-undo-from-the-event-log.md)).
 - **Append-only session log** in `.truecode/sessions/`, recording what ran, what
   you allowed, and what can still be taken back.
-- **Three providers, one key each — or one key for all of them.** Anthropic,
-  OpenAI and OpenRouter, with tool calls and prompt-cache accounting on every
-  one. Any model OpenRouter proxies works, including ones newer than this build.
+- **Ten provider endpoints, one harness.** Anthropic, OpenAI, Google Gemini
+  (native API), DeepSeek, OpenRouter, Grok (xAI), Ollama, llama.cpp, LM Studio
+  and any custom OpenAI-, Anthropic- or Google-compatible endpoint. Local servers
+  need no key; tool calls and prompt-cache accounting work on every one
+  ([ADR 0015](docs/adr/0015-providers-themes-and-boot.md)).
+- **Themes and deep customisation.** Twelve built-in themes and a `/settings`
+  screen with four tabs — Theme, Colors, Style, Boot — that applies live: accent,
+  alternate, mint, warn, danger, text, muted, border, surface, on-accent,
+  background and logo colours, border style, ASCII glyphs, bold, italic, logo
+  style and boot timing. Custom themes load from `.truecode/themes/<name>.toml`
+  or the user config; settings are saved to your user config, never the
+  repository.
 - **A TUI with a session sidebar** — model, mode, spend, cache hit rate, context
-  gauge, the model's plan and the proof verdict at a glance, slash-command
-  suggestions, and an About screen with the licences.
+  gauge, active theme, the model's plan and the proof verdict at a glance,
+  slash-command suggestions, and an About screen with the licences.
+- **A boot intro, themed logo and app icon.** A short reveal of the pixel logo
+  and wordmark on start (any key skips; can be changed or disabled in
+  `/settings` → Boot). `assets/` holds the white SVG logo, a gradient variant and
+  the app icon; `scripts/generate-icons.py` regenerates the icons.
 - **Headless mode** (`-p`) for scripts and CI.
 - **Verified releases and self-update.** `truecode update` checks; `truecode update --yes`
   downloads, verifies the SHA-256 and replaces the binary.
@@ -148,8 +164,9 @@ On a first run it asks which provider you want and lets you paste a key, which
 goes into your OS keyring — never into a file. Or do it up front:
 
 ```bash
-truecode auth login openrouter    # or: anthropic, openai
+truecode auth login openrouter    # or: anthropic, openai, google, deepseek, grok
 truecode doctor                   # checks model, key, rules, skills, session directory
+truecode themes                   # built-in and custom themes
 truecode update                   # am I behind?
 truecode about                    # product, developer, licences
 ```
@@ -201,8 +218,9 @@ truecode config                           # resolved config, and where it came f
 In the TUI: `Enter` sends · `Esc` aborts the running turn · `/` lists commands ·
 `Tab` completes a slash command · `PgUp`/`PgDn` scroll · `Ctrl+C` quits.
 `/undo` reverts the last change · `/compact` summarises the conversation ·
-`/handoff` writes a session summary · `/model` switches model · `/about` opens
-About · `/help` lists everything.
+`/handoff` writes a session summary · `/model` switches model · `/theme` switches
+theme · `/settings` opens themes, colours, style and boot · `/about` opens About ·
+`/help` lists everything.
 
 When the agent proposes a change, a diff appears and waits:
 `y` apply · `n` skip · `a` always allow this tool · `Esc` stop the run.
@@ -363,6 +381,61 @@ warn_at_percent = 70
 Run `truecode config` to see what actually took effect, which project notes were
 loaded and how many skills were found.
 
+### Providers
+
+Set `provider` and `model` in a config file, or pass `--provider` / `--model` on
+the command line. Keys are read from the environment first, then the OS keyring.
+
+| Provider | Base URL | Key |
+|---|---|---|
+| `anthropic` | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| `openai` | `https://api.openai.com` | `OPENAI_API_KEY` |
+| `google` | `https://generativelanguage.googleapis.com` | `GEMINI_API_KEY` |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+| `openrouter` | `https://openrouter.ai/api` | `OPENROUTER_API_KEY` |
+| `grok` | `https://api.x.ai` | `XAI_API_KEY` |
+| `ollama` | `http://localhost:11434` | none |
+| `llamacpp` | `http://localhost:8080` | none |
+| `lmstudio` | `http://localhost:1234` | none |
+| `custom` | your `base_url` | `CUSTOM_API_KEY` or `api_key_env` |
+
+Any other endpoint that speaks the OpenAI, Anthropic or Google protocol works as
+`provider = "custom"`:
+
+```toml
+provider = "custom"
+model = "my-model"
+base_url = "https://gateway.example.com/v1"   # `/v1` is optional
+api_style = "openai"                          # openai | anthropic | google
+api_key_env = "MY_GATEWAY_KEY"                # optional; omit for keyless servers
+```
+
+`truecode models <filter>` searches the built-in catalogue, and asks local or
+custom endpoints for their live `/v1/models` list.
+
+### Themes, logo and boot intro
+
+Twelve themes ship built in: `midnight` (default), `aurora`, `sunset`, `forest`,
+`ocean`, `candy`, `tokyo`, `nord`, `gruvbox`, `amber`, `matrix` and `mono`.
+Switch with `/theme <name>` or open `/settings` in the TUI:
+
+- **Theme** — pick a built-in or custom theme, previewed live.
+- **Colors** — edit accent, accent_alt, mint, warn, danger, text, muted, border,
+  surface, on_accent, logo and background as hex; `default` keeps the terminal's
+  own background.
+- **Style** — border style (rounded, plain, double, thick), glyphs (unicode or
+  ASCII), bold, italic and logo style (gradient, solid, minimal).
+- **Boot** — enable or disable the intro, pick logo or wordmark animation, set
+  the duration and whether any key skips it.
+
+Everything applies immediately and is saved to the **user** config
+(`~/.config/true-code/config.toml`), never into the repository. To make a theme
+for a project, drop a TOML file in `.truecode/themes/<name>.toml`: set `name` to
+the built-in theme it starts from and override any colour or style field.
+
+The logo is a white SVG (`assets/logo.svg`); the TUI paints it with the theme's
+gradient colours. `assets/icon.svg`, `icon.png` and `icon.ico` are the app icon.
+
 ## Platform support
 
 Windows is a first-class target, not an afterthought. TLS uses the native stack
@@ -376,12 +449,12 @@ for all three platforms.
 ```
 crates/
 ├── tc-core/       domain model — messages, tool calls, usage, cost, event log
-├── tc-config/     layered config, model catalogue, secrets, about, project instructions
+├── tc-config/     layered config, provider catalogue, themes, secrets, about, project instructions
 ├── tc-providers/  one narrow trait, one normalised stream, many vendors
 ├── tc-tools/      workspace-scoped tools with a hard path boundary (fs, search, edit, shell, web, todo, skills)
 ├── tc-mcp/        MCP client on rmcp; foreign tools, always confirmed
 ├── tc-agent/      the loop — turns, tool execution, guard rails, hooks, proof, learning, session log
-├── tc-tui/        ratatui interface — transcript, session sidebar, plan, diffs, About screen
+├── tc-tui/        ratatui interface — transcript, sidebar, themes, settings, boot intro, About screen
 └── tc-cli/        the `truecode` binary — headless, about, verified update
 ```
 
