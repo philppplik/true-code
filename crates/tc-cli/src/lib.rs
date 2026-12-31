@@ -14,6 +14,7 @@ mod remote;
 mod sha256;
 mod update;
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -53,7 +54,14 @@ const EXAMPLES: &str = "Examples:
   truecode mcp                             check the MCP servers and list their tools
   truecode hooks                           show the shell hooks this project runs
 
-First run? `truecode doctor` tells you what is missing.";
+  truecode setup                           guided first-time setup: provider, key, checks
+  truecode help                            every command, slash command and key at a glance
+  truecode skills                          list project skills (truecode skills <name> shows one)
+  truecode plugins                         skills, commands, hooks and MCP servers in one overview
+  truecode logs                            errors true-code recorded recently (--clear empties the log)
+  truecode --effort high                   more reasoning for this run (off, low, medium, high, ultra)
+
+First run? `truecode setup` or `truecode doctor` tells you what is missing.";
 
 /// Starter content for `.truecode/constraints.toml`.
 const CONSTRAINTS_TEMPLATE: &str = r##"# Project rules for true-code.
@@ -123,6 +131,9 @@ const CONSTRAINTS_TEMPLATE: &str = r##"# Project rules for true-code.
     about = "An agentic coding harness that shows you what it did — and what it cost.",
     long_about = None,
     after_help = EXAMPLES,
+    // `truecode help [topic]` is our own grouped guide; keep clap's flag-based
+    // --help and free the subcommand name for it.
+    disable_help_subcommand = true,
 )]
 struct Cli {
     /// Run a single prompt without the TUI and print the answer to stdout.
@@ -150,6 +161,12 @@ struct Cli {
     /// codebase; this is the only lever that reliably works against that.
     #[arg(long)]
     learn: bool,
+
+    /// Reasoning effort sent to the model: off, low, medium, high or ultra.
+    ///
+    /// Saved with `/effort` in the TUI; this flag overrides it for one run.
+    #[arg(long, value_name = "LEVEL")]
+    effort: Option<String>,
 
     /// Log what true-code is doing to stderr.
     ///
@@ -216,6 +233,35 @@ enum Command {
     ///
     /// The way to find out whether a server works without starting a session.
     Mcp,
+    /// Guided first-time setup: pick a provider, store a key and run the checks.
+    Setup,
+    /// Show the reference: commands, extensions, slash commands and keys.
+    Help {
+        /// A command or topic, e.g. `setup`, `mcp`, `security`.
+        topic: Option<String>,
+    },
+    /// List the skills in this project, or show one skill's instructions.
+    Skills {
+        /// Show the full instructions of this skill.
+        show: Option<String>,
+    },
+    /// List the project extensions: skills, commands, hooks and MCP servers.
+    Plugins,
+    /// Show recorded errors, or clear the log with --clear.
+    ///
+    /// true-code appends provider, agent and CLI failures to a log file so they
+    /// can be compared and used to improve the next release.
+    Logs {
+        /// Empty the log instead of printing it.
+        #[arg(long)]
+        clear: bool,
+        /// How many of the newest entries to show.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Print entries as JSON lines, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Store, check or remove an API key.
     Auth {
         #[command(subcommand)]
@@ -241,7 +287,22 @@ enum AuthAction {
 }
 
 /// Runs the CLI. Both binaries are one line calling this.
+///
+/// A failing run is recorded in the error log before the error leaves, so a
+/// problem seen once can be looked up later with `truecode logs`.
 pub fn run() -> anyhow::Result<()> {
+    let result = run_inner();
+    if let Err(err) = &result {
+        tc_config::errorlog::record(
+            "cli",
+            &format!("{err:#}"),
+            serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
+        );
+    }
+    result
+}
+
+fn run_inner() -> anyhow::Result<()> {
     let cli = Cli::parse();
     init_tracing(cli.verbose);
 
@@ -253,6 +314,11 @@ pub fn run() -> anyhow::Result<()> {
     let mut config = Config::load(&cwd)?;
     if let Some(model) = cli.model {
         config.model = model;
+    }
+    if let Some(raw) = cli.effort {
+        config.effort = tc_config::Effort::parse(&raw).ok_or_else(|| {
+            anyhow::anyhow!("unknown effort `{raw}` — use off, low, medium, high or ultra")
+        })?;
     }
 
     match cli.command {
@@ -274,6 +340,15 @@ pub fn run() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
+        Some(Command::Setup) => {
+            if !setup(&cwd)? {
+                std::process::exit(1);
+            }
+        }
+        Some(Command::Help { topic }) => print_help(topic.as_deref(), &cwd)?,
+        Some(Command::Skills { show }) => print_skills(&cwd, show.as_deref())?,
+        Some(Command::Plugins) => print_plugins(&cwd)?,
+        Some(Command::Logs { clear, limit, json }) => print_errors(clear, limit, json),
         Some(Command::Verify) => {
             if !verify(&cwd)? {
                 std::process::exit(1);
@@ -589,10 +664,12 @@ fn auth(action: &AuthAction) -> anyhow::Result<()> {
             println!("Stored in the system keyring.");
             if std::env::var(vendor.api_key_env).is_ok() {
                 // Saying nothing here would leave someone debugging why their new
-                // key had no effect.
+                // key had no effect. The variable name is not printed: CodeQL
+                // flags environment-variable names in log output as sensitive,
+                // and the hint says everything the person needs to act on it.
                 println!(
-                    "Note: {} is also set in your environment and takes precedence.",
-                    vendor.api_key_env
+                    "Note: an environment variable for {} is also set and takes precedence.",
+                    vendor.name
                 );
             }
         }
@@ -1081,6 +1158,423 @@ Hooks run shell commands with your privileges, from a file in this"
     Ok(())
 }
 
+/// Runs the guided setup: choose a provider, store a key, then check the setup.
+///
+/// This is the terminal counterpart to the desktop onboarding: the same steps,
+/// the same checks, no TUI required. Without a terminal it prints what is
+/// missing instead of waiting for input.
+///
+/// Returns whether the setup is ready afterwards.
+fn setup(cwd: &Path) -> anyhow::Result<bool> {
+    use std::io::{IsTerminal as _, Write as _};
+
+    let mut config = Config::load(cwd)?;
+    println!("true-code setup\n");
+    println!("  project   {}", cwd.display());
+    println!("  provider  {}", config.provider);
+    println!("  model     {}", config.model);
+
+    let current = config.vendor().ok().copied();
+    if config.api_key().is_err() {
+        let Some(vendor) = current else {
+            println!("\nSet `provider` in .truecode/config.toml first.");
+            return Ok(false);
+        };
+        if vendor.key_required {
+            println!("\nNo API key found for {}.", vendor.name);
+        }
+
+        if !std::io::stdin().is_terminal() {
+            println!("\nRun `truecode auth login {}` in a terminal to store a key.", vendor.id);
+            return Ok(false);
+        }
+
+        println!("\nProviders:");
+        let vendors = tc_config::catalog::VENDORS;
+        for (index, entry) in vendors.iter().enumerate() {
+            let key = if entry.key_required { "needs a key" } else { "no key needed" };
+            println!("  {:>2}.  {:<14} {:<26} {}", index + 1, entry.id, entry.name, key);
+        }
+        print!("\nChoose a provider [Enter keeps {}]: ", vendor.id);
+        std::io::stdout().flush()?;
+        let mut choice = String::new();
+        std::io::stdin().read_line(&mut choice)?;
+        let choice = choice.trim();
+        let chosen = if choice.is_empty() {
+            vendor
+        } else {
+            let index: usize = choice
+                .parse()
+                .map_err(|_| anyhow::anyhow!("`{choice}` is not a number from the list"))?;
+            vendors
+                .get(index.wrapping_sub(1))
+                .copied()
+                .ok_or_else(|| anyhow::anyhow!("pick a number between 1 and {}", vendors.len()))?
+        };
+
+        if chosen.key_required {
+            println!("Get a key at {}", chosen.signup_url);
+            // Read without echo: a key pasted into a terminal otherwise lands in
+            // the scrollback and, on most shells, in the history file.
+            let key = rpassword::prompt_password(format!("{} API key: ", chosen.name))?;
+            if key.trim().is_empty() {
+                anyhow::bail!("nothing entered — no key was stored");
+            }
+            tc_config::secrets::store(&chosen, key.trim())?;
+            println!("Stored the key in the system keyring.");
+        }
+
+        if config.provider != chosen.id {
+            println!(
+                "Using {} with {} — change it in .truecode/config.toml or with --model.",
+                chosen.name, chosen.default_model
+            );
+            tc_config::remember_provider(cwd, chosen.id, chosen.default_model)?;
+        }
+        if !chosen.key_required && (chosen.local || chosen.id == "custom") {
+            println!(
+                "Adjust base URL, API style or the local model in .truecode/config.toml if needed."
+            );
+        }
+        config = Config::load(cwd)?;
+    } else {
+        println!("\nAPI key found — nothing to store.");
+    }
+
+    println!();
+    let ready = doctor(&config, cwd);
+    if ready {
+        println!(
+            "\nNext: `truecode` starts a session, `truecode --permission-mode write` lets it edit."
+        );
+    } else {
+        println!("\nFix the FAIL lines above, then run `truecode setup` again.");
+    }
+    Ok(ready)
+}
+
+/// The general reference shown by `truecode help`.
+fn help_text(cwd: &Path) -> String {
+    let mut out = String::new();
+    out.push_str(
+        "true-code — an agentic coding harness that shows you what it did, and what it cost.\n\n\
+         START\n\
+         \x20 truecode setup                 guided first-time setup: provider, key, checks\n\
+         \x20 truecode                       start a session in this folder (read-only)\n\
+         \x20 truecode -p \"...\"              one prompt, answer on stdout (scripts, CI)\n\
+         \x20 truecode --permission-mode write  let it edit files, with confirmation\n\
+         \x20 truecode --learn               ask one question after each change\n\n\
+         EVERYDAY\n\
+         \x20 doctor     check provider, model, key, rules and the session directory\n\
+         \x20 config     show the resolved configuration and where each value came from\n\
+         \x20 models     list the catalogue, or ask a gateway for its live list\n\
+         \x20 auth       login / status / logout for provider keys\n\
+         \x20 verify     run this project's build, test and lint commands\n\
+         \x20 undo       revert the newest change true-code made in this project\n\
+         \x20 learn      what you have been asked, and how it went\n\
+         \x20 constraints  project rules in force, checked and unchecked\n\
+         \x20 themes     list themes and show the active one\n\
+         \x20 init       write a starter .truecode/constraints.toml\n\
+         \x20 update     check for a newer release (--yes downloads and verifies)\n\
+         \x20 logs       show recorded errors (--clear, --json, --limit N)\n\
+         \x20 about      about true-code, the developer and licenses (--json)\n\n\
+         EXTENSIONS\n\
+         \x20 skills     list project skills; `truecode skills <name>` shows one\n\
+         \x20 plugins    skills, commands, hooks and MCP servers in one overview\n\
+         \x20 mcp        start the configured MCP servers and list their tools\n\
+         \x20 hooks      show the shell hooks this project runs\n\n\
+         SLASH COMMANDS (inside a session)\n\
+         \x20 /help  /model  /effort  /theme  /settings  /about  /undo  /compact  /handoff\n\
+         \x20 /new  /clear  /status  /export  /init  /sessions  /logs  /quit\n\
+         \x20 Project commands live in .truecode/commands/<name>.md and show up in /help.\n\n\
+         KEYS\n\
+         \x20 Enter  send     Shift+Enter  new line     Tab  complete a slash command\n\
+         \x20 ←/→ move     Ctrl+←/→ by word     Shift+←/→ select     Home/End line ends\n\
+         \x20 Ctrl+A select all   Ctrl+K/U cut to end/start   Ctrl+W delete word   Delete\n\
+         \x20 ↑/↓  recall earlier prompts     PgUp/PgDn, Shift+↑/↓ or wheel  scroll\n\
+         \x20 y / n / a  approve, deny, or allow this tool for the session\n\
+         \x20 Esc  stop a run or close a dialog     Ctrl+C  quit\n\n\
+         `truecode help <topic>` shows one topic: setup, auth, mcp, skills, plugins, hooks,\n\
+         rules, security, desktop, config, logs, effort.\n\
+         Docs: https://github.com/philppplik/true-code#readme · https://github.com/philppplik/true-code/blob/master/docs/INSTALL.md\n",
+    );
+    match tc_agent::commands::load(cwd) {
+        Ok(commands) if !commands.is_empty() => {
+            out.push_str("\nProject commands in this folder:\n");
+            for command in &commands {
+                let _ = writeln!(out, "  /{}", command.summary());
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// One focused help topic, or `None` when the topic is unknown.
+fn help_topic(topic: &str) -> Option<&'static str> {
+    let text = match topic {
+        "setup" => {
+            "truecode setup\n\n\
+             Walks through the first run: shows the current provider and model, lets you pick\n\
+             another provider, stores a key in the system keyring (input is hidden) and then\n\
+             runs `truecode doctor`. Keys are never written to the project or to config files.\n\
+             Without a terminal it only reports what is missing.\n"
+        }
+        "auth" => {
+            "truecode auth\n\n\
+             truecode auth login <provider>   store a key in the system keyring (hidden input)\n\
+             truecode auth status             show which providers have a key, and where from\n\
+             truecode auth logout <provider>  remove a stored key\n\n\
+             An environment variable always wins over the keyring. The variable names per\n\
+             provider are listed in docs/INSTALL.md.\n"
+        }
+        "mcp" => {
+            "truecode mcp\n\n\
+             Starts every enabled server from .truecode/mcp.toml, lists the tools each one\n\
+             offers and stops them again. Exit code 1 if a server failed, so CI can check it.\n\
+             Every MCP tool call is confirmed before it runs: the protocol's read-only hint\n\
+             is a claim by the server, not a guarantee.\n"
+        }
+        "skills" => {
+            "truecode skills\n\n\
+             A skill is .truecode/skills/<name>/SKILL.md with a short front matter (name,\n\
+             description) and a body of instructions. Only descriptions sit in the prompt;\n\
+             the body is loaded when the task matches. `truecode skills` lists them,\n\
+             `truecode skills <name>` prints one. Skills are text only: no scripts, no includes.\n"
+        }
+        "plugins" => {
+            "truecode plugins\n\n\
+             One overview of everything this project adds to true-code: skills, slash\n\
+             commands, hooks and MCP servers. Each entry names the file it comes from, so\n\
+             the list is also an audit. Extensions are plain project files, not packages.\n"
+        }
+        "hooks" => {
+            "truecode hooks\n\n\
+             Hooks live in .truecode/hooks.toml and run shell commands with your privileges.\n\
+             Events: pre-tool (exit code 2 refuses the call), post-tool, stop. A broken hook\n\
+             is reported but does not block. Hooks are project files — review them like code.\n"
+        }
+        "rules" | "constraints" => {
+            "truecode constraints\n\n\
+             Rules live in .truecode/constraints.toml. Checked constraints have a forbid_*\n\
+             pattern and are evaluated before every change; reminders are only shown to the\n\
+             model. `truecode init` writes a starter file with every rule commented out.\n"
+        }
+        "security" => {
+            "Security model\n\n\
+             Keys live in the OS keyring or the environment, never in the project. Tools are\n\
+             confined to the project root. Every write shows a diff and every command asks\n\
+             first; Enter never approves. MCP tools always need approval. Updates download\n\
+             from GitHub releases, verify SHA-256 and keep the old binary until the swap\n\
+             succeeds. See SECURITY.md in the repository.\n"
+        }
+        "desktop" => {
+            "true-code desktop\n\n\
+             A native window for Windows, macOS and Linux over the same engine, config files\n\
+             and session logs as the CLI: chat, project rules, sessions with undo, providers,\n\
+             themes, settings and about. Build from source with `cargo run` in\n\
+             desktop/src-tauri, or install a release bundle.\n"
+        }
+        "config" => {
+            "truecode config\n\n\
+             Values come from .truecode/config.toml in the project and the user config file.\n\
+             `truecode config` prints the resolved view. Provider and model can be set per\n\
+             project; themes, the boot intro and effort are saved in the user config.\n"
+        }
+        "logs" | "errors" => {
+            "truecode logs\n\n\
+             true-code appends provider, agent and CLI failures to errors.jsonl in its\n\
+             data directory. `truecode logs` shows the newest entries; `--json` prints\n\
+             one JSON object per line, `--limit N` changes how many are shown, and\n\
+             `--clear` empties the log. Keys, prompts and file contents are never logged.\n"
+        }
+        "effort" | "reasoning" => {
+            "Effort levels\n\n\
+             off, low, medium, high, ultra. One scale, mapped per provider: OpenAI gets\n\
+             reasoning_effort, Anthropic and Gemini get a thinking budget. Set it with\n\
+             `truecode --effort high`, `/effort high` in the TUI (saved to the user\n\
+             config), or `effort = \"high\"` in config.toml. It is sent on every turn.\n"
+        }
+        _ => return None,
+    };
+    Some(text)
+}
+
+/// Prints the general guide or one topic.
+fn print_help(topic: Option<&str>, cwd: &Path) -> anyhow::Result<()> {
+    if let Some(topic) = topic {
+        let Some(text) = help_topic(topic) else {
+            anyhow::bail!(
+                "unknown help topic `{topic}` — try one of: setup, auth, mcp, skills, plugins, hooks, rules, security, desktop, config, logs, effort"
+            );
+        };
+        print!("{text}");
+        return Ok(());
+    }
+    print!("{}", help_text(cwd));
+    Ok(())
+}
+
+/// Prints the recorded errors, clears the log, or prints JSON lines.
+fn print_errors(clear: bool, limit: usize, json: bool) {
+    if clear {
+        if tc_config::errorlog::clear() {
+            println!("Error log cleared.");
+        } else {
+            println!("Error log is already empty.");
+        }
+        return;
+    }
+
+    let entries = tc_config::errorlog::recent(limit);
+    if json {
+        for entry in entries {
+            if let Ok(line) = serde_json::to_string(&entry) {
+                println!("{line}");
+            }
+        }
+        return;
+    }
+    if entries.is_empty() {
+        println!("No errors recorded.");
+        return;
+    }
+    for entry in entries {
+        println!("{}  [{}]", entry.at, entry.scope);
+        for line in entry.message.lines() {
+            println!("  {line}");
+        }
+        if let Some(model) = entry.context.get("model").and_then(serde_json::Value::as_str) {
+            println!("  model: {model}");
+        }
+        println!();
+    }
+    if let Some(path) = tc_config::errorlog::log_path() {
+        println!("Log file: {}", path.display());
+    }
+}
+
+/// Shortens a line for a table column on a character boundary.
+fn clip_chars(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(limit.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Lists project skills, or prints one skill's instructions.
+fn print_skills(cwd: &Path, show: Option<&str>) -> anyhow::Result<()> {
+    let skills = tc_tools::skills::load(cwd);
+
+    if let Some(name) = show {
+        let Some(skill) = skills.iter().find(|skill| skill.name == name) else {
+            let names: Vec<&str> = skills.iter().map(|skill| skill.name.as_str()).collect();
+            if names.is_empty() {
+                anyhow::bail!("no skills in this project — add .truecode/skills/<name>/SKILL.md");
+            }
+            anyhow::bail!("unknown skill `{name}` — available: {}", names.join(", "));
+        };
+        println!("# {}", skill.name);
+        if !skill.description.is_empty() {
+            println!("\n{}", skill.description);
+        }
+        println!("\nFrom {}\n\n{}", skill.path, skill.body);
+        return Ok(());
+    }
+
+    if skills.is_empty() {
+        println!(
+            "No skills in this project.\n\n\
+             Add one as .truecode/skills/<name>/SKILL.md — front matter with `name` and\n\
+             `description`, then the instructions. Only the descriptions stay in the prompt;\n\
+             the body loads when the model asks for it with the `skill` tool."
+        );
+        return Ok(());
+    }
+
+    println!("{:<20} {:<46} FILE", "SKILL", "DESCRIPTION");
+    for skill in &skills {
+        println!(
+            "{:<20} {:<46} {}",
+            clip_chars(&skill.name, 20),
+            clip_chars(&skill.description, 46),
+            skill.path
+        );
+    }
+    println!("\nShow one: truecode skills <name>");
+    Ok(())
+}
+
+/// Lists the project's extensions in one place.
+///
+/// Skills, commands, hooks and MCP servers are all plain project files. Showing
+/// them together makes it obvious what a checkout can ask the agent to do —
+/// including the hooks and MCP servers that run code on your machine.
+fn print_plugins(cwd: &Path) -> anyhow::Result<()> {
+    let skills = tc_tools::skills::load(cwd);
+    let commands = tc_agent::commands::load(cwd)?;
+    let hooks = tc_agent::HookSet::load(cwd)?;
+    let mcp = tc_mcp::McpConfig::load(cwd)?;
+    let mcp_enabled = mcp.enabled().count();
+
+    println!("Extensions in {}\n", cwd.display());
+
+    println!("  Skills ({} in .truecode/skills)", skills.len());
+    if skills.is_empty() {
+        println!("    none");
+    }
+    for skill in &skills {
+        println!("    {:<24} {}", skill.name, clip_chars(&skill.description, 68));
+    }
+
+    println!("\n  Commands ({} in .truecode/commands)", commands.len());
+    if commands.is_empty() {
+        println!("    none");
+    }
+    for command in &commands {
+        println!(
+            "    {:<24} {}",
+            format!("/{}", command.name),
+            clip_chars(&command.description, 68)
+        );
+    }
+
+    println!("\n  Hooks ({} in .truecode/hooks.toml)", hooks.iter().count());
+    if hooks.is_empty() {
+        println!("    none");
+    }
+    for hook in hooks.iter() {
+        let event = match hook.event {
+            tc_agent::hooks::Event::PreTool => "pre-tool",
+            tc_agent::hooks::Event::PostTool => "post-tool",
+            tc_agent::hooks::Event::Stop => "stop",
+        };
+        println!("    {:<24} $ {}", event, clip_chars(&hook.command, 68));
+    }
+
+    println!(
+        "\n  MCP servers ({} configured, {} enabled, in .truecode/mcp.toml)",
+        mcp.servers.len(),
+        mcp_enabled
+    );
+    if mcp.servers.is_empty() {
+        println!("    none");
+    }
+    for (name, server) in &mcp.servers {
+        let state = if server.enabled { "enabled" } else { "disabled" };
+        println!("    {:<24} {:<9} {} {}", name, state, server.command, server.args.join(" "));
+    }
+
+    println!(
+        "\nSkills and commands are text. Hooks and MCP servers run code with your\n\
+         privileges — review them like code. Try a server with `truecode mcp`.\n\
+         Show a skill with `truecode skills <name>`."
+    );
+    Ok(())
+}
+
 /// Starts the configured MCP servers, reports what they offer, and stops them.
 ///
 /// Returns false if any configured server failed, so a setup check can be a CI
@@ -1208,5 +1702,42 @@ mod tests {
         let cli = Cli::try_parse_from(["truecode"]).expect("parses");
         assert!(cli.prompt.is_none());
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn setup_help_skills_and_plugins_are_reachable() {
+        let cli = Cli::try_parse_from(["truecode", "setup"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::Setup)));
+        let cli = Cli::try_parse_from(["truecode", "help"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::Help { topic: None })));
+        let cli = Cli::try_parse_from(["truecode", "help", "mcp"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::Help { .. })));
+        let cli = Cli::try_parse_from(["truecode", "skills", "review"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::Skills { .. })));
+        let cli = Cli::try_parse_from(["truecode", "plugins"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::Plugins)));
+    }
+
+    #[test]
+    fn the_guide_and_topics_cover_the_main_commands() {
+        let text = help_text(Path::new("."));
+        for needle in ["setup", "help", "skills", "plugins", "mcp", "hooks", "doctor"] {
+            assert!(text.contains(needle), "guide is missing {needle}");
+        }
+        for topic in [
+            "setup", "auth", "mcp", "skills", "plugins", "hooks", "rules", "security", "desktop",
+            "config",
+        ] {
+            assert!(help_topic(topic).is_some(), "missing help topic {topic}");
+        }
+        assert!(help_topic("nonsense").is_none());
+    }
+
+    #[test]
+    fn long_lines_are_clipped_on_a_character_boundary() {
+        assert_eq!(clip_chars("short", 10), "short");
+        let clipped = clip_chars("äöüäöüäöüäöü", 6);
+        assert_eq!(clipped.chars().count(), 6);
+        assert!(clipped.ends_with('…'));
     }
 }

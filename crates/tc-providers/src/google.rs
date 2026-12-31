@@ -162,6 +162,16 @@ fn build_body(api_model: &str, request: &Request) -> serde_json::Value {
         "generationConfig": { "maxOutputTokens": request.max_tokens },
     });
 
+    // Gemini takes a thinking budget; thought parts are already hidden by the
+    // stream parser, so only the budget is sent.
+    let budget = request.effort.thinking_budget();
+    if budget > 0 {
+        body["generationConfig"]["thinkingConfig"] = serde_json::json!({
+            "thinkingBudget": budget,
+            "includeThoughts": false,
+        });
+    }
+
     if let Some(system) = &request.system {
         body["systemInstruction"] = serde_json::json!({ "parts": [{ "text": system }] });
     }

@@ -140,6 +140,17 @@ fn build_body(api_model: &str, request: &Request) -> serde_json::Value {
         "messages": messages,
     });
 
+    // Extended thinking, mapped from the shared effort scale. Anthropic needs
+    // max_tokens to stay above the budget plus room for the answer itself.
+    let budget = request.effort.thinking_budget();
+    if budget > 0 {
+        body["thinking"] = serde_json::json!({ "type": "enabled", "budget_tokens": budget });
+        let needed = u64::from(budget) + 2_048;
+        if body["max_tokens"].as_u64().is_none_or(|tokens| tokens < needed) {
+            body["max_tokens"] = serde_json::json!(needed);
+        }
+    }
+
     if let Some(system) = &request.system {
         // `cache_control` on the system block is what makes prompt caching pay off.
         // It only works while the prefix stays byte-identical between turns.

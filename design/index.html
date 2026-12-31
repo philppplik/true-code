@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="en" data-theme="midnight">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>true-code Design System — tokens, 60+ components, 12 themes</title>
+<meta name="description" content="The true-code design system: CSS custom properties and a Tailwind config for colours, spacing and type, plus 60+ live, accessible components across twelve themes.">
+<link rel="icon" type="image/svg+xml" href="../assets/icon.svg">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+<style>
+  /* Documentation page layout only — every visible value comes from tokens.css. */
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+  body {
+    margin: 0; background: var(--tc-bg); color: var(--tc-text);
+    font-family: var(--tc-font-sans); font-size: var(--tc-text-base); line-height: var(--tc-leading-base);
+    transition: background var(--tc-duration-base) var(--tc-ease), color var(--tc-duration-base) var(--tc-ease);
+  }
+  a { color: var(--tc-accent); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+
+  .doc-top {
+    position: sticky; top: 0; z-index: var(--tc-z-sticky);
+    display: flex; align-items: center; gap: var(--tc-space-3); flex-wrap: wrap;
+    padding: 10px var(--tc-space-5);
+    background: color-mix(in srgb, var(--tc-bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--tc-border);
+  }
+  .doc-brand { display: flex; align-items: center; gap: 9px; font-weight: 700; color: var(--tc-text-strong); letter-spacing: -0.01em; }
+  .doc-brand svg { width: 22px; height: 22px; }
+  .doc-brand small { color: var(--tc-muted); font-weight: 500; font-size: var(--tc-text-xs); }
+  .doc-top .grow { flex: 1; }
+  .doc-top label { display: flex; align-items: center; gap: 6px; font-size: var(--tc-text-xs); color: var(--tc-muted); }
+  .doc-top select {
+    height: 28px; padding: 0 8px; border: 1px solid var(--tc-border); border-radius: var(--tc-radius-sm);
+    background: var(--tc-surface); color: var(--tc-text); font-family: var(--tc-font-mono); font-size: var(--tc-text-xs);
+  }
+  .doc-layout { display: grid; grid-template-columns: 218px minmax(0, 1fr); gap: var(--tc-space-7); max-width: var(--tc-container); margin: 0 auto; padding: 0 var(--tc-space-5) var(--tc-space-10); }
+  .doc-toc { position: sticky; top: 64px; align-self: start; max-height: calc(100vh - 80px); overflow: auto; padding: var(--tc-space-5) 0; scrollbar-width: thin; }
+  .doc-toc h4 { margin: var(--tc-space-4) 0 4px; font-size: var(--tc-text-2xs); text-transform: uppercase; letter-spacing: var(--tc-tracking-wider); color: var(--tc-faint); }
+  .doc-toc a { display: block; padding: 3px 8px; border-radius: var(--tc-radius-xs); color: var(--tc-muted); font-size: var(--tc-text-xs); border-left: 2px solid transparent; }
+  .doc-toc a:hover { color: var(--tc-text-strong); background: var(--tc-surface); text-decoration: none; }
+  .doc-toc a.is-active { color: var(--tc-text-strong); border-left-color: var(--tc-accent); background: var(--tc-accent-soft); }
+  .doc-main { min-width: 0; }
+  .doc-hero { padding: var(--tc-space-9) 0 var(--tc-space-8); }
+  .doc-hero .eyebrow { font: var(--tc-text-2xs)/1.4 var(--tc-font-mono); text-transform: uppercase; letter-spacing: var(--tc-tracking-wider); color: var(--tc-accent); }
+  .doc-hero h1 { margin: var(--tc-space-3) 0; font-size: clamp(30px, 4.6vw, var(--tc-text-5xl)); line-height: var(--tc-leading-tight); letter-spacing: var(--tc-tracking-tight); color: var(--tc-text-strong); }
+  .doc-hero h1 span { color: var(--tc-accent); }
+  .doc-hero p { max-width: 70ch; font-size: var(--tc-text-md); color: var(--tc-text); margin: 0 0 var(--tc-space-3); }
+  .doc-hero-stats { display: flex; gap: var(--tc-space-6); flex-wrap: wrap; margin-top: var(--tc-space-6); }
+  .doc-hero-stats b { display: block; font: var(--tc-weight-semibold) var(--tc-text-2xl)/1.1 var(--tc-font-mono); color: var(--tc-text-strong); }
+  .doc-hero-stats span { font-size: var(--tc-text-xs); color: var(--tc-muted); }
+  .doc-section { padding: var(--tc-space-8) 0 0; }
+  .doc-section > h2 { margin: 0 0 var(--tc-space-2); font-size: clamp(22px, 3vw, var(--tc-text-3xl)); line-height: var(--tc-leading-tight); color: var(--tc-text-strong); letter-spacing: var(--tc-tracking-tight); }
+  .doc-section > h2 small { font: var(--tc-weight-normal) var(--tc-text-sm)/1 var(--tc-font-mono); color: var(--tc-muted); margin-right: var(--tc-space-2); }
+  .doc-lead { max-width: 72ch; color: var(--tc-muted); margin: 0 0 var(--tc-space-5); }
+  .doc-h3 { margin: var(--tc-space-6) 0 var(--tc-space-3); font-size: var(--tc-text-2xs); text-transform: uppercase; letter-spacing: var(--tc-tracking-wider); color: var(--tc-muted); }
+  .doc-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--tc-space-3); }
+  .doc-swatch { border: 1px solid var(--tc-border); border-radius: var(--tc-radius-sm); overflow: hidden; background: var(--tc-panel); text-align: left; cursor: pointer; padding: 0; color: inherit; }
+  .doc-swatch:hover { border-color: var(--tc-border-accent); }
+  .doc-swatch i { display: block; height: 44px; background: var(--sw); border-bottom: 1px solid var(--tc-border-subtle); }
+  .doc-swatch b { display: block; padding: 7px 10px 0; font: var(--tc-weight-semibold) var(--tc-text-2xs)/1.4 var(--tc-font-mono); color: var(--tc-text-strong); }
+  .doc-swatch code { display: block; padding: 0 10px 8px; font: var(--tc-text-2xs)/1.4 var(--tc-font-mono); color: var(--tc-muted); }
+  .doc-space { display: flex; align-items: center; gap: var(--tc-space-3); padding: 4px 0; font: var(--tc-text-xs)/1.4 var(--tc-font-mono); color: var(--tc-muted); }
+  .doc-space code { width: 132px; color: var(--tc-text-strong); flex: 0 0 auto; }
+  .doc-space i { display: block; height: 12px; border-radius: 2px; background: var(--tc-accent); opacity: 0.85; }
+  .doc-type-row { display: flex; align-items: baseline; gap: var(--tc-space-4); flex-wrap: wrap; padding: var(--tc-space-2) 0; border-bottom: 1px dashed var(--tc-border-subtle); }
+  .doc-type-row code { flex: 0 0 150px; font: var(--tc-text-2xs)/1.5 var(--tc-font-mono); color: var(--tc-muted); }
+  .doc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--tc-space-3); }
+  .doc-tile { display: flex; align-items: center; justify-content: center; height: 64px; background: var(--tc-panel); border: 1px solid var(--tc-border); color: var(--tc-text-strong); font: var(--tc-text-2xs)/1.4 var(--tc-font-mono); }
+  .doc-comp { padding: var(--tc-space-6) 0; border-bottom: 1px solid var(--tc-border-subtle); }
+  .doc-comp-head { display: flex; align-items: baseline; gap: var(--tc-space-3); flex-wrap: wrap; margin-bottom: var(--tc-space-2); }
+  .doc-comp-head .num { font: var(--tc-weight-bold) var(--tc-text-xl)/1 var(--tc-font-mono); color: var(--tc-border-strong); min-width: 28px; }
+  .doc-comp-head h3 { margin: 0; font-size: var(--tc-text-lg); color: var(--tc-text-strong); }
+  .doc-comp-head .cls { font: var(--tc-text-2xs)/1.4 var(--tc-font-mono); color: var(--tc-accent); background: var(--tc-accent-soft); padding: 2px 6px; border-radius: var(--tc-radius-xs); }
+  .doc-comp-head p { flex-basis: 100%; margin: 0; color: var(--tc-muted); font-size: var(--tc-text-sm); max-width: 76ch; }
+  .doc-demo { margin-top: var(--tc-space-3); padding: var(--tc-space-5); background: var(--tc-bg-elevated); border: 1px solid var(--tc-border); border-radius: var(--tc-radius-md); display: flex; flex-direction: column; gap: var(--tc-space-4); }
+  .doc-demo .row { display: flex; gap: var(--tc-space-3); flex-wrap: wrap; align-items: center; }
+  .doc-demo .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--tc-space-4); align-items: start; }
+  .doc-mock-side { width: 220px; padding: var(--tc-space-2); background: var(--tc-panel); border: 1px solid var(--tc-border); border-radius: var(--tc-radius-md); }
+  .doc-mock-shell { border: 1px solid var(--tc-border); border-radius: var(--tc-radius-md); overflow: hidden; background: var(--tc-bg); display: flex; flex-direction: column; }
+  .doc-snippet { margin-top: var(--tc-space-5); }
+  .doc-footer { margin-top: var(--tc-space-8); padding-top: var(--tc-space-5); border-top: 1px solid var(--tc-border); display: flex; justify-content: space-between; gap: var(--tc-space-4); flex-wrap: wrap; color: var(--tc-muted); font-size: var(--tc-text-xs); }
+  @media (max-width: 900px) {
+    .doc-layout { grid-template-columns: 1fr; }
+    .doc-toc { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-top">
+  <a class="doc-brand" href="#top" aria-label="true-code design system — top">
+    <svg viewBox="0 0 138 138" fill="none" aria-hidden="true"><path d="M0 53H41L0 85V138L94 106H41V53H138V0H0V53Z" fill="var(--tc-logo)"/></svg>
+    true-code <small>design system</small>
+  </a>
+  <span class="tc-badge tc-badge--accent">v0.3.0</span>
+  <span class="grow"></span>
+  <button class="tc-btn tc-btn--ghost tc-btn--sm" id="densityToggle" type="button" aria-pressed="false">Density: comfortable</button>
+  <label>Theme
+    <select id="themeSelect" aria-label="Preview theme">
+      <option value="midnight">midnight</option>
+      <option value="aurora">aurora</option>
+      <option value="sunset">sunset</option>
+      <option value="forest">forest</option>
+      <option value="ocean">ocean</option>
+      <option value="candy">candy</option>
+      <option value="tokyo">tokyo</option>
+      <option value="nord">nord</option>
+      <option value="gruvbox">gruvbox</option>
+      <option value="amber">amber</option>
+      <option value="matrix">matrix</option>
+      <option value="mono">mono</option>
+    </select>
+  </label>
+  <button class="tc-btn tc-btn--secondary tc-btn--sm" type="button" data-copy="self" data-copy-from="#quickStartCode" data-copy-label="Copied CSS">Copy CSS setup</button>
+</header>
+
+<div class="doc-layout">
+  <nav class="doc-toc" aria-label="Sections">
+    <h4>Foundation</h4>
+    <a href="#foundations">Tokens &amp; scales</a>
+    <a href="#themes">Twelve themes</a>
+    <a href="#quickstart">Tailwind &amp; CSS</a>
+    <h4>Actions &amp; status</h4>
+    <a href="#buttons">Buttons</a>
+    <a href="#icon-buttons">Icon buttons</a>
+    <a href="#links">Links</a>
+    <a href="#badges">Badges</a>
+    <a href="#status">Status dots</a>
+    <a href="#tags">Tags</a>
+    <a href="#kbd">Keycaps</a>
+    <a href="#avatars">Avatars</a>
+    <a href="#spinners">Spinners</a>
+    <a href="#progress">Progress</a>
+    <a href="#meter">Meters</a>
+    <a href="#alerts">Alerts</a>
+    <a href="#toasts">Toasts</a>
+    <h4>Containers</h4>
+    <a href="#cards">Cards</a>
+    <a href="#panels">Panels</a>
+    <a href="#stats">Stats</a>
+    <a href="#dividers">Dividers</a>
+    <a href="#accordion">Accordion</a>
+    <a href="#popover">Popover</a>
+    <a href="#empty">Empty states</a>
+    <a href="#skeleton">Skeletons</a>
+    <h4>Forms</h4>
+    <a href="#inputs">Inputs</a>
+    <a href="#select">Select</a>
+    <a href="#textarea">Textarea</a>
+    <a href="#search">Search</a>
+    <a href="#check-radio">Checkbox &amp; radio</a>
+    <a href="#switches">Switches</a>
+    <a href="#slider">Slider</a>
+    <a href="#color-field">Color field</a>
+    <h4>Navigation</h4>
+    <a href="#tabs">Tabs</a>
+    <a href="#segmented">Segmented control</a>
+    <a href="#breadcrumbs">Breadcrumbs</a>
+    <a href="#sidebar-nav">Sidebar nav</a>
+    <a href="#topbar">Top bar</a>
+    <a href="#menu">Dropdown menu</a>
+    <a href="#toolbar">Toolbar</a>
+    <a href="#steps">Steps</a>
+    <a href="#pagination">Pagination</a>
+    <h4>Data display</h4>
+    <a href="#code">Code block</a>
+    <a href="#inline-code">Inline code</a>
+    <a href="#diff">Diff view</a>
+    <a href="#table">Table</a>
+    <a href="#kv">Description list</a>
+    <a href="#timeline">Timeline</a>
+    <a href="#tree">File tree</a>
+    <a href="#log">Log viewer</a>
+    <h4>Overlays</h4>
+    <a href="#modal">Modal</a>
+    <a href="#approval">Approval dialog</a>
+    <a href="#drawer">Drawer</a>
+    <a href="#tooltips">Tooltips</a>
+    <h4>Product patterns</h4>
+    <a href="#tool-call">Tool call</a>
+    <a href="#messages">Chat messages</a>
+    <a href="#composer">Composer</a>
+    <a href="#palette">Command palette</a>
+    <a href="#todo">Plan / todo list</a>
+    <a href="#proof">Proof panel</a>
+    <a href="#check-row">Doctor check row</a>
+    <a href="#option-cards">Option cards</a>
+    <a href="#theme-picker">Theme picker</a>
+    <a href="#statusbar">Status bar</a>
+    <a href="#split">Split layout</a>
+  </nav>
+
+  <main class="doc-main" id="top">
+    <section class="doc-hero">
+      <span class="eyebrow">true-code · design system</span>
+      <h1>One design language.<br><span>Twelve themes.</span> Every surface.</h1>
+      <p>The same design system drives the <a href="../desktop/ui/index.html">desktop app</a>, this documentation and the project site. Plain CSS custom properties, a matching Tailwind config, and 60+ components built for an honest coding agent: cost, diffs, proof and permissions stay visible without shouting.</p>
+      <div class="doc-hero-stats">
+        <div><b>12</b><span>built-in themes</span></div>
+        <div><b>60+</b><span>live components</span></div>
+        <div><b>0</b><span>build steps</span></div>
+        <div><b>AA</b><span>contrast &amp; focus</span></div>
+      </div>
+    </section>
+
+    <!-- ============================================================ FOUNDATION -->
+    <section class="doc-section" id="foundations">
+      <h2><small>01</small>Tokens &amp; scales</h2>
+      <p class="doc-lead">Colour tokens come straight from <code class="tc-code-inline">crates/tc-config/src/theme.rs</code>; the TUI and the desktop app read the same values. Click any swatch to copy its token. Derived tokens (surfaces, soft states, diffs) are computed with <code class="tc-code-inline">color-mix()</code>, so a theme switch repaints everything at once.</p>
+
+      <h3 class="doc-h3">Semantic colour tokens</h3>
+      <div class="doc-swatches">
+        <button class="doc-swatch" type="button" data-copy="token" data-token="bg" data-copy-label="Copied token"><i style="--sw:var(--tc-bg)"></i><b>bg</b><code data-hex="bg">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="bg-elevated" data-copy-label="Copied token"><i style="--sw:var(--tc-bg-elevated)"></i><b>bg-elevated</b><code>derived</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="panel" data-copy-label="Copied token"><i style="--sw:var(--tc-panel)"></i><b>panel</b><code>derived</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="surface" data-copy-label="Copied token"><i style="--sw:var(--tc-surface)"></i><b>surface</b><code data-hex="surface">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="border" data-copy-label="Copied token"><i style="--sw:var(--tc-border)"></i><b>border</b><code data-hex="border">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="text" data-copy-label="Copied token"><i style="--sw:var(--tc-text)"></i><b>text</b><code data-hex="text">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="muted" data-copy-label="Copied token"><i style="--sw:var(--tc-muted)"></i><b>muted</b><code data-hex="muted">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="accent" data-copy-label="Copied token"><i style="--sw:var(--tc-accent)"></i><b>accent</b><code data-hex="accent">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="accent-alt" data-copy-label="Copied token"><i style="--sw:var(--tc-accent-alt)"></i><b>accent-alt</b><code data-hex="accent-alt">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="success" data-copy-label="Copied token"><i style="--sw:var(--tc-success)"></i><b>success</b><code data-hex="success">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="warning" data-copy-label="Copied token"><i style="--sw:var(--tc-warning)"></i><b>warning</b><code data-hex="warning">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="danger" data-copy-label="Copied token"><i style="--sw:var(--tc-danger)"></i><b>danger</b><code data-hex="danger">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="on-accent" data-copy-label="Copied token"><i style="--sw:var(--tc-on-accent)"></i><b>on-accent</b><code data-hex="on-accent">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="logo" data-copy-label="Copied token"><i style="--sw:var(--tc-logo)"></i><b>logo</b><code data-hex="logo">—</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="diff-add" data-copy-label="Copied token"><i style="--sw:var(--tc-diff-add)"></i><b>diff-add</b><code>derived</code></button>
+        <button class="doc-swatch" type="button" data-copy="token" data-token="diff-del" data-copy-label="Copied token"><i style="--sw:var(--tc-diff-del)"></i><b>diff-del</b><code>derived</code></button>
+      </div>
+
+      <h3 class="doc-h3">Spacing scale — 4 px base</h3>
+      <div class="doc-demo">
+        <div class="doc-space"><code>--tc-space-1 · 4px</code><i data-space-sample="1"></i></div>
+        <div class="doc-space"><code>--tc-space-2 · 8px</code><i data-space-sample="2"></i></div>
+        <div class="doc-space"><code>--tc-space-3 · 12px</code><i data-space-sample="3"></i></div>
+        <div class="doc-space"><code>--tc-space-4 · 16px</code><i data-space-sample="4"></i></div>
+        <div class="doc-space"><code>--tc-space-5 · 20px</code><i data-space-sample="5"></i></div>
+        <div class="doc-space"><code>--tc-space-6 · 24px</code><i data-space-sample="6"></i></div>
+        <div class="doc-space"><code>--tc-space-7 · 32px</code><i data-space-sample="7"></i></div>
+        <div class="doc-space"><code>--tc-space-8 · 40px</code><i data-space-sample="8"></i></div>
+        <div class="doc-space"><code>--tc-space-9 · 48px</code><i data-space-sample="9"></i></div>
+        <div class="doc-space"><code>--tc-space-10 · 64px</code><i data-space-sample="10"></i></div>
+        <div class="doc-space"><code>--tc-space-12 · 96px</code><i data-space-sample="12"></i></div>
+      </div>
+
+      <h3 class="doc-h3">Typography scale</h3>
+      <div class="doc-demo">
+        <div class="doc-type-row"><code>--tc-text-2xs · 11px</code><span style="font-size:var(--tc-text-2xs)">The agent shows what it did, and what it cost.</span></div>
+        <div class="doc-type-row"><code>--tc-text-xs · 12px</code><span style="font-size:var(--tc-text-xs)">The agent shows what it did, and what it cost.</span></div>
+        <div class="doc-type-row"><code>--tc-text-sm · 13px</code><span style="font-size:var(--tc-text-sm)">The agent shows what it did, and what it cost.</span></div>
+        <div class="doc-type-row"><code>--tc-text-base · 14px</code><span style="font-size:var(--tc-text-base)">The agent shows what it did, and what it cost.</span></div>
+        <div class="doc-type-row"><code>--tc-text-md · 15px</code><span style="font-size:var(--tc-text-md)">The agent shows what it did, and what it cost.</span></div>
+        <div class="doc-type-row"><code>--tc-text-lg · 17px</code><span style="font-size:var(--tc-text-lg)">The agent shows what it did.</span></div>
+        <div class="doc-type-row"><code>--tc-text-xl · 20px</code><span style="font-size:var(--tc-text-xl);color:var(--tc-text-strong)">The agent shows what it did.</span></div>
+        <div class="doc-type-row"><code>--tc-text-2xl · 24px</code><span style="font-size:var(--tc-text-2xl);color:var(--tc-text-strong)">The agent shows what it did.</span></div>
+        <div class="doc-type-row"><code>--tc-text-3xl · 30px</code><span style="font-size:var(--tc-text-3xl);color:var(--tc-text-strong)">Shows what it did.</span></div>
+        <div class="doc-type-row"><code>--tc-text-4xl · 38px</code><span style="font-size:var(--tc-text-4xl);color:var(--tc-text-strong);line-height:1.2">Shows what it did.</span></div>
+        <div class="doc-type-row"><code>--tc-font-sans</code><span style="font-family:var(--tc-font-sans)">Interface text — Segoe UI / SF Pro / Inter fallbacks</span></div>
+        <div class="doc-type-row"><code>--tc-font-mono</code><span style="font-family:var(--tc-font-mono)">Code, costs and paths — Cascadia Code / SF Mono</span></div>
+      </div>
+
+      <h3 class="doc-h3">Radius, elevation, motion</h3>
+      <div class="doc-demo">
+        <div class="doc-tiles">
+          <div class="doc-tile" style="border-radius:var(--tc-radius-xs)">radius-xs · 4</div>
+          <div class="doc-tile" style="border-radius:var(--tc-radius-sm)">radius-sm · 6</div>
+          <div class="doc-tile" style="border-radius:var(--tc-radius-md)">radius-md · 10</div>
+          <div class="doc-tile" style="border-radius:var(--tc-radius-lg)">radius-lg · 14</div>
+          <div class="doc-tile" style="border-radius:var(--tc-radius-xl)">radius-xl · 20</div>
+          <div class="doc-tile" style="border-radius:var(--tc-radius-pill)">pill</div>
+        </div>
+        <div class="doc-tiles">
+          <div class="doc-tile" style="box-shadow:var(--tc-shadow-sm)">shadow-sm</div>
+          <div class="doc-tile" style="box-shadow:var(--tc-shadow-md)">shadow-md</div>
+          <div class="doc-tile" style="box-shadow:var(--tc-shadow-lg)">shadow-lg</div>
+          <div class="doc-tile" style="box-shadow:var(--tc-shadow-glow)">shadow-glow</div>
+        </div>
+        <p class="tc-hint">Motion: <code class="tc-code-inline">--tc-duration-fast 120ms</code> · <code class="tc-code-inline">--tc-duration-base 180ms</code> · <code class="tc-code-inline">--tc-duration-slow 280ms</code> · <code class="tc-code-inline">--tc-ease cubic-bezier(.2,.7,.3,1)</code>. Reduced-motion users get 1 ms.</p>
+        <p class="tc-hint">Layout: <code class="tc-code-inline">--tc-sidebar-width 248px</code> · <code class="tc-code-inline">--tc-topbar-height 52px</code> · <code class="tc-code-inline">--tc-container 1240px</code> · control heights 28 / 34 / 42 px.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ THEMES -->
+    <section class="doc-section" id="themes">
+      <h2><small>02</small>Twelve themes</h2>
+      <p class="doc-lead">The same names as in the TUI: <code class="tc-code-inline">midnight</code> is the default, and every theme can be overridden colour-by-colour in the user config or in the Settings screen. Pick one to repaint this entire page instantly.</p>
+      <div class="doc-demo">
+        <div class="doc-swatches" id="themePicker">
+          <button class="tc-theme-pick" type="button" data-theme-pick="midnight" aria-pressed="true"><span class="tc-theme-pick__swatch"><i style="background:#09090c"></i><i style="background:#38bdf8"></i><i style="background:#a78bfa"></i><i style="background:#34d399"></i></span><span class="tc-theme-pick__name">midnight</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="aurora" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#0b1120"></i><i style="background:#2dd4bf"></i><i style="background:#818cf8"></i><i style="background:#4ade80"></i></span><span class="tc-theme-pick__name">aurora</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="sunset" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#120d0c"></i><i style="background:#fb923c"></i><i style="background:#f472b6"></i><i style="background:#86efac"></i></span><span class="tc-theme-pick__name">sunset</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="forest" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#0a120e"></i><i style="background:#4ade80"></i><i style="background:#a3e635"></i><i style="background:#34d399"></i></span><span class="tc-theme-pick__name">forest</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="ocean" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#071019"></i><i style="background:#22d3ee"></i><i style="background:#3b82f6"></i><i style="background:#5eead4"></i></span><span class="tc-theme-pick__name">ocean</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="candy" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#140b13"></i><i style="background:#f472b6"></i><i style="background:#c084fc"></i><i style="background:#6ee7b7"></i></span><span class="tc-theme-pick__name">candy</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="tokyo" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#16161e"></i><i style="background:#7aa2f7"></i><i style="background:#bb9af7"></i><i style="background:#9ece6a"></i></span><span class="tc-theme-pick__name">tokyo</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="nord" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#242933"></i><i style="background:#88c0d0"></i><i style="background:#b48ead"></i><i style="background:#a3be8c"></i></span><span class="tc-theme-pick__name">nord</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="gruvbox" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#282828"></i><i style="background:#fabd2f"></i><i style="background:#fe8019"></i><i style="background:#b8bb26"></i></span><span class="tc-theme-pick__name">gruvbox</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="amber" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#0d0903"></i><i style="background:#ffb000"></i><i style="background:#ff8c00"></i><i style="background:#9ccc65"></i></span><span class="tc-theme-pick__name">amber</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="matrix" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#020a06"></i><i style="background:#00ff9c"></i><i style="background:#22d3a7"></i><i style="background:#00e676"></i></span><span class="tc-theme-pick__name">matrix</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="mono" aria-pressed="false"><span class="tc-theme-pick__swatch"><i style="background:#0b0b0d"></i><i style="background:#f4f4f5"></i><i style="background:#a1a1aa"></i><i style="background:#d4d4d8"></i></span><span class="tc-theme-pick__name">mono</span></button>
+        </div>
+        <p class="tc-hint">In the desktop app: <strong>Settings → Theme</strong>. Custom themes load from <code class="tc-code-inline">.truecode/themes/&lt;name&gt;.toml</code> or the user config folder, exactly as in the TUI.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ QUICKSTART -->
+    <section class="doc-section" id="quickstart">
+      <h2><small>03</small>Tailwind &amp; CSS setup</h2>
+      <p class="doc-lead">Load the two stylesheets, set <code class="tc-code-inline">data-theme</code> on <code class="tc-code-inline">&lt;html&gt;</code>, and use <code class="tc-code-inline">tc-*</code> classes or Tailwind utilities that point at the same tokens.</p>
+      <div class="tc-code">
+        <div class="tc-code__head"><span class="tc-code__lang">html</span><span>design/index.html</span><button class="tc-btn tc-btn--ghost tc-btn--sm tc-code__copy" type="button" data-copy="self" data-copy-from="#quickStartCode" data-copy-label="Copied">Copy</button></div>
+        <pre><code id="quickStartCode">&lt;link rel="stylesheet" href="design/tokens.css"&gt;
+&lt;link rel="stylesheet" href="design/components.css"&gt;
+&lt;html data-theme="midnight"&gt;
+  &lt;button class="tc-btn tc-btn--primary"&gt;Send prompt&lt;/button&gt;
+&lt;/html&gt;
+
+&lt;!-- Tailwind --&gt;
+npx tailwindcss -i input.css -o out.css --config design/tailwind.config.js
+&lt;!-- class="bg-panel text-text border-border text-accent p-4 rounded-md text-sm" --&gt;</code></pre>
+      </div>
+      <div class="tc-alert tc-alert--info doc-snippet">
+        <span class="tc-alert__icon" aria-hidden="true">◆</span>
+        <div class="tc-alert__body"><strong class="tc-alert__title">One source of truth</strong>The desktop app ships an exact copy of <code class="tc-code-inline">tokens.css</code> and <code class="tc-code-inline">components.css</code> under <code class="tc-code-inline">desktop/ui/</code> (checked by a Rust test). Edit here, then copy.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================ COMPONENTS -->
+    <section class="doc-section" id="components">
+      <h2><small>04</small>Components</h2>
+      <p class="doc-lead">Sixty live components, in the order the desktop app uses them. All interactive demos work: open the modal, switch tabs, filter the palette, type in the composer.</p>
+
+      <article class="doc-comp" id="buttons">
+        <div class="doc-comp-head"><span class="num">01</span><h3>Buttons</h3><span class="cls">.tc-btn</span><p>Five intents, three sizes, icon and loading states. Primary marks the single next action on a screen; danger is reserved for destructive or refusing actions.</p></div>
+        <div class="doc-demo">
+          <div class="row">
+            <button class="tc-btn tc-btn--primary" type="button">Send prompt</button>
+            <button class="tc-btn tc-btn--secondary" type="button">Approve once</button>
+            <button class="tc-btn" type="button">Cancel</button>
+            <button class="tc-btn tc-btn--outline" type="button">Details</button>
+            <button class="tc-btn tc-btn--ghost" type="button">Skip</button>
+            <button class="tc-btn tc-btn--danger" type="button">Deny</button>
+            <button class="tc-btn tc-btn--success" type="button">Run verify</button>
+          </div>
+          <div class="row">
+            <button class="tc-btn tc-btn--primary tc-btn--sm" type="button">Small</button>
+            <button class="tc-btn tc-btn--primary" type="button">Default</button>
+            <button class="tc-btn tc-btn--primary tc-btn--lg" type="button">Large</button>
+            <button class="tc-btn tc-btn--secondary" type="button"><span class="tc-btn__icon" aria-hidden="true">＋</span>New session</button>
+            <button class="tc-btn is-loading" type="button" aria-busy="true">Running</button>
+            <button class="tc-btn" type="button" disabled>Disabled</button>
+          </div>
+          <button class="tc-btn tc-btn--primary tc-btn--block" type="button">Full-width action</button>
+        </div>
+      </article>
+
+      <article class="doc-comp" id="icon-buttons">
+        <div class="doc-comp-head"><span class="num">02</span><h3>Icon buttons</h3><span class="cls">.tc-icon-btn</span><p>Square hit targets for toolbars and panels. Always pair with a label or tooltip.</p></div>
+        <div class="doc-demo"><div class="row">
+          <button class="tc-icon-btn" type="button" aria-label="Refresh" data-tooltip="Refresh">⟳</button>
+          <button class="tc-icon-btn tc-icon-btn--outline" type="button" aria-label="Copy" data-tooltip="Copy">⧉</button>
+          <button class="tc-icon-btn tc-icon-btn--sm" type="button" aria-label="Close" data-tooltip="Close">×</button>
+          <button class="tc-icon-btn" type="button" aria-label="Settings" data-tooltip="Settings">⚙</button>
+          <span class="tc-tooltip" tabindex="0" data-tooltip="Tooltips use data-tooltip"><button class="tc-icon-btn tc-icon-btn--outline" type="button" aria-label="More">⋯</button></span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="links">
+        <div class="doc-comp-head"><span class="num">03</span><h3>Links</h3><span class="cls">.tc-link</span><p>Inline navigation keeps the accent colour and gains an underline on hover or focus.</p></div>
+        <div class="doc-demo"><p style="margin:0">Read the <a class="tc-link" href="#docs">installation guide</a>, open <a class="tc-link" href="#menu">the provider table</a>, or jump to <a class="tc-link" href="#proof">the proof panel</a>.</p></div>
+      </article>
+
+      <article class="doc-comp" id="badges">
+        <div class="doc-comp-head"><span class="num">04</span><h3>Badges</h3><span class="cls">.tc-badge</span><p>Short machine facts: states, counts, mode names. Shape and text carry the meaning as well as colour.</p></div>
+        <div class="doc-demo"><div class="row">
+          <span class="tc-badge">read-only</span>
+          <span class="tc-badge tc-badge--accent">write</span>
+          <span class="tc-badge tc-badge--success">verified</span>
+          <span class="tc-badge tc-badge--warn">partial</span>
+          <span class="tc-badge tc-badge--danger">unverified</span>
+          <span class="tc-badge tc-badge--outline">v0.3.0</span>
+          <span class="tc-badge tc-badge--accent tc-badge--lg">MIT</span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="status">
+        <div class="doc-comp-head"><span class="num">05</span><h3>Status dots</h3><span class="cls">.tc-status</span><p>Live connection and health state. The live dot pulses gently; reduced-motion users see a static dot.</p></div>
+        <div class="doc-demo"><div class="row">
+          <span class="tc-status tc-status--ok"><span class="tc-status__dot"></span>Ready</span>
+          <span class="tc-status tc-status--live"><span class="tc-status__dot"></span>Working</span>
+          <span class="tc-status tc-status--warn"><span class="tc-status__dot"></span>Budget at 70 %</span>
+          <span class="tc-status tc-status--bad"><span class="tc-status__dot"></span>Key missing</span>
+          <span class="tc-status"><span class="tc-status__dot"></span>Idle</span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="tags">
+        <div class="doc-comp-head"><span class="num">06</span><h3>Tags</h3><span class="cls">.tc-tag</span><p>Removable filter chips — try the × buttons.</p></div>
+        <div class="doc-demo"><div class="row">
+          <span class="tc-tag"><span class="tc-tag__dot"></span>anthropic<button class="tc-tag__remove" type="button" aria-label="Remove anthropic">×</button></span>
+          <span class="tc-tag"><span class="tc-tag__dot" style="background:var(--tc-success)"></span>tools<button class="tc-tag__remove" type="button" aria-label="Remove tools">×</button></span>
+          <span class="tc-tag"><span class="tc-tag__dot" style="background:var(--tc-warn)"></span>budget<button class="tc-tag__remove" type="button" aria-label="Remove budget">×</button></span>
+          <span class="tc-tag">#rust</span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="kbd">
+        <div class="doc-comp-head"><span class="num">07</span><h3>Keycaps</h3><span class="cls">.tc-kbd</span><p>Keyboard hints in hints, palettes and empty states.</p></div>
+        <div class="doc-demo"><div class="row">
+          <span><span class="tc-kbd">Enter</span> send</span>
+          <span><span class="tc-kbd">Esc</span> abort</span>
+          <span><span class="tc-kbd">Ctrl</span> + <span class="tc-kbd">K</span> commands</span>
+          <span><span class="tc-kbd">/</span> focus</span>
+          <span><span class="tc-kbd">Tab</span> complete</span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="avatars">
+        <div class="doc-comp-head"><span class="num">08</span><h3>Avatars</h3><span class="cls">.tc-avatar</span><p>Speakers in the transcript and authors in session lists.</p></div>
+        <div class="doc-demo"><div class="row">
+          <span class="tc-avatar tc-avatar--sm">pp</span>
+          <span class="tc-avatar">you</span>
+          <span class="tc-avatar tc-avatar--alt">tc</span>
+          <span class="tc-avatar tc-avatar--lg">ph</span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="spinners">
+        <div class="doc-comp-head"><span class="num">09</span><h3>Spinners</h3><span class="cls">.tc-spinner</span><p>Indeterminate progress with an accessible label beside it.</p></div>
+        <div class="doc-demo"><div class="row">
+          <span class="tc-spinner tc-spinner--sm" role="status" aria-label="Loading"></span>
+          <span class="tc-spinner" role="status" aria-label="Loading"></span>
+          <span class="tc-spinner tc-spinner--lg" role="status" aria-label="Loading"></span>
+          <span class="tc-muted">Streaming answer…</span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="progress">
+        <div class="doc-comp-head"><span class="num">10</span><h3>Progress bars</h3><span class="cls">.tc-progress</span><p>Determinate progress for tool runs and long verification commands.</p></div>
+        <div class="doc-demo">
+          <div class="tc-progress" role="progressbar" aria-valuenow="35" aria-valuemin="0" aria-valuemax="100" aria-label="Running checks"><div class="tc-progress__bar" style="width:35%"></div></div>
+          <div class="tc-progress tc-progress--success" role="progressbar" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100" aria-label="Done"><div class="tc-progress__bar" style="width:100%"></div></div>
+          <div class="tc-progress tc-progress--warn" role="progressbar" aria-valuenow="72" aria-valuemin="0" aria-valuemax="100" aria-label="Budget warning"><div class="tc-progress__bar" style="width:72%"></div></div>
+          <div class="tc-progress tc-progress--danger tc-progress--lg" role="progressbar" aria-valuenow="94" aria-valuemin="0" aria-valuemax="100" aria-label="Budget nearly spent"><div class="tc-progress__bar" style="width:94%"></div></div>
+        </div>
+      </article>
+
+      <article class="doc-comp" id="meter">
+        <div class="doc-comp-head"><span class="num">11</span><h3>Segmented meters</h3><span class="cls">.tc-meter</span><p>The TUI's ten-segment context gauge, as a DOM component. State never relies on colour alone — the fill count shows it.</p></div>
+        <div class="doc-demo"><div class="stack">
+          <div class="tc-meter tc-meter--success" aria-label="Context 3 of 10"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i> <span class="tc-hint">3.2k / 200k · cache 62%</span></div>
+          <div class="tc-meter tc-meter--warn" aria-label="Context 7 of 10"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i><i></i> <span class="tc-hint">72 % full</span></div>
+          <div class="tc-meter tc-meter--danger" aria-label="Context 9 of 10"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i> <span class="tc-hint">90 % full — /compact</span></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="alerts">
+        <div class="doc-comp-head"><span class="num">12</span><h3>Alerts</h3><span class="cls">.tc-alert</span><p>Inline findings with an optional title and action row. Danger and warning carry an icon and a left rule.</p></div>
+        <div class="doc-demo">
+          <div class="tc-alert tc-alert--info"><span class="tc-alert__icon" aria-hidden="true">◆</span><div class="tc-alert__body"><strong class="tc-alert__title">Write mode is active</strong>Every edit is shown as a diff before it touches disk.</div></div>
+          <div class="tc-alert tc-alert--success"><span class="tc-alert__icon" aria-hidden="true">✓</span><div class="tc-alert__body"><strong class="tc-alert__title">Checks passed</strong>cargo test --workspace exited 0.</div></div>
+          <div class="tc-alert tc-alert--warn"><span class="tc-alert__icon" aria-hidden="true">!</span><div class="tc-alert__body"><strong class="tc-alert__title">70 % of the budget is spent</strong>$3.52 of $5.00. The next request still runs; the one after may not.<div class="tc-alert__actions"><button class="tc-btn tc-btn--sm" type="button">Raise limit</button></div></div></div>
+          <div class="tc-alert tc-alert--danger"><span class="tc-alert__icon" aria-hidden="true">✕</span><div class="tc-alert__body"><strong class="tc-alert__title">Change breaks a project rule</strong>No unwrap() in production code — src/lib.rs: a.unwrap();</div></div>
+        </div>
+      </article>
+
+      <article class="doc-comp" id="toasts">
+        <div class="doc-comp-head"><span class="num">13</span><h3>Toasts</h3><span class="cls">.tc-toast</span><p>Transient confirmations in the bottom-right corner. They never carry the only copy of important information.</p></div>
+        <div class="doc-demo">
+          <div class="row">
+            <button class="tc-btn tc-btn--secondary tc-btn--sm" type="button" data-toast="Session started — using anthropic/claude-sonnet-4-5" data-toast-kind="info">Info toast</button>
+            <button class="tc-btn tc-btn--secondary tc-btn--sm" type="button" data-toast="Settings saved to the user config." data-toast-kind="success">Success toast</button>
+            <button class="tc-btn tc-btn--secondary tc-btn--sm" type="button" data-toast="Could not reach the keyring." data-toast-kind="danger">Danger toast</button>
+          </div>
+          <div class="tc-toast tc-toast--success tc-toast--static"><span>✓</span><span>Copied <code class="tc-code-inline">--tc-accent</code></span><button class="tc-toast__close" type="button" aria-label="Dismiss">×</button></div>
+        </div>
+      </article>
+
+      <article class="doc-comp" id="cards">
+        <div class="doc-comp-head"><span class="num">14</span><h3>Cards</h3><span class="cls">.tc-card</span><p>Default container for grouped facts and actions. The accent variant marks the active choice; interactive cards lift on hover.</p></div>
+        <div class="doc-demo"><div class="grid2">
+          <div class="tc-card"><div class="tc-card__header"><div><h4 class="tc-card__title">Session budget</h4><p class="tc-card__desc">Hard stop before the next request.</p></div><span class="tc-badge tc-badge--warn">70 %</span></div><div class="tc-card__body"><div class="tc-stat__value">$3.52 <span class="tc-hint">/ $5.00</span></div><div class="tc-progress tc-progress--warn" style="margin-top:10px"><div class="tc-progress__bar" style="width:70%"></div></div></div><div class="tc-card__footer"><span>Warn at 70 %</span><span class="tc-spacer"></span><a class="tc-link" href="#inputs">Change</a></div></div>
+          <div class="tc-card tc-card--accent tc-card--interactive"><div class="tc-card__header"><h4 class="tc-card__title">OpenRouter</h4><span class="tc-badge tc-badge--accent">selected</span></div><div class="tc-card__body"><p class="tc-hint" style="margin:0">One key, hundreds of models with live prices. Default model: <code class="tc-code-inline">anthropic/claude-sonnet-4.5</code>.</p></div><div class="tc-card__footer"><span class="tc-status tc-status--ok"><span class="tc-status__dot"></span>Key in system keyring</span></div></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="panels">
+        <div class="doc-comp-head"><span class="num">15</span><h3>Panels</h3><span class="cls">.tc-panel</span><p>Compact toolbar + body surface for sidebars, queues and inspector sections.</p></div>
+        <div class="doc-demo"><div class="tc-panel" style="max-width:420px"><div class="tc-panel__head"><span class="tc-panel__title">Plan</span><span class="tc-badge tc-badge--outline">1/3</span><span class="tc-panel__tools"><button class="tc-icon-btn tc-icon-btn--sm" type="button" aria-label="Collapse">–</button></span></div><div class="tc-panel__body"><ul class="tc-todo"><li class="is_completed"><span class="tc-todo__mark">●</span>Read the auth module</li><li class="is_in_progress"><span class="tc-todo__mark">◐</span>Add the missing error context</li><li><span class="tc-todo__mark">○</span>Run the workspace tests</li></ul></div></div></div>
+      </article>
+
+      <article class="doc-comp" id="stats">
+        <div class="doc-comp-head"><span class="num">16</span><h3>Stats</h3><span class="cls">.tc-stat</span><p>Single number, label and one line of context. Cost and context stay on screen in every view.</p></div>
+        <div class="doc-demo"><div class="tc-grid tc-grid--3">
+          <div class="tc-stat"><span class="tc-stat__label">Spent this session</span><span class="tc-stat__value">$0.12</span><span class="tc-stat__meta">of $5.00 budget</span></div>
+          <div class="tc-stat tc-stat--accent"><span class="tc-stat__label">Context used</span><span class="tc-stat__value">12.4k</span><span class="tc-stat__meta">of 200k tokens</span></div>
+          <div class="tc-stat tc-stat--success"><span class="tc-stat__label">Cache hit rate</span><span class="tc-stat__value">62 %</span><span class="tc-stat__meta">cached input is 10× cheaper</span></div>
+          <div class="tc-stat tc-stat--warn"><span class="tc-stat__label">Rules broken</span><span class="tc-stat__value">1</span><span class="tc-stat__meta">approved anyway</span></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="dividers">
+        <div class="doc-comp-head"><span class="num">17</span><h3>Dividers</h3><span class="cls">.tc-divider</span><p>Horizontal, labelled and vertical rules.</p></div>
+        <div class="doc-demo">
+          <p style="margin:0">Above the line.</p>
+          <hr class="tc-divider">
+          <p style="margin:0">Below the line.</p>
+          <hr class="tc-divider tc-divider--labeled" data-label="or">
+          <div class="row"><span>Model</span><span class="tc-divider--vertical"></span><span>Mode</span><span class="tc-divider--vertical"></span><span>Cost</span></div>
+        </div>
+      </article>
+
+      <article class="doc-comp" id="accordion">
+        <div class="doc-comp-head"><span class="num">18</span><h3>Accordion</h3><span class="cls">.tc-accordion</span><p>Native <code class="tc-code-inline">&lt;details&gt;</code> disclosure — works without JavaScript and is keyboard accessible by default.</p></div>
+        <div class="doc-demo"><div class="tc-accordion" style="max-width:520px">
+          <details open><summary>What happens when I deny a change?</summary><div class="tc-accordion__body">The model is told the change was declined and continues with the rest of the task. Nothing is written to disk.</div></details>
+          <details><summary>Where are API keys stored?</summary><div class="tc-accordion__body">In the OS keyring, or the environment. Never in a config file true-code wrote.</div></details>
+          <details><summary>Does the budget really stop a run?</summary><div class="tc-accordion__body">Yes — it is checked before each turn, so the next request is never sent.</div></details>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="popover">
+        <div class="doc-comp-head"><span class="num">19</span><h3>Popover</h3><span class="cls">.tc-popover</span><p>Small floating surface for contextual detail. Static here; the app positions it with fixed layout.</p></div>
+        <div class="doc-demo"><div class="row" style="align-items:flex-start">
+          <button class="tc-btn tc-btn--outline" type="button">? Context window</button>
+          <div class="tc-popover"><strong style="color:var(--tc-text-strong);display:block;margin-bottom:4px">200,000 tokens</strong>Context quality degrades long before the window is full. Use <code class="tc-code-inline">/compact</code> to replace the history with a dense summary.</div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="empty">
+        <div class="doc-comp-head"><span class="num">20</span><h3>Empty states</h3><span class="cls">.tc-empty</span><p>Every empty view says what would be here and what to do next.</p></div>
+        <div class="doc-demo"><div class="tc-empty"><span class="tc-empty__icon" aria-hidden="true">◌</span><span class="tc-empty__title">No sessions in this project yet</span><p class="tc-empty__text">Start a conversation in Chat and true-code writes an append-only log to <code class="tc-code-inline">.truecode/sessions/</code>.</p><button class="tc-btn tc-btn--primary tc-btn--sm" type="button">Open chat</button></div></div>
+      </article>
+
+      <article class="doc-comp" id="skeleton">
+        <div class="doc-comp-head"><span class="num">21</span><h3>Skeletons</h3><span class="cls">.tc-skeleton</span><p>Placeholders that match the shape of the content they replace.</p></div>
+        <div class="doc-demo"><div class="stack" style="max-width:420px"><div class="row" style="flex-wrap:nowrap"><span class="tc-skeleton tc-skeleton--circle"></span><span class="stack tc-stack--sm" style="flex:1"><span class="tc-skeleton tc-skeleton--title"></span><span class="tc-skeleton" style="width:80%"></span></span></div><span class="tc-skeleton"></span><span class="tc-skeleton" style="width:65%"></span><span class="tc-skeleton" style="width:88%"></span></div></div>
+      </article>
+
+      <article class="doc-comp" id="inputs">
+        <div class="doc-comp-head"><span class="num">22</span><h3>Inputs</h3><span class="cls">.tc-input · .tc-field · .tc-input-group</span><p>Labels sit above the control; hints and errors below. Addons carry units and prefixes.</p></div>
+        <div class="doc-demo"><div class="tc-form-grid">
+          <div class="tc-field"><label class="tc-label" for="demoModel">Model</label><input class="tc-input tc-input--mono" id="demoModel" value="anthropic/claude-sonnet-4-5" spellcheck="false"><span class="tc-hint">Any id the provider accepts.</span></div>
+          <div class="tc-field"><label class="tc-label" for="demoKey">API key <span class="tc-label__optional">optional for local</span></label><input class="tc-input" id="demoKey" type="password" placeholder="Paste a key…"><span class="tc-hint">Goes into the OS keyring.</span></div>
+          <div class="tc-field"><label class="tc-label" for="demoErr">Base URL</label><input class="tc-input tc-input--invalid" id="demoErr" value="http://" aria-invalid="true" aria-describedby="demoErrText"><span class="tc-error" id="demoErrText">✕ Enter a complete http(s) address.</span></div>
+          <div class="tc-field"><label class="tc-label" for="demoGroup">Session budget</label><div class="tc-input-group"><span class="tc-input-group__addon">$</span><input class="tc-input tc-input--mono" id="demoGroup" value="5.00"><span class="tc-input-group__addon">USD</span></div><span class="tc-hint">0 means unlimited.</span></div>
+          <div class="tc-field"><label class="tc-label" for="demoDis">Read-only field</label><input class="tc-input" id="demoDis" value="user config" disabled><span class="tc-hint">Disabled state.</span></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="select">
+        <div class="doc-comp-head"><span class="num">23</span><h3>Select</h3><span class="cls">.tc-select</span><p>Native select for short, fixed option lists like permission modes and providers.</p></div>
+        <div class="doc-demo"><div class="tc-form-grid">
+          <div class="tc-field"><label class="tc-label" for="demoSelect">Provider</label><select class="tc-select" id="demoSelect"><option>Anthropic</option><option>OpenAI</option><option>Google Gemini</option><option>DeepSeek</option><option selected>OpenRouter</option><option>xAI Grok</option><option>Ollama (local)</option><option>Custom endpoint</option></select><span class="tc-hint">Ten endpoints share one harness.</span></div>
+          <div class="tc-field"><label class="tc-label" for="demoSelectSm">API style</label><select class="tc-select" id="demoSelectSm" style="height:var(--tc-control-height-sm)"><option>openai</option><option>anthropic</option><option>google</option></select><span class="tc-hint">For custom endpoints.</span></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="textarea">
+        <div class="doc-comp-head"><span class="num">24</span><h3>Textarea</h3><span class="cls">.tc-textarea</span><p>Multi-line text with a hint that states limits before the user hits them.</p></div>
+        <div class="doc-demo"><div class="tc-field" style="max-width:520px"><label class="tc-label" for="demoText">System prompt override</label><textarea class="tc-textarea" id="demoText" placeholder="Leave empty to use the built-in prompt…"></textarea><span class="tc-hint">Kept prefix-stable at runtime so prompt caching keeps working.</span></div></div>
+      </article>
+
+      <article class="doc-comp" id="search">
+        <div class="doc-comp-head"><span class="num">25</span><h3>Search field</h3><span class="cls">.tc-search</span><p>Filter input with icon and shortcut hint.</p></div>
+        <div class="doc-demo"><div class="tc-search" style="max-width:420px"><span class="tc-search__icon" aria-hidden="true">⌕</span><input class="tc-input" type="search" placeholder="Search models, e.g. llama…" aria-label="Search models"><span class="tc-kbd tc-search__kbd">/</span></div></div>
+      </article>
+
+      <article class="doc-comp" id="check-radio">
+        <div class="doc-comp-head"><span class="num">26</span><h3>Checkbox &amp; radio</h3><span class="cls">.tc-check · .tc-radio · --card</span><p>Plain inputs plus full-width card variants for choices that need a description.</p></div>
+        <div class="doc-demo"><div class="grid2">
+          <div class="stack tc-stack--sm">
+            <label class="tc-check"><input type="checkbox" checked> Ask one question after each change</label>
+            <label class="tc-check"><input type="checkbox"> Open the handoff folder when done</label>
+            <label class="tc-check tc-check--card"><input type="checkbox" checked> <span><strong style="color:var(--tc-text-strong)">Save settings to user config</strong><br><span class="tc-hint">Never writes theme changes into the repository.</span></span></label>
+          </div>
+          <div class="stack tc-stack--sm">
+            <label class="tc-radio tc-radio--card"><input type="radio" name="demoMode" checked> <span><strong style="color:var(--tc-text-strong)">read-only</strong><br><span class="tc-hint">No confirmations for reads; every fetch is confirmed.</span></span></label>
+            <label class="tc-radio tc-radio--card"><input type="radio" name="demoMode"> <span><strong style="color:var(--tc-text-strong)">write</strong><br><span class="tc-hint">Adds file edits, each confirmed as a diff.</span></span></label>
+            <label class="tc-radio tc-radio--card"><input type="radio" name="demoMode"> <span><strong style="color:var(--tc-text-strong)">full</strong><br><span class="tc-hint">Adds shell commands, each confirmed.</span></span></label>
+          </div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="switches">
+        <div class="doc-comp-head"><span class="num">27</span><h3>Switches</h3><span class="cls">.tc-switch</span><p>Immediate on/off preferences. The label wraps the input so the whole row is clickable.</p></div>
+        <div class="doc-demo"><div class="row" style="gap:var(--tc-space-6)">
+          <label class="tc-switch"><input type="checkbox" checked><span class="tc-switch__track"></span>Boot intro</label>
+          <label class="tc-switch"><input type="checkbox" checked><span class="tc-switch__track"></span>Bold headings</label>
+          <label class="tc-switch"><input type="checkbox"><span class="tc-switch__track"></span>Italic hints</label>
+          <label class="tc-switch"><input type="checkbox" disabled><span class="tc-switch__track"></span>Disabled</label>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="slider">
+        <div class="doc-comp-head"><span class="num">28</span><h3>Slider</h3><span class="cls">.tc-range</span><p>For values where approximate is fine, like budget and boot duration.</p></div>
+        <div class="doc-demo"><div class="tc-field" style="max-width:420px"><label class="tc-label" for="demoRange">Session budget <span class="tc-label__optional">$5.00</span></label><input class="tc-range" id="demoRange" type="range" min="0" max="20" step="0.5" value="5"><div class="row tc-row--between"><span class="tc-hint">0 = unlimited</span><span class="tc-hint">$20</span></div></div></div>
+      </article>
+
+      <article class="doc-comp" id="color-field">
+        <div class="doc-comp-head"><span class="num">29</span><h3>Color field</h3><span class="cls">.tc-color-field</span><p>Swatch picker plus hex input — the same pair the TUI uses in Settings → Colors.</p></div>
+        <div class="doc-demo"><div class="tc-form-grid">
+          <div class="tc-field"><label class="tc-label" for="demoColor">Accent</label><div class="tc-color-field"><input type="color" id="demoColor" value="#38bdf8" aria-label="Accent colour picker"><input class="tc-input tc-input--mono" value="#38bdf8" aria-label="Accent hex"></div><span class="tc-hint">Invalid hex falls back to the theme value.</span></div>
+          <div class="tc-field"><label class="tc-label" for="demoColor2">Danger</label><div class="tc-color-field"><input type="color" id="demoColor2" value="#f87171" aria-label="Danger colour picker"><input class="tc-input tc-input--mono" value="#f87171" aria-label="Danger hex"></div><span class="tc-hint">Refusals and failed checks.</span></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="tabs">
+        <div class="doc-comp-head"><span class="num">30</span><h3>Tabs</h3><span class="cls">.tc-tabs · .tc-tab</span><p>In-page views such as Settings (Theme, Colors, Style, Boot) and About. Click to switch.</p></div>
+        <div class="doc-demo">
+          <div class="tc-tabs" role="tablist" data-tabs aria-label="Settings sections">
+            <button class="tc-tab is-active" role="tab" aria-selected="true" aria-controls="tab-theme" data-tab-target="tab-theme" type="button">Theme</button>
+            <button class="tc-tab" role="tab" aria-selected="false" aria-controls="tab-colors" data-tab-target="tab-colors" tabindex="-1" type="button">Colors</button>
+            <button class="tc-tab" role="tab" aria-selected="false" aria-controls="tab-style" data-tab-target="tab-style" tabindex="-1" type="button">Style</button>
+            <button class="tc-tab" role="tab" aria-selected="false" aria-controls="tab-boot" data-tab-target="tab-boot" tabindex="-1" type="button">Boot <span class="tc-tab__count">on</span></button>
+          </div>
+          <div id="tab-theme" role="tabpanel">Twelve built-in themes plus custom <code class="tc-code-inline">.truecode/themes/*.toml</code>.</div>
+          <div id="tab-colors" role="tabpanel" hidden>Ten colour fields: accent, accent alt, mint, warn, danger, text, muted, border, surface, background.</div>
+          <div id="tab-style" role="tabpanel" hidden>Border style, glyph set, bold, italic, logo style.</div>
+          <div id="tab-boot" role="tabpanel" hidden>Enable or disable the boot intro, pick logo or wordmark animation, set the duration.</div>
+        </div>
+      </article>
+
+      <article class="doc-comp" id="segmented">
+        <div class="doc-comp-head"><span class="num">31</span><h3>Segmented control</h3><span class="cls">.tc-segmented</span><p>The permission-mode switch from the chat header. One tap changes what tools the model is offered — the choice is always visible.</p></div>
+        <div class="doc-demo"><div class="row">
+          <div class="tc-segmented" role="group" aria-label="Permission mode">
+            <button type="button" class="is-active" aria-pressed="true">read-only</button>
+            <button type="button" aria-pressed="false">write</button>
+            <button type="button" aria-pressed="false">full</button>
+          </div>
+          <span class="tc-badge">default is the safe one</span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="breadcrumbs">
+        <div class="doc-comp-head"><span class="num">32</span><h3>Breadcrumbs</h3><span class="cls">.tc-breadcrumb</span><p>Shows where a settings or session detail sits.</p></div>
+        <div class="doc-demo"><ol class="tc-breadcrumb"><li><a href="#top">true-code</a></li><li><a href="#components">Settings</a></li><li><span aria-current="page">Theme</span></li></ol></div>
+      </article>
+
+      <article class="doc-comp" id="sidebar-nav">
+        <div class="doc-comp-head"><span class="num">33</span><h3>Sidebar navigation</h3><span class="cls">.tc-nav · .tc-nav-item</span><p>The app's primary navigation: one item per CLI capability, active item marked by bar, tint and colour.</p></div>
+        <div class="doc-demo"><div class="doc-mock-side"><nav class="tc-nav" aria-label="Demo navigation">
+          <span class="tc-nav__section">Workspace</span>
+          <button class="tc-nav-item is-active" type="button"><span class="tc-nav-item__icon" aria-hidden="true">❯</span><span class="tc-nav-item__label">Chat</span><span class="tc-nav-item__badge">live</span></button>
+          <button class="tc-nav-item" type="button"><span class="tc-nav-item__icon" aria-hidden="true">◈</span><span class="tc-nav-item__label">Overview</span></button>
+          <button class="tc-nav-item" type="button"><span class="tc-nav-item__icon" aria-hidden="true">◷</span><span class="tc-nav-item__label">Sessions</span><span class="tc-nav-item__badge">12</span></button>
+          <span class="tc-nav__section">Project</span>
+          <button class="tc-nav-item" type="button"><span class="tc-nav-item__icon" aria-hidden="true">⚒</span><span class="tc-nav-item__label">Tools</span></button>
+          <button class="tc-nav-item" type="button"><span class="tc-nav-item__icon" aria-hidden="true">⊘</span><span class="tc-nav-item__label">Rules</span></button>
+          <button class="tc-nav-item" type="button"><span class="tc-nav-item__icon" aria-hidden="true">✦</span><span class="tc-nav-item__label">Settings</span></button>
+        </nav></div></div>
+      </article>
+
+      <article class="doc-comp" id="topbar">
+        <div class="doc-comp-head"><span class="num">34</span><h3>Top bar</h3><span class="cls">.tc-topbar</span><p>Current view, workspace path, and the persistent cost / context / mode summary.</p></div>
+        <div class="doc-demo"><div class="doc-mock-shell"><header class="tc-topbar"><span class="tc-topbar__title">Chat</span><span class="tc-topbar__meta">~/projects/true-code</span><span class="tc-topbar__spacer"></span><span class="tc-status tc-status--live"><span class="tc-status__dot"></span>anthropic</span><span class="tc-badge tc-badge--accent">write</span><button class="tc-icon-btn" type="button" aria-label="Command palette" data-tooltip="Commands (Ctrl K)">⌘</button></header></div></div>
+      </article>
+
+      <article class="doc-comp" id="menu">
+        <div class="doc-comp-head"><span class="num">35</span><h3>Dropdown menu</h3><span class="cls">.tc-menu · .tc-dropdown</span><p>Secondary actions. Open the demo below.</p></div>
+        <div class="doc-demo"><details class="tc-dropdown"><summary class="tc-btn tc-btn--outline">Session actions ▾</summary><div class="tc-menu" style="margin-top:6px"><span class="tc-menu__label">This session</span><button class="tc-menu__item" type="button">↶ Undo last change <span class="tc-menu__hint">/undo</span></button><button class="tc-menu__item" type="button">≡ Compact conversation <span class="tc-menu__hint">/compact</span></button><button class="tc-menu__item" type="button">⇥ Write handoff <span class="tc-menu__hint">/handoff</span></button><div class="tc-menu__sep"></div><button class="tc-menu__item" type="button">⧉ Copy transcript</button><button class="tc-menu__item tc-menu__item--danger" type="button">✕ End session</button></div></details></div>
+      </article>
+
+      <article class="doc-comp" id="toolbar">
+        <div class="doc-comp-head"><span class="num">36</span><h3>Toolbar</h3><span class="cls">.tc-toolbar</span><p>Row of filters and actions above a list.</p></div>
+        <div class="doc-demo"><div class="doc-mock-shell"><div class="tc-toolbar"><span class="tc-toolbar__title">Sessions</span><span class="tc-badge">12</span><span class="tc-toolbar__spacer"></span><div class="tc-search" style="width:200px"><span class="tc-search__icon" aria-hidden="true">⌕</span><input class="tc-input tc-input--sm" type="search" placeholder="Filter…" aria-label="Filter sessions"></div><button class="tc-btn tc-btn--secondary tc-btn--sm" type="button">Refresh</button></div><div style="padding:var(--tc-space-4)" class="tc-hint">Toolbar sits above the table, never scrolls away with it.</div></div></div>
+      </article>
+
+      <article class="doc-comp" id="steps">
+        <div class="doc-comp-head"><span class="num">37</span><h3>Steps</h3><span class="cls">.tc-steps</span><p>Onboarding sequence (provider → key → model → ready).</p></div>
+        <div class="doc-demo"><ol class="tc-steps"><li class="is-done">Provider</li><li class="is-done">API key</li><li class="is-current">Model</li><li>Start session</li></ol></div>
+      </article>
+
+      <article class="doc-comp" id="pagination">
+        <div class="doc-comp-head"><span class="num">38</span><h3>Pagination</h3><span class="cls">.tc-pagination</span><p>For long session and model lists.</p></div>
+        <div class="doc-demo"><div class="tc-pagination" role="navigation" aria-label="Pagination demo"><button type="button" disabled aria-label="Previous page">‹</button><button type="button" data-page="1" class="is-active">1</button><button type="button" data-page="2">2</button><button type="button" data-page="3">3</button><span class="tc-muted" style="padding:0 4px">…</span><button type="button" data-page="8">8</button><button type="button" aria-label="Next page">›</button></div></div>
+      </article>
+
+      <article class="doc-comp" id="code">
+        <div class="doc-comp-head"><span class="num">39</span><h3>Code block</h3><span class="cls">.tc-code</span><p>Monospace content with language and a copy action.</p></div>
+        <div class="doc-demo"><div class="tc-code"><div class="tc-code__head"><span class="tc-code__lang">rust</span><span>src/lib.rs</span><button class="tc-btn tc-btn--ghost tc-btn--sm tc-code__copy" type="button" data-copy="self" data-copy-from="#demoCode" data-copy-label="Copied">Copy</button></div><pre id="demoCode"><code>pub fn budget_stops(&amp;self, spent: f64) -&gt; bool {
+    self.session_limit_usd &gt; 0.0 &amp;&amp; spent &gt;= self.session_limit_usd
+}</code></pre></div></div>
+      </article>
+
+      <article class="doc-comp" id="inline-code">
+        <div class="doc-comp-head"><span class="num">40</span><h3>Inline code</h3><span class="cls">.tc-code-inline</span><p>Paths, commands and identifiers inside prose.</p></div>
+        <div class="doc-demo"><p style="margin:0">Project rules live in <code class="tc-code-inline">.truecode/constraints.toml</code>; run <code class="tc-code-inline">truecode constraints</code> to see what is checked.</p></div>
+      </article>
+
+      <article class="doc-comp" id="diff">
+        <div class="doc-comp-head"><span class="num">41</span><h3>Diff view</h3><span class="cls">.tc-diff</span><p>The confirmation surface for every write: path, line counts and a unified diff. Colour is backed by <code class="tc-code-inline">+</code> / <code class="tc-code-inline">-</code> prefixes.</p></div>
+        <div class="doc-demo"><div class="tc-diff"><div class="tc-diff__head"><span class="tc-diff__file">src/auth.rs</span><span class="tc-badge tc-badge--accent">modify</span><span class="tc-diff__stat"><span class="add">+2</span><span class="del">−1</span></span></div><div class="tc-diff__body"><span class="tc-diff__line is-meta">@@ -12,7 +12,8 @@ fn verify(token: &amp;str) -&gt; Result&lt;Claims&gt; {</span><span class="tc-diff__line">     let claims = decode(token)?;</span><span class="tc-diff__line is-del">-    if claims.exp &lt; now { return Err(AuthError::Expired); }</span><span class="tc-diff__line is-add">+    if claims.exp &lt;= now {</span><span class="tc-diff__line is-add">+        return Err(AuthError::Expired);</span><span class="tc-diff__line">     }</span><span class="tc-diff__line">     Ok(claims)</span></div></div></div>
+      </article>
+
+      <article class="doc-comp" id="table">
+        <div class="doc-comp-head"><span class="num">42</span><h3>Table</h3><span class="cls">.tc-table</span><p>Dense tabular data: sessions, models, tool lists. Numeric columns use monospace and right alignment.</p></div>
+        <div class="doc-demo"><div class="tc-table-wrap"><table class="tc-table"><thead><tr><th>Session</th><th>Model</th><th>Started</th><th class="num">Events</th><th>State</th></tr></thead><tbody><tr><td class="mono">a3f1…9c02</td><td class="mono">anthropic/claude-sonnet-4-5</td><td>Today, 14:02</td><td class="num">48</td><td><span class="tc-badge tc-badge--success">verified</span></td></tr><tr><td class="mono">7b90…1e44</td><td class="mono">openai/gpt-4.1-mini</td><td>Yesterday, 21:17</td><td class="num">19</td><td><span class="tc-badge tc-badge--danger">unverified</span></td></tr><tr><td class="mono">c412…77de</td><td class="mono">ollama/llama3.2</td><td>Dec 29, 09:40</td><td class="num">7</td><td><span class="tc-badge">completed</span></td></tr></tbody></table></div></div>
+      </article>
+
+      <article class="doc-comp" id="kv">
+        <div class="doc-comp-head"><span class="num">43</span><h3>Description list</h3><span class="cls">.tc-kv</span><p>Resolved configuration and provider facts — label left, value right.</p></div>
+        <div class="doc-demo"><dl class="tc-kv" style="max-width:560px"><dt>Provider</dt><dd>OpenRouter (OpenAI Chat Completions)</dd><dt>Model</dt><dd><code class="tc-code-inline">anthropic/claude-sonnet-4.5</code> → <code class="tc-code-inline">claude-sonnet-4.5</code></dd><dt>Context window</dt><dd>200,000 tokens</dd><dt>API key</dt><dd>found in the system keyring</dd><dt>User config</dt><dd class="tc-mono tc-hint">~/.config/true-code/config.toml</dd><dt>Project config</dt><dd class="tc-mono tc-hint">./.truecode/config.toml</dd></dl></div>
+      </article>
+
+      <article class="doc-comp" id="timeline">
+        <div class="doc-comp-head"><span class="num">44</span><h3>Timeline</h3><span class="cls">.tc-timeline</span><p>Session events in order: prompts, tool calls, approvals, proof.</p></div>
+        <div class="doc-demo"><ol class="tc-timeline" style="max-width:480px"><li class="is-accent"><span class="tc-timeline__time">14:02:11</span><span class="tc-timeline__title">You: fix the expiry check</span></li><li><span class="tc-timeline__time">14:02:14</span><span class="tc-timeline__title">read_file src/auth.rs</span><span class="tc-timeline__text">read-only, no confirmation</span></li><li class="is-success"><span class="tc-timeline__time">14:02:19</span><span class="tc-timeline__title">Approved: patch src/auth.rs</span><span class="tc-timeline__text">+2 −1, checkpoint saved</span></li><li class="is-danger"><span class="tc-timeline__time">14:02:31</span><span class="tc-timeline__title">shell cargo test failed</span><span class="tc-timeline__text">exit 101 — proof marked FAILING</span></li></ol></div>
+      </article>
+
+      <article class="doc-comp" id="tree">
+        <div class="doc-comp-head"><span class="num">45</span><h3>File tree</h3><span class="cls">.tc-tree</span><p>Workspace browser with native disclosure.</p></div>
+        <div class="doc-demo"><ul class="tc-tree" style="max-width:420px"><li><details open><summary class="dir">src/</summary><ul><li>main.rs <span class="meta">48 lines</span></li><li>auth.rs <span class="meta">modified</span></li><li><details><summary class="dir">routes/</summary><ul><li>login.rs</li><li>callback.rs</li></ul></details></li></ul></details></li><li>Cargo.toml</li><li>README.md</li></ul></div>
+      </article>
+
+      <article class="doc-comp" id="log">
+        <div class="doc-comp-head"><span class="num">46</span><h3>Log viewer</h3><span class="cls">.tc-log</span><p>Verification output and command results, capped with a visible scroll area.</p></div>
+        <div class="doc-demo"><div class="tc-log"><div class="tc-log__head"><span>verify</span><span>·</span><span>cargo test --workspace</span><span class="tc-spacer"></span><span class="tc-status tc-status--ok"><span class="tc-status__dot"></span>exit 0</span></div><pre class="tc-log__body"><span class="tc-log__line--dim">$ cargo test --workspace</span>
+<span class="tc-log__line--ok">test result: ok. 27 passed; 0 failed; finished in 18.4s</span>
+<span class="tc-log__line--dim">$ cargo clippy --workspace -- -D warnings</span>
+<span class="tc-log__line--ok">Finished `dev` profile in 6.2s</span>
+<span class="tc-log__line--err">error[E0308]: mismatched types</span></pre></div></div>
+      </article>
+
+      <article class="doc-comp" id="modal">
+        <div class="doc-comp-head"><span class="num">47</span><h3>Modal</h3><span class="cls">.tc-modal</span><p>Focused dialogs for things that need an explicit decision. Try it — <code class="tc-code-inline">Esc</code> closes it.</p></div>
+        <div class="doc-demo"><div class="row"><button class="tc-btn tc-btn--primary" type="button" data-open="demoModal">Open modal</button><button class="tc-btn tc-btn--danger" type="button" data-open="demoDangerModal">Open danger modal</button></div></div>
+      </article>
+
+      <article class="doc-comp" id="approval">
+        <div class="doc-comp-head"><span class="num">48</span><h3>Approval dialog</h3><span class="cls">.tc-modal--wide · .tc-diff · .tc-alert</span><p>The most important dialog in true-code: what would change, whether it breaks a rule, and four explicit answers. There is no "apply on Enter".</p></div>
+        <div class="doc-demo"><div class="tc-modal tc-modal--wide" style="position:static;max-width:100%;animation:none"><div class="tc-modal__head"><div><h4 class="tc-modal__title">Approve this change?</h4><p class="tc-modal__desc"><code class="tc-code-inline">patch</code> wants to modify <code class="tc-code-inline">src/auth.rs</code></p></div><span class="tc-badge tc-badge--warn">breaks 1 rule</span></div><div class="tc-modal__body stack"><div class="tc-alert tc-alert--danger"><span class="tc-alert__icon" aria-hidden="true">!</span><div class="tc-alert__body"><strong class="tc-alert__title">No unwrap() or expect() outside tests</strong><code class="tc-code-inline">a.unwrap()</code> in an added line. Approving it is recorded in the session log.</div></div><div class="tc-diff"><div class="tc-diff__head"><span class="tc-diff__file">src/auth.rs</span><span class="tc-diff__stat"><span class="add">+1</span><span class="del">−0</span></span></div><div class="tc-diff__body"><span class="tc-diff__line is-hunk">@@ -20,3 +20,4 @@</span><span class="tc-diff__line">     let token = header.strip_prefix("Bearer ");</span><span class="tc-diff__line is-add">+    let token = token.unwrap();</span><span class="tc-diff__line">     verify(token)</span></div></div></div><div class="tc-modal__foot"><span class="tc-hint" style="margin-right:auto">Checkpoint saved before applying.</span><button class="tc-btn tc-btn--ghost" type="button">Abort run <span class="tc-kbd">Esc</span></button><button class="tc-btn tc-btn--danger" type="button">Deny</button><button class="tc-btn" type="button">Always allow patch</button><button class="tc-btn tc-btn--primary" type="button">Approve once</button></div></div></div>
+      </article>
+
+      <article class="doc-comp" id="drawer">
+        <div class="doc-comp-head"><span class="num">49</span><h3>Drawer</h3><span class="cls">.tc-drawer</span><p>Side sheet for context that should not replace the current view — session details, plan, proof.</p></div>
+        <div class="doc-demo"><div class="row"><button class="tc-btn tc-btn--secondary" type="button" data-open="demoDrawer">Open session details</button></div></div>
+      </article>
+
+      <article class="doc-comp" id="tooltips">
+        <div class="doc-comp-head"><span class="num">50</span><h3>Tooltips</h3><span class="cls">.tc-tooltip</span><p>Short explanations on hover and keyboard focus. Never the only place information exists.</p></div>
+        <div class="doc-demo"><div class="row">
+          <span class="tc-tooltip" tabindex="0" data-tooltip="Cached input tokens are billed at a fraction"><button class="tc-btn tc-btn--outline tc-btn--sm" type="button">Cache hit rate</button></span>
+          <span class="tc-tooltip" tabindex="0" data-tooltip="Stops before the next request is sent"><button class="tc-btn tc-btn--outline tc-btn--sm" type="button">Budget</button></span>
+          <span class="tc-tooltip" tabindex="0" data-tooltip="Reads the newest session log"><button class="tc-btn tc-btn--outline tc-btn--sm" type="button">Undo</button></span>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="tool-call">
+        <div class="doc-comp-head"><span class="num">51</span><h3>Tool call card</h3><span class="cls">.tc-tool</span><p>Every tool call the agent makes, with its state as text and shape — not colour alone.</p></div>
+        <div class="doc-demo"><div class="stack">
+          <div class="tc-tool tc-tool--running"><div class="tc-tool__head"><span class="tc-tool__glyph" aria-hidden="true">⚒</span><span class="tc-tool__name">grep</span><span class="tc-tool__summary">pattern=fn verify path=src</span><span class="tc-tool__state"><span class="tc-spinner tc-spinner--sm"></span>running</span></div></div>
+          <div class="tc-tool tc-tool--done"><div class="tc-tool__head"><span class="tc-tool__glyph" aria-hidden="true">✓</span><span class="tc-tool__name">read_file</span><span class="tc-tool__summary">path=src/auth.rs</span><span class="tc-tool__state">done</span></div><pre class="tc-tool__body">  12  fn verify(token: &amp;str) -&gt; Result&lt;Claims&gt; { …</pre></div>
+          <div class="tc-tool tc-tool--error"><div class="tc-tool__head"><span class="tc-tool__glyph" aria-hidden="true">✕</span><span class="tc-tool__name">patch</span><span class="tc-tool__summary">path=src/auth.rs</span><span class="tc-tool__state">failed</span></div><pre class="tc-tool__body">patch failed for `src/auth.rs`: snippet not found</pre></div>
+          <div class="tc-tool tc-tool--declined"><div class="tc-tool__head"><span class="tc-tool__glyph" aria-hidden="true">⊘</span><span class="tc-tool__name">write_file</span><span class="tc-tool__summary">path=README.md</span><span class="tc-tool__state">declined</span></div></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="messages">
+        <div class="doc-comp-head"><span class="num">52</span><h3>Chat messages</h3><span class="cls">.tc-msg</span><p>Speaker, role and content. User turns are boxed; assistant prose stays flat so long answers read like a document.</p></div>
+        <div class="doc-demo"><div class="stack">
+          <div class="tc-msg tc-msg--user"><span class="tc-avatar tc-avatar--sm">pp</span><div class="tc-msg__body"><div class="tc-msg__meta"><span class="tc-msg__name">You</span><span>14:02</span></div><div class="tc-msg__content">Why does <code class="tc-code-inline">verify()</code> accept expired tokens?</div></div></div>
+          <div class="tc-msg tc-msg--assistant"><span class="tc-avatar tc-avatar--sm tc-avatar--alt">tc</span><div class="tc-msg__body"><div class="tc-msg__meta"><span class="tc-msg__name">true-code</span><span>claude-sonnet-4-5</span></div><div class="tc-msg__content"><p>The check used <code class="tc-code-inline">&lt;</code> instead of <code class="tc-code-inline">&lt;=</code>, so a token expiring at the exact second was accepted. I changed it and ran the tests:</p><ul><li><strong>Changed:</strong> <code class="tc-code-inline">src/auth.rs</code> (+2 −1)</li><li><strong>Verified:</strong> cargo test — exit 0</li></ul></div></div></div>
+          <div class="tc-msg tc-msg--system"><span class="tc-avatar tc-avatar--sm">i</span><div class="tc-msg__body"><div class="tc-msg__meta"><span class="tc-msg__name">system</span></div><div class="tc-msg__content">Compacted 18 messages into a summary.</div></div></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="composer">
+        <div class="doc-comp-head"><span class="num">53</span><h3>Composer</h3><span class="cls">.tc-composer</span><p>Prompt input with the attached mode, model and send action. Type to see it grow.</p></div>
+        <div class="doc-demo"><div class="tc-composer"><textarea class="tc-composer__input" id="demoComposerInput" rows="1" placeholder="Ask true-code, or type / for commands…" aria-label="Prompt"></textarea><div class="tc-composer__bar"><span class="tc-badge tc-badge--accent">write</span><span class="tc-badge">anthropic/claude-sonnet-4-5</span><button class="tc-btn tc-btn--ghost tc-btn--sm" type="button">＋ Attach context</button><span class="tc-composer__hint"><span id="demoComposerCount">0 / 4000</span><span><span class="tc-kbd">Enter</span> send</span><span><span class="tc-kbd">Esc</span> abort</span></span><button class="tc-btn tc-btn--primary tc-btn--sm" type="button">Send</button></div></div></div>
+      </article>
+
+      <article class="doc-comp" id="palette">
+        <div class="doc-comp-head"><span class="num">54</span><h3>Command palette</h3><span class="cls">.tc-palette</span><p>Slash-command suggestions shown while typing <code class="tc-code-inline">/</code>. Filter the demo, then use the arrow keys and Enter.</p></div>
+        <div class="doc-demo"><div class="tc-search" style="max-width:460px"><span class="tc-search__icon" aria-hidden="true">/</span><input class="tc-input tc-input--mono" id="paletteFilter" type="text" placeholder="Filter commands…" aria-label="Filter commands"></div><div class="tc-palette" id="paletteDemo" style="max-width:460px"><span class="tc-palette__group">Session</span><button class="tc-palette__item is-selected" type="button"><span class="cmd">/undo</span><span>revert the last change true-code made</span></button><button class="tc-palette__item" type="button"><span class="cmd">/compact</span><span>summarise the conversation to free context</span></button><button class="tc-palette__item" type="button"><span class="cmd">/handoff</span><span>write a session summary to a file</span></button><button class="tc-palette__item" type="button"><span class="cmd">/model</span><span>show the model; /model &lt;id&gt; switches</span></button><span class="tc-palette__group">Interface</span><button class="tc-palette__item" type="button"><span class="cmd">/theme</span><span>show the theme; /theme &lt;name&gt; switches</span></button><button class="tc-palette__item" type="button"><span class="cmd">/settings</span><span>themes, colours, style and the boot intro</span></button><button class="tc-palette__item" type="button"><span class="cmd">/about</span><span>about true-code, the developer and licenses</span></button><button class="tc-palette__item" type="button"><span class="cmd">/help</span><span>list every command</span></button></div></div>
+      </article>
+
+      <article class="doc-comp" id="todo">
+        <div class="doc-comp-head"><span class="num">55</span><h3>Plan / todo list</h3><span class="cls">.tc-todo</span><p>The model's plan for the current task, visible in the sidebar. State is shape + text + colour.</p></div>
+        <div class="doc-demo"><ul class="tc-todo" style="max-width:440px">
+          <li class="is_completed"><span class="tc-todo__mark" aria-hidden="true">●</span><span><span class="tc-sr-only">completed: </span>Read the auth module</span></li>
+          <li class="is_in_progress"><span class="tc-todo__mark" aria-hidden="true">◐</span><span><span class="tc-sr-only">in progress: </span>Add the missing error context</span></li>
+          <li><span class="tc-todo__mark" aria-hidden="true">○</span><span><span class="tc-sr-only">pending: </span>Run the workspace tests</span></li>
+          <li class="is_cancelled"><span class="tc-todo__mark" aria-hidden="true">✕</span><span><span class="tc-sr-only">cancelled: </span>Update the changelog</span></li>
+        </ul></div>
+      </article>
+
+      <article class="doc-comp" id="proof">
+        <div class="doc-comp-head"><span class="num">56</span><h3>Proof panel</h3><span class="cls">.tc-proof</span><p>Evidence instead of "done". The unverified state is the feature — it refuses to show a green tick nobody earned.</p></div>
+        <div class="doc-demo"><div class="grid2">
+          <div class="tc-proof tc-proof--verified"><div class="tc-proof__verdict">verified</div><ul class="tc-proof__list"><li>changed src/auth.rs</li><li><span class="ok">ok</span> test cargo test --workspace (exit 0)</li><li><span class="ok">ok</span> lint cargo clippy -- -D warnings (exit 0)</li></ul></div>
+          <div class="tc-proof tc-proof--unverified"><div class="tc-proof__verdict">UNVERIFIED</div><ul class="tc-proof__list"><li>changed src/auth.rs</li></ul><p class="tc-proof__advice">Nothing here has been checked. Run <code class="tc-code-inline">Verify</code>, or use full mode so the agent can run the tests itself.</p></div>
+          <div class="tc-proof tc-proof--failing"><div class="tc-proof__verdict">FAILING</div><ul class="tc-proof__list"><li>changed src/auth.rs</li><li><span class="fail">fail</span> test cargo test --workspace (exit 101)</li></ul><p class="tc-proof__advice">A check failed. The change is applied but not working.</p></div>
+          <div class="tc-proof tc-proof--nothing"><div class="tc-proof__verdict">nothing to show</div><ul class="tc-proof__list"><li>No files changed and no command ran.</li></ul></div>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="check-row">
+        <div class="doc-comp-head"><span class="num">57</span><h3>Doctor check rows</h3><span class="cls">.tc-check-row</span><p>The output of <code class="tc-code-inline">truecode doctor</code>, one row per check with a plain-language detail and next step.</p></div>
+        <div class="doc-demo"><div class="tc-panel" style="max-width:620px"><div class="tc-panel__body">
+          <div class="tc-check-row tc-check-row--ok"><span class="tc-check-row__icon" aria-hidden="true">✓</span><span class="tc-check-row__label">provider</span><span class="tc-check-row__detail">OpenRouter</span></div>
+          <div class="tc-check-row tc-check-row--ok"><span class="tc-check-row__icon" aria-hidden="true">✓</span><span class="tc-check-row__label">model</span><span class="tc-check-row__detail">anthropic/claude-sonnet-4.5 (200000 token context)</span></div>
+          <div class="tc-check-row tc-check-row--fail"><span class="tc-check-row__icon" aria-hidden="true">✕</span><span class="tc-check-row__label">api key</span><span class="tc-check-row__detail">No key found. Sign in with a provider key or set the environment variable.</span></div>
+          <div class="tc-check-row tc-check-row--warn"><span class="tc-check-row__icon" aria-hidden="true">!</span><span class="tc-check-row__label">project rules</span><span class="tc-check-row__detail">5 checked, 3 reminders</span></div>
+          <div class="tc-check-row tc-check-row--ok"><span class="tc-check-row__icon" aria-hidden="true">✓</span><span class="tc-check-row__label">session dir</span><span class="tc-check-row__detail">writable — .truecode/sessions</span></div>
+        </div></div></div>
+      </article>
+
+      <article class="doc-comp" id="option-cards">
+        <div class="doc-comp-head"><span class="num">58</span><h3>Option cards</h3><span class="cls">.tc-option-card</span><p>Provider and model choices with enough context to pick well. Click to select.</p></div>
+        <div class="doc-demo"><div class="tc-grid tc-grid--2" data-option-group>
+          <button class="tc-option-card is-selected" type="button" aria-pressed="true" data-selectable><span class="tc-option-card__check" aria-hidden="true">✓</span><span class="tc-option-card__title">Anthropic <span class="tc-badge">native</span></span><span class="tc-option-card__meta">claude-sonnet-4-5 · Messages API</span><span class="tc-hint">Key required · cloud</span></button>
+          <button class="tc-option-card" type="button" aria-pressed="false" data-selectable><span class="tc-option-card__check" aria-hidden="true">✓</span><span class="tc-option-card__title">OpenRouter <span class="tc-badge tc-badge--accent">gateway</span></span><span class="tc-option-card__meta">anthropic/claude-sonnet-4.5 · live list</span><span class="tc-hint">Key required · hundreds of models</span></button>
+          <button class="tc-option-card" type="button" aria-pressed="false" data-selectable><span class="tc-option-card__check" aria-hidden="true">✓</span><span class="tc-option-card__title">Ollama <span class="tc-badge tc-badge--success">local</span></span><span class="tc-option-card__meta">llama3.2 · localhost:11434</span><span class="tc-hint">No key · runs on this machine</span></button>
+          <button class="tc-option-card" type="button" aria-pressed="false" data-selectable><span class="tc-option-card__check" aria-hidden="true">✓</span><span class="tc-option-card__title">Custom endpoint</span><span class="tc-option-card__meta">your base_url · openai / anthropic / google</span><span class="tc-hint">Optional key</span></button>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="theme-picker">
+        <div class="doc-comp-head"><span class="num">59</span><h3>Theme picker</h3><span class="cls">.tc-theme-pick</span><p>Compact swatch rows for Settings → Theme. Uses the same live switcher as the page header.</p></div>
+        <div class="doc-demo"><div class="row">
+          <button class="tc-theme-pick" type="button" data-theme-pick="midnight"><span class="tc-theme-pick__swatch"><i style="background:#09090c"></i><i style="background:#38bdf8"></i><i style="background:#a78bfa"></i></span><span class="tc-theme-pick__name">midnight</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="tokyo"><span class="tc-theme-pick__swatch"><i style="background:#16161e"></i><i style="background:#7aa2f7"></i><i style="background:#bb9af7"></i></span><span class="tc-theme-pick__name">tokyo</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="gruvbox"><span class="tc-theme-pick__swatch"><i style="background:#282828"></i><i style="background:#fabd2f"></i><i style="background:#fe8019"></i></span><span class="tc-theme-pick__name">gruvbox</span></button>
+          <button class="tc-theme-pick" type="button" data-theme-pick="matrix"><span class="tc-theme-pick__swatch"><i style="background:#020a06"></i><i style="background:#00ff9c"></i><i style="background:#22d3a7"></i></span><span class="tc-theme-pick__name">matrix</span></button>
+        </div></div>
+      </article>
+
+      <article class="doc-comp" id="statusbar">
+        <div class="doc-comp-head"><span class="num">60</span><h3>Status bar</h3><span class="cls">.tc-statusbar</span><p>The always-visible accounting line: model, tokens, cache, spend and session directory.</p></div>
+        <div class="doc-demo"><div class="doc-mock-shell"><div class="tc-statusbar"><span><strong>anthropic/claude-sonnet-4-5</strong></span><span>·</span><span>in 12.4k / out 1.8k</span><span>·</span><span>cache 62 %</span><span>·</span><span>$0.12 / $5.00</span><span class="tc-spacer"></span><span>session a3f1…9c02</span></div></div></div>
+      </article>
+
+      <article class="doc-comp" id="split">
+        <div class="doc-comp-head"><span class="num">61</span><h3>Split layout</h3><span class="cls">.tc-split</span><p>Main work area plus a collapsible context column (plan, proof, session card). Collapses above the main area on narrow windows.</p></div>
+        <div class="doc-demo"><div class="doc-mock-shell" style="height:230px"><div class="tc-split"><div class="tc-split__main"><div style="padding:var(--tc-space-4)" class="tc-hint">Transcript lives here — the widest area gets the most space.</div></div><aside class="tc-split__aside" style="width:200px"><div style="padding:var(--tc-space-3)" class="stack tc-stack--sm"><span class="tc-section-title">Session</span><dl class="tc-kv" style="grid-template-columns:1fr"><dt>model</dt><dd class="tc-mono tc-hint">claude-sonnet-4-5</dd><dt>spent</dt><dd class="tc-mono">$0.12</dd></dl><span class="tc-section-title">Plan</span><ul class="tc-todo"><li class="is_in_progress"><span class="tc-todo__mark">◐</span>Fix expiry check</li><li><span class="tc-todo__mark">○</span>Run tests</li></ul></div></aside></div></div></div>
+      </article>
+    </section>
+
+    <footer class="doc-footer">
+      <span>true-code design system · MIT · © 2026 Philipp Paulik</span>
+      <span><a href="../README.md">README</a> · <a href="../docs/INSTALL.md">Install guide</a> · <a href="../CHANGELOG.md">Changelog</a></span>
+    </footer>
+  </main>
+</div>
+
+<!-- ============================================================ OVERLAYS -->
+<div class="tc-modal-backdrop" id="demoModal" hidden role="dialog" aria-modal="true" aria-labelledby="demoModalTitle">
+  <div class="tc-modal">
+    <div class="tc-modal__head">
+      <div><h4 class="tc-modal__title" id="demoModalTitle">Save theme as a custom theme?</h4><p class="tc-modal__desc">Writes <code class="tc-code-inline">.truecode/themes/my-theme.toml</code> with every colour filled in.</p></div>
+      <button class="tc-icon-btn tc-icon-btn--sm tc-modal__close" type="button" data-close aria-label="Close">×</button>
+    </div>
+    <div class="tc-modal__body">
+      <div class="tc-field"><label class="tc-label" for="demoThemeName">Theme name</label><input class="tc-input tc-input--mono" id="demoThemeName" value="my-theme"><span class="tc-hint">Letters, digits, <code class="tc-code-inline">-</code> or <code class="tc-code-inline">_</code>.</span></div>
+    </div>
+    <div class="tc-modal__foot">
+      <button class="tc-btn tc-btn--ghost" type="button" data-close>Cancel</button>
+      <button class="tc-btn tc-btn--primary" type="button" data-close>Save theme</button>
+    </div>
+  </div>
+</div>
+
+<div class="tc-modal-backdrop" id="demoDangerModal" hidden role="dialog" aria-modal="true" aria-labelledby="demoDangerTitle">
+  <div class="tc-modal tc-modal--danger">
+    <div class="tc-modal__head">
+      <div><h4 class="tc-modal__title" id="demoDangerTitle">Remove the key from the system keyring?</h4><p class="tc-modal__desc">The environment variable, if set, keeps working.</p></div>
+      <button class="tc-icon-btn tc-icon-btn--sm tc-modal__close" type="button" data-close aria-label="Close">×</button>
+    </div>
+    <div class="tc-modal__body"><p style="margin:0" class="tc-hint">This cannot be undone from the app. You can store a new key at any time.</p></div>
+    <div class="tc-modal__foot">
+      <button class="tc-btn tc-btn--ghost" type="button" data-close>Keep key</button>
+      <button class="tc-btn tc-btn--danger-solid" type="button" data-close>Remove key</button>
+    </div>
+  </div>
+</div>
+
+<div class="tc-drawer-backdrop" id="demoDrawer" hidden role="dialog" aria-modal="true" aria-labelledby="demoDrawerTitle">
+  <aside class="tc-drawer">
+    <div class="tc-drawer__head"><h4 class="tc-drawer__title" id="demoDrawerTitle">Session details</h4><span class="tc-spacer"></span><button class="tc-icon-btn tc-icon-btn--sm" type="button" data-close aria-label="Close">×</button></div>
+    <div class="tc-drawer__body">
+      <dl class="tc-kv"><dt>Session</dt><dd class="tc-mono">a3f1…9c02</dd><dt>Model</dt><dd class="tc-mono">anthropic/claude-sonnet-4-5</dd><dt>Mode</dt><dd>write</dd><dt>Spent</dt><dd class="tc-mono">$0.12</dd><dt>Context</dt><dd><div class="tc-meter tc-meter--success"><i class="is-on"></i><i class="is-on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></dd></dl>
+      <div class="tc-proof tc-proof--verified"><div class="tc-proof__verdict">verified</div><ul class="tc-proof__list"><li>changed src/auth.rs</li><li><span class="ok">ok</span> test cargo test --workspace (exit 0)</li></ul></div>
+      <div class="tc-alert tc-alert--info"><span class="tc-alert__icon" aria-hidden="true">◆</span><div class="tc-alert__body">The session log is append-only. Undo reads it, so it works from a fresh shell tomorrow.</div></div>
+    </div>
+  </aside>
+</div>
+
+<div class="tc-toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+<script src="design.js"></script>
+</body>
+</html>

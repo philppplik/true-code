@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="assets/logo-gradient.svg" alt="true-code logo" width="88" height="88" />
-
-# true-code
+<img src="assets/truecode-header.png" alt="true-code — logo and wordmark" width="100%" />
 
 **An agentic coding harness that shows you what it did — and what it cost.**
 
@@ -13,7 +11,7 @@
 ![Platforms](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-x64%20%7C%20ARM64-a78bfa)
 ![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 
-[Website](https://trc.philipp-paulik.de) · [Install](#-install) · [Tools](#-tools) · [Use](#-use) · [Update](#-updating) · [Developer](#-about-the-developer) · [Docs](#-documentation)
+[Website](https://trc.philipp-paulik.de) · [Install](#-install) · [Tools](#-tools) · [Use](#-use) · [Desktop app](#desktop-app) · [Design system](design/index.html) · [Update](#-updating) · [Developer](#-about-the-developer) · [Docs](#-documentation)
 
 </div>
 
@@ -38,9 +36,12 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 
 ## Status
 
-**v0.3.0 — a coding agent you can trust with your repository, in a terminal UI
-built for it — with themes, a boot intro and ten provider endpoints.** What
-works today:
+**v0.4.0 — a coding agent you can trust with your repository, in a terminal
+UI, the CLI and a native desktop app.** New in this release: a project
+website, downloadable desktop apps for Windows, macOS and Linux, reasoning
+effort that maps to every provider, a local error log, a richer TUI (history,
+selection, word navigation, mouse scrolling, more slash commands) and a
+desktop sidebar built around recent chats. What works today:
 
 - **Agent loop with tools.** The agent reads your actual code before answering:
   `read_file`, `list_dir`, `glob`, `grep`, `todo`, `webfetch` — and in write mode
@@ -132,7 +133,11 @@ curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/i
 Both scripts download the newest release asset for your platform, verify it
 against the release's `SHA256SUMS.txt` and stop if the checksum does not match.
 Prebuilt binaries exist for Windows x64/ARM64, Linux x64/ARM64 and macOS
-arm64/x64.
+arm64/x64. The same release page carries the desktop app:
+`truecode-desktop-windows-x64-setup.exe` (installer) and
+`truecode-desktop-windows-x64.exe` (portable) on Windows,
+`truecode-desktop-macos-arm64.dmg` and `truecode-desktop-macos-x64.dmg` on
+macOS, and `truecode-desktop-linux-x64.AppImage` / `.deb` on Linux.
 
 <details>
 <summary><b>Other ways to install</b></summary>
@@ -438,6 +443,75 @@ the built-in theme it starts from and override any colour or style field.
 The logo is a white SVG (`assets/logo.svg`); the TUI paints it with the theme's
 gradient colours. `assets/icon.svg`, `icon.png` and `icon.ico` are the app icon.
 
+## Desktop app
+
+true-code ships a native desktop app built with **Tauri 2** for Windows, macOS and
+Linux. It is a second interface over the same engine — not a port: the Rust
+backend in `desktop/src-tauri` wraps the existing crates, so sessions, rules,
+proof, budgets, themes and config files behave exactly as in the CLI and TUI.
+
+**Same areas, built for a mouse and a keyboard:**
+
+| Page | What it does |
+|---|---|
+| **Chat** | Transcript with tool cards, streamed answers, Markdown, plan and proof panel, context and budget meters. Approvals show the full diff, command or URL — apply, always-allow tool, deny or abort; Enter never approves. |
+| **Overview** | Readiness steps, model and key state, project setup counts and recent sessions. |
+| **Providers & Models** | All ten providers, key storage in the OS keyring, live model lists for OpenRouter, local servers and custom endpoints, catalogue with prices, custom endpoint form. |
+| **Doctor** | The same checks as `truecode doctor`, with links to fix each failure. |
+| **Verify** | Detects the project and runs its checks with exit codes and logs — the evidence behind the proof. |
+| **Learn** | Concepts, accuracy and weak spots from learning sessions; start a learning session in one click. No scores, no streaks. |
+| **Sessions** | Every log in `.truecode/sessions/`, a timeline per session, and undo of that session's newest change. |
+| **Tools** | What each permission mode allows, with a full tool reference and the built-in boundaries. |
+| **Rules · Skills & Commands · Hooks · MCP servers** | Lists plus built-in editors for `constraints.toml`, `hooks.toml`, `mcp.toml` and project notes (`TRUECODE.md`, `AGENTS.md`, `CLAUDE.md`); MCP connection test; Rules starter file. |
+| **Settings** | The same four tabs as the TUI — Theme, Colors, Style, Boot — with live preview, saved to the **user** config, plus a GUI-only **Session & project** tab for budget, system prompt, resolved configuration and the raw project config. |
+| **About** | About, Developer, Licenses and Update (GitHub release check). |
+
+**Native details:** OS credential store for keys, native folder picker for
+switching projects, external links opened in the system browser, remembered
+recent projects, keyboard shortcuts (`Ctrl/Cmd+K` command palette, `Ctrl/Cmd+,`
+settings, `/` slash-command palette, `Y`/`A`/`N`/`Esc` for approvals, `1–9` for
+learning answers), skip-able boot intro, `prefers-reduced-motion` support and
+bundled icons for all three platforms.
+
+```bash
+# Run from source (Rust 1.88+; WebView2 on Windows, WebKitGTK 4.1 on Linux)
+cd desktop/src-tauri
+cargo run
+
+# Build installers with the Tauri CLI 2.x
+cargo install tauri-cli --version "^2"
+cd desktop/src-tauri
+cargo tauri build
+```
+
+Desktop icons are generated from `assets/icon.png` with
+`python scripts/generate-desktop-icons.py`; the CLI/TUI icons come from
+`scripts/generate-icons.py`. The app has its own Cargo workspace under
+`desktop/src-tauri`, so the engine checks and CI are unchanged. See
+[ADR 0016](docs/adr/0016-desktop-app-and-design-system.md) and
+[docs/INSTALL.md](docs/INSTALL.md#desktop-app).
+
+## Design system
+
+The design system lives in [`design/`](design/) and is the single visual source
+for the desktop app and the docs:
+
+- [`design/tokens.css`](design/tokens.css) — CSS custom properties: twelve theme
+  palettes (1:1 from `crates/tc-config/src/theme.rs`), semantic tokens via
+  `color-mix()`, spacing, type, radius, shadow and motion scales.
+- [`design/components.css`](design/components.css) — 60+ `tc-*` components:
+  buttons, inputs, cards, alerts, messages, tool cards, diffs, proof, timeline,
+  palette, tabs, segmented controls, modals, drawers, toasts, theme picker and
+  more.
+- [`design/tailwind.config.js`](design/tailwind.config.js) — the same tokens and
+  scales as a Tailwind theme.
+- [`design/index.html`](design/index.html) — **live documentation**: every
+  component rendered live, twelve-theme picker, foundations and a quickstart.
+  Open the file in a browser; no build step or network is needed.
+
+The desktop app ships the same `tokens.css` and `components.css` in
+`desktop/ui/`; a Rust test fails if the copies drift.
+
 ## Platform support
 
 Windows is a first-class target, not an afterthought. TLS uses the native stack
@@ -467,7 +541,9 @@ Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 
 ## Documentation
 
-- [docs/INSTALL.md](docs/INSTALL.md) — install, update, providers, commands, hooks, MCP, CI, troubleshooting
+- [docs/INSTALL.md](docs/INSTALL.md) — install, update, providers, commands, hooks, MCP, CI, troubleshooting, desktop app
+- [design/index.html](design/index.html) — live design-system documentation
+- [docs/UX-AUDIT-2026-12.md](docs/UX-AUDIT-2026-12.md) — user-journey, human-centred-design and UI/UX audit
 - [docs/adr/](docs/adr/) — architecture decision records
 - [docs/PLAN-v0.1.md](docs/PLAN-v0.1.md) — the roadmap and its acceptance criteria
 - [docs/RESEARCH-Gaps-2026-09.md](docs/RESEARCH-Gaps-2026-09.md) — why these three gaps

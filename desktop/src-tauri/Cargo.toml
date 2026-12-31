@@ -1,0 +1,47 @@
+[package]
+name = "truecode-desktop"
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+authors = ["true-code contributors"]
+description = "The true-code desktop app: the same agent, tools, providers, themes and checks as the CLI, in a native window for Windows, macOS and Linux."
+
+# Its own workspace root so the Tauri build (WebKitGTK, WebView2, webkit frameworks)
+# never leaks into the engine workspace checks in CI.
+[workspace]
+
+[features]
+# Embed the frontend assets so the binary runs without a dev server.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2.6.3", features = [] }
+
+[dependencies]
+tauri = { version = "2.11.6", features = [] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+anyhow = "1"
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tc-core = { path = "../../crates/tc-core" }
+tc-config = { path = "../../crates/tc-config" }
+tc-providers = { path = "../../crates/tc-providers" }
+tc-tools = { path = "../../crates/tc-tools" }
+tc-mcp = { path = "../../crates/tc-mcp" }
+tc-agent = { path = "../../crates/tc-agent" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -199,6 +199,8 @@ pub struct Request {
     pub tools: Vec<ToolSchema>,
     /// Upper bound on generated tokens.
     pub max_tokens: u32,
+    /// How much reasoning the model may spend on this turn.
+    pub effort: tc_config::Effort,
 }
 
 /// Default output cap. Generous enough for an explanation, small enough that a
@@ -209,13 +211,26 @@ impl Request {
     /// Creates a request with no tools and the default output cap.
     #[must_use]
     pub fn new(system: Option<String>, messages: Vec<Message>) -> Self {
-        Self { system, messages, tools: Vec::new(), max_tokens: DEFAULT_MAX_TOKENS }
+        Self {
+            system,
+            messages,
+            tools: Vec::new(),
+            max_tokens: DEFAULT_MAX_TOKENS,
+            effort: tc_config::Effort::Off,
+        }
     }
 
     /// Offers the given tools to the model.
     #[must_use]
     pub fn with_tools(mut self, tools: Vec<ToolSchema>) -> Self {
         self.tools = tools;
+        self
+    }
+
+    /// Sets the reasoning / effort level for this turn.
+    #[must_use]
+    pub fn with_effort(mut self, effort: tc_config::Effort) -> Self {
+        self.effort = effort;
         self
     }
 }

@@ -6,7 +6,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the version is `0.x`, breaking changes can land in a minor release.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-31
+
+### Added
+
+- **Reasoning effort.** One scale (`off`, `low`, `medium`, `high`, `ultra`) maps
+  onto each vendor's own knob: OpenAI `reasoning_effort`, Anthropic extended
+  thinking and Gemini thinking budget. Set it per run with `truecode --effort`,
+  or persistently with `/effort <level>` in the TUI (saved to the user config)
+  or `effort = "high"` in `config.toml`. Off sends no extra field.
+- **Error log.** Provider, agent and CLI failures are appended to
+  `errors.jsonl` in the data directory. `truecode logs` shows them (`--json`,
+  `--limit`, `--clear`); `/logs` shows the newest inside the TUI. Keys, prompts
+  and file contents are never logged. This makes failures comparable across
+  runs so the next release can fix them.
+- **TUI editing and navigation.** Input history with ↑/↓ (draft kept), word
+  movement with Ctrl+←/→, selection with Shift+←/→, Ctrl+Shift+←/→ and Ctrl+A,
+  Home/End, Delete, Ctrl+W/K/U, and mouse-wheel scrolling in the transcript,
+  approval diffs and About. The transcript now follows the bottom, scrolls back
+  to the start, and shows a slim scrollbar; long input scrolls horizontally
+  instead of running off screen.
+- **More slash commands:** `/new`, `/clear`, `/status`, `/effort`, `/export`,
+  `/init`, `/sessions`, `/logs`, `/quit` (`/exit`), with descriptions in `/help`.
+- **CLI commands:** `truecode setup`, `truecode help [topic]`, `truecode skills
+  [name]`, `truecode plugins`, `truecode logs`, and `--effort`.
+- **Website.** A responsive onepager in `site/` deployed to GitHub Pages with
+  hero, MVP, features, trust, comparison table, security, FAQ and footer.
+- **Desktop sidebar with chats.** Recent chats (titled by their first prompt)
+  sit in the sidebar; clicking a past chat opens it read-only with its model,
+  time, spend and an undo action. Setup pages (Providers & Models, Doctor,
+  Verify, Learn) are collapsed into a Setup group with a badge when something
+  needs attention. Navigation uses inline Lucide-style icons.
+- **Desktop Windows title bar.** Custom title bar with minimize, maximize/
+  restore and close, dragging via the topbar, and state synced on resize.
+- **Desktop scrollbars and wrapping.** Slim themed scrollbars, selection and
+  focus styles, and a fixed chat layout: the transcript scrolls on its own and
+  long words and code wrap instead of breaking the layout.
+- **Release workflow builds desktop apps.** Windows portable exe and NSIS
+  setup, macOS arm64 and x64 dmg, Linux AppImage and deb, published under
+  stable names with SHA-256 checksums.
+- **Desktop app (Tauri 2).** A native GUI over the same engine in `desktop/`
+  with the same sections as the CLI and TUI: Chat, Overview, Providers & Models,
+  Doctor, Verify, Learn, Sessions, Tools, Rules, Skills & Commands, Hooks, MCP
+  servers, Settings and About. Approvals show the full diff, command or URL;
+  learning questions, budget warnings, proof of work, session timelines with
+  undo, project file editors, live model lists, OS-keyring key storage, a native
+  folder picker, recent projects and a command palette are included. Themes,
+  colours, style, boot intro and project settings are shared with the CLI
+  through the same config files ([ADR 0016](docs/adr/0016-desktop-app-and-design-system.md)).
+- **Design system.** CSS custom properties derived 1:1 from the twelve theme
+  palettes plus spacing, type, radius, shadow and motion scales; a matching
+  Tailwind config; 60+ `tc-*` components; and a live documentation page
+  (`design/index.html`) with a theme picker. The desktop app ships the same
+  tokens and components, guarded by a test.
+- **README header.** `assets/truecode-header.png` now carries the logo and
+  wordmark; the duplicated logo and heading are gone.
+- **UX audit.** `docs/UX-AUDIT-2026-12.md` records the user-journey,
+  human-centred-design and UI/UX review of broom and true-code.
+
+### Fixed
+
+- **Security: cleartext logging (code scanning #1).** `truecode auth login` no
+  longer prints a provider's API key environment variable name; it only says
+  that the variable is set and takes precedence.
+- Desktop UI: approval and question shortcuts work while the composer had
+  focus, and focus moves into the dialog (Enter still never approves).
+- Desktop UI: storing a key from Providers clears the "connect a provider"
+  state and completes a pending model switch.
+- Desktop UI: `/theme` and `/model` refresh the app immediately.
+- Desktop UI: session timeline names and covers every event kind; project notes
+  are editable; custom endpoints accept the `google` API style and no longer
+  overwrite the configured key variable; the overview learning summary is
+  correct; palette backdrop click closes the palette; cost warnings are styled.
 
 ## [0.3.0] - 2026-12-31
 

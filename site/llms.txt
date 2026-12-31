@@ -1,8 +1,12 @@
 # true-code
 
-> Open-source agentic coding harness in Rust (MIT). Shows what the agent did and what it cost: live cost per turn, budget caps, diff preview before every write, evidence blocks instead of self-reported success. Providers: Anthropic, OpenAI, Google Gemini, DeepSeek, OpenRouter, Grok, Ollama, llama.cpp, LM Studio and custom endpoints - keys in the OS keyring, local servers need none. Twelve built-in themes, a /settings screen for colours, style and boot intro, a themed logo and app icon.
+> Open-source agentic coding harness in Rust (MIT) for the terminal and the desktop. Shows what the agent did and what it cost: live cost per turn, a hard session budget, diff preview before every write, and evidence blocks with exit codes instead of self-reported success. Interfaces: headless CLI, TUI and a native Tauri 2 desktop app for Windows, macOS and Linux — all sharing one engine and one .truecode/ config. Providers: Anthropic, OpenAI, Google Gemini, DeepSeek, OpenRouter, Grok, Ollama, llama.cpp, LM Studio and custom endpoints; keys in the OS keyring or environment, local servers need none. No telemetry, no account.
 
+- Website: https://trc.philipp-paulik.de/
 - Repository: https://github.com/philppplik/true-code
+- Releases (CLI binaries and desktop installers): https://github.com/philppplik/true-code/releases/latest
 - Install guide: https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md
-- Releases: https://github.com/philppplik/true-code/releases/latest
+- Security policy: https://github.com/philppplik/true-code/blob/main/SECURITY.md
+- Design system docs: https://github.com/philppplik/true-code/blob/main/design/index.html
+- UX audit: https://github.com/philppplik/true-code/blob/main/docs/UX-AUDIT-2026-12.md
 - Developer: https://trc.philipp-paulik.de/entwickler/philipp-paulik/

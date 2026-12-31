@@ -24,7 +24,10 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Wrap,
+};
 use tc_agent::{Effect, Proof, Risk};
 use tc_config::about;
 use tc_tools::TodoStatus;
@@ -231,10 +234,35 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
         app.entries.iter().flat_map(entry_lines).collect()
     };
 
-    let paragraph =
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }).scroll((app.scroll, 0));
+    // `app.scroll` counts lines up from the bottom: 0 follows the newest output,
+    // a larger value looks further back. Rendering needs the offset from the
+    // top, so the wrapped line count decides where the window starts.
+    let inner_width = area.width.saturating_sub(2).max(1);
+    let inner_height = usize::from(area.height.saturating_sub(2));
+    let total = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(inner_width);
+    let max_offset = total.saturating_sub(inner_height);
+    let offset = max_offset.saturating_sub(usize::from(app.scroll));
 
+    let paragraph = Paragraph::new(lines)
+        .block(block)
+        .wrap(Wrap { trim: false })
+        .scroll((u16::try_from(offset).unwrap_or(u16::MAX), 0));
     frame.render_widget(paragraph, area);
+
+    if max_offset > 0 && area.width > 3 && area.height > 3 {
+        let mut state = ScrollbarState::new(max_offset).position(offset);
+        let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("│"))
+            .thumb_symbol("┃")
+            .style(Style::new().fg(theme::muted_colour()));
+        frame.render_stateful_widget(
+            bar,
+            area.inner(ratatui::layout::Margin::new(0, 1)),
+            &mut state,
+        );
+    }
 }
 
 /// A short status word shown beside the transcript title.
@@ -882,7 +910,7 @@ fn welcome_lines() -> Vec<Line<'static>> {
 /// Draws the input box and the key hints.
 fn draw_input(frame: &mut Frame, area: Rect, app: &App) {
     let hint = app.notice.clone().unwrap_or_else(|| {
-        " Enter send · Esc abort · Ctrl+C quit · / commands · PgUp/PgDn scroll ".to_owned()
+        " Enter send · Esc abort · ↑ history · / commands · PgUp/PgDn or wheel scroll ".to_owned()
     });
     let hint_colour = if app.notice.is_some() { theme::warn() } else { theme::muted_colour() };
     let border_colour = if app.notice.is_some() {
@@ -900,30 +928,61 @@ fn draw_input(frame: &mut Frame, area: Rect, app: &App) {
         .title(Line::from(Span::styled(" message ", theme::title())))
         .title_bottom(Line::from(Span::styled(hint, Style::new().fg(hint_colour))));
 
+    let prompt = Span::styled(
+        format!(" {} ", theme::prompt_mark()),
+        Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
+    );
+    // Visible columns for text after the prompt: the box has two borders and the
+    // prompt is three cells wide. The text scrolls horizontally to keep the
+    // cursor (or the end of a selection) on screen.
+    let available = usize::from(area.width.saturating_sub(5)).max(1);
+    let cursor_char = app.input[..app.cursor].chars().count();
+    let start_char = cursor_char.saturating_sub(available.saturating_sub(1));
+    let end_char = start_char + available;
+
     let line = if app.input.is_empty() {
         Line::from(vec![
-            Span::styled(
-                format!(" {} ", theme::prompt_mark()),
-                Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
-            ),
+            prompt,
             Span::styled("Ask anything, or type / for commands".to_owned(), style_placeholder()),
         ])
     } else {
-        Line::from(vec![
-            Span::styled(
-                format!(" {} ", theme::prompt_mark()),
-                Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(app.input.clone(), theme::text()),
-        ])
+        let selection = app.selected_range();
+        let mut before = String::new();
+        let mut chosen = String::new();
+        let mut after = String::new();
+        for (index, (byte, ch)) in app.input.char_indices().enumerate() {
+            if index < start_char {
+                continue;
+            }
+            if index >= end_char {
+                break;
+            }
+            let in_selection = selection.is_some_and(|(start, end)| byte >= start && byte < end);
+            if in_selection {
+                chosen.push(ch);
+            } else if selection.is_some_and(|(start, _)| byte < start) {
+                before.push(ch);
+            } else {
+                after.push(ch);
+            }
+        }
+        let mut spans = vec![prompt, Span::styled(before, theme::text())];
+        if !chosen.is_empty() {
+            spans.push(Span::styled(
+                chosen,
+                Style::new().fg(theme::accent()).add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            ));
+        }
+        spans.push(Span::styled(after, theme::text()));
+        Line::from(spans)
     };
 
     frame.render_widget(Paragraph::new(line).block(block), area);
 
     // Place the real terminal cursor so screen readers and the terminal agree
     // with what the user sees.
-    let cursor_column =
-        area.x + 4 + u16::try_from(app.input[..app.cursor].chars().count()).unwrap_or(0);
+    let visible_cursor = cursor_char.saturating_sub(start_char);
+    let cursor_column = area.x + 4 + u16::try_from(visible_cursor).unwrap_or(0);
     frame.set_cursor_position((
         cursor_column.min(area.x + area.width.saturating_sub(2)),
         area.y + 1,
