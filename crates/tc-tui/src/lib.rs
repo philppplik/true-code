@@ -12,6 +12,7 @@
 
 pub mod app;
 pub mod setup;
+mod theme;
 mod ui;
 
 use std::io::{Stdout, stdout};
@@ -138,6 +139,9 @@ pub async fn run(
                     // While a change is on screen it owns the keyboard. Typing a
                     // prompt into a confirmation is how people approve things
                     // they never read.
+                    Event::Key(key) if key.kind == KeyEventKind::Press && app.about.is_some() => {
+                        handle_about_key(key, &mut app);
+                    }
                     Event::Key(key)
                         if key.kind == KeyEventKind::Press && app.question.is_some() =>
                     {
@@ -175,6 +179,34 @@ pub async fn run(
         handle.abort();
     }
     Ok(())
+}
+
+/// Interprets a key press while the About screen is open.
+///
+/// The About screen is a modal view: every key belongs to it until it is closed,
+/// so typing a prompt while reading the licences can never happen by accident.
+fn handle_about_key(key: KeyEvent, app: &mut App) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
+        app.should_quit = true;
+        return;
+    }
+
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') => app.close_about(),
+        KeyCode::Left | KeyCode::Char('h') => app.about_prev(),
+        KeyCode::Right | KeyCode::Char('l') => app.about_next(),
+        KeyCode::Char(ch @ '1'..='4') => {
+            if let Some(digit) = ch.to_digit(10) {
+                app.about_tab(digit as usize - 1);
+            }
+        }
+        KeyCode::Up | KeyCode::Char('k') => app.about_scroll_up(1),
+        KeyCode::Down | KeyCode::Char('j') => app.about_scroll_down(1),
+        KeyCode::PageUp => app.about_scroll_up(PAGE_SCROLL),
+        KeyCode::PageDown => app.about_scroll_down(PAGE_SCROLL),
+        _ => {}
+    }
 }
 
 /// Interprets a key press while a comprehension question is up.
@@ -294,9 +326,17 @@ fn handle_key(
             Some(Submission::Model(request)) => {
                 switch_model(request.as_deref(), app, config, agent, tx);
             }
+            Some(Submission::Compact) => {
+                app.status = Status::Working;
+                tokio::spawn(compact(agent.clone(), tx.clone()));
+            }
+            Some(Submission::About) => app.open_about(),
             None => {}
         },
 
+        KeyCode::Tab => {
+            app.complete_slash();
+        }
         KeyCode::Backspace => app.backspace(),
         KeyCode::Left => app.cursor_left(),
         KeyCode::Right => app.cursor_right(),
@@ -373,6 +413,17 @@ Switch with `/model <id>` — the conversation is kept.
         agent.lock().await.set_provider(provider);
         let _ = tx.send(AgentEvent::Notice { text: format!("Now using {id}.") }).await;
     });
+}
+
+/// Compacts the conversation and reports the outcome.
+///
+/// The summary call is billed like any other turn; its cost reaches the status
+/// bar through the same `TurnCompleted` event.
+async fn compact(agent: Arc<Mutex<Agent>>, tx: mpsc::Sender<AgentEvent>) {
+    let mut agent = agent.lock().await;
+    if let Err(err) = agent.compact(&tx).await {
+        let _ = tx.send(AgentEvent::Notice { text: format!("Could not compact: {err}") }).await;
+    }
 }
 
 /// Writes a session summary and reports where it went.
