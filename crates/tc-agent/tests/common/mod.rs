@@ -149,6 +149,7 @@ pub fn agent_with_learning(
             mode,
             teaching,
             profile: tc_agent::Profile::load(root).unwrap_or_default(),
+            instructions: String::new(),
         },
         config,
     )
@@ -175,6 +176,7 @@ pub fn agent_with_ledger(
             mode,
             teaching: false,
             profile: tc_agent::Profile::default(),
+            instructions: String::new(),
         },
         config,
     )

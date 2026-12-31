@@ -40,6 +40,7 @@ fn agent_with_hooks(
             mode: PermissionMode::Write,
             teaching: false,
             profile: tc_agent::Profile::default(),
+            instructions: String::new(),
         },
         config,
     )
