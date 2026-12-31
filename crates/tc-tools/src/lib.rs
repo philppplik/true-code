@@ -25,13 +25,18 @@ pub mod fs;
 pub mod path;
 pub mod search;
 pub mod shell;
+pub mod skills;
+pub mod todo;
 pub mod verify;
+pub mod web;
 
 use std::path::{Path, PathBuf};
 
 pub use constraints::{Constraint, ConstraintError, Ledger, Violation};
 pub use diff::{ChangeKind, FileDiff};
 pub use path::PathError;
+pub use skills::{Skill, SkillTool};
+pub use todo::{TodoItem, TodoStatus};
 pub use verify::{Check, CheckKind, Profile};
 
 /// Errors a tool can return.
@@ -86,13 +91,35 @@ pub struct ToolContext {
     root: PathBuf,
     /// Cap on the size of a single tool result.
     max_output_bytes: usize,
+    /// The session's plan, written by the `todo` tool and read by the UI.
+    ///
+    /// Shared behind an `Arc` because a tool runs with a clone of the context;
+    /// the plan has to be the same list for every call in the session.
+    todos: std::sync::Arc<std::sync::Mutex<Vec<TodoItem>>>,
 }
 
 impl ToolContext {
     /// Creates a context rooted at `root` with the default output cap.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into(), max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES }
+        Self {
+            root: root.into(),
+            max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+            todos: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        }
+    }
+
+    /// The current plan, in the order the model wrote it.
+    #[must_use]
+    pub fn todos(&self) -> Vec<TodoItem> {
+        self.todos.lock().map(|list| list.clone()).unwrap_or_default()
+    }
+
+    /// Replaces the plan. Called by the `todo` tool only.
+    pub(crate) fn set_todos(&self, todos: Vec<TodoItem>) {
+        if let Ok(mut list) = self.todos.lock() {
+            *list = todos;
+        }
     }
 
     /// Overrides the output cap.
@@ -183,6 +210,15 @@ pub enum Effect {
         /// How alarming it is.
         risk: Risk,
     },
+    /// A URL would be fetched over the network.
+    ///
+    /// Read-only with respect to the project, but not with respect to the
+    /// world: the request leaves this machine. It is therefore confirmed like
+    /// any other outward-facing action.
+    Fetch {
+        /// The exact URL that would be requested.
+        url: String,
+    },
 }
 
 impl Effect {
@@ -199,6 +235,7 @@ impl Effect {
             Self::ReadOnly => String::new(),
             Self::Write(diff) => diff.summary(),
             Self::Execute { command, .. } => format!("run `{command}`"),
+            Self::Fetch { url } => format!("fetch {url}"),
         }
     }
 }
@@ -303,6 +340,8 @@ impl ToolSet {
             Box::new(fs::ListDir),
             Box::new(fs::Glob),
             Box::new(search::Grep),
+            Box::new(web::WebFetch),
+            Box::new(todo::TodoWrite),
         ])
     }
 
@@ -319,11 +358,14 @@ impl ToolSet {
             Box::new(fs::ListDir),
             Box::new(fs::Glob),
             Box::new(search::Grep),
+            Box::new(web::WebFetch),
+            Box::new(todo::TodoWrite),
         ];
 
         if matches!(mode, PermissionMode::Write | PermissionMode::Full) {
             tools.push(Box::new(edit::WriteFile));
             tools.push(Box::new(edit::Patch));
+            tools.push(Box::new(edit::MultiEdit));
         }
         if mode == PermissionMode::Full {
             tools.push(Box::new(shell::Shell));
@@ -513,6 +555,10 @@ mod tests {
     fn only_mutating_effects_need_approval() {
         assert!(!Effect::ReadOnly.needs_approval());
         assert!(Effect::Execute { command: "ls".to_owned(), risk: Risk::Normal }.needs_approval());
+        assert!(
+            Effect::Fetch { url: "https://example.com".to_owned() }.needs_approval(),
+            "a network request leaves this machine and is confirmed"
+        );
         assert!(
             Effect::Write(FileDiff::new("a.rs", None, "x\n")).needs_approval(),
             "a write must never apply itself"
