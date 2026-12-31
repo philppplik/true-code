@@ -13,6 +13,7 @@
 //! which is exactly what `Esc` in the TUI does. One mechanism, no state to get wrong.
 
 pub mod anthropic;
+pub mod google;
 pub mod openai;
 
 use std::pin::Pin;
@@ -239,14 +240,16 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
 
 /// Builds the provider for a resolved model.
 ///
-/// Dispatch is on the wire protocol, not on the vendor: OpenRouter and any other
-/// OpenAI-compatible gateway reuse the OpenAI client with a different base URL,
+/// Dispatch is on the wire protocol, not on the vendor: OpenRouter, DeepSeek,
+/// xAI, Ollama, llama.cpp, LM Studio, a custom endpoint and any other
+/// OpenAI-compatible server reuse the OpenAI client with a different base URL,
 /// so supporting one more of them is a table entry rather than a new module.
 #[must_use]
 pub fn provider_for(info: ModelInfo, api_key: String) -> Box<dyn Provider> {
-    match info.vendor.kind {
+    match info.protocol {
         ProviderKind::Anthropic => Box::new(anthropic::Anthropic::new(info, api_key)),
         ProviderKind::OpenAi => Box::new(openai::OpenAi::new(info, api_key)),
+        ProviderKind::Google => Box::new(google::Google::new(info, api_key)),
     }
 }
 

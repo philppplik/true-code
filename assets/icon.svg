@@ -1,0 +1,12 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <linearGradient id="tc-brand" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#38bdf8"/>
+    <stop offset="1" stop-color="#a78bfa"/>
+  </linearGradient>
+</defs>
+<rect width="512" height="512" rx="102" fill="#0e1117"/>
+<g transform="translate(126 126) scale(1.884)">
+  <path d="M0 53H41L0 85V138L94 106H41V53H138V0H0V53Z" fill="url(#tc-brand)"/>
+</g>
+</svg>

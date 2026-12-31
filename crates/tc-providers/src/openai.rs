@@ -19,9 +19,6 @@ use tc_core::{Delta, Price, Role, StopReason, ToolCall, Usage};
 
 use crate::{Content, DeltaStream, Provider, ProviderError, Request, truncate_body, without_bom};
 
-/// Name used in error messages.
-const PROVIDER: &str = "openai";
-
 /// Sentinel that ends an OpenAI stream.
 const DONE: &str = "[DONE]";
 
@@ -56,22 +53,26 @@ impl Provider for OpenAi {
     }
 
     async fn stream(&self, request: Request) -> Result<DeltaStream, ProviderError> {
-        let body = build_body(&self.info.api_model, &request);
+        let provider = self.info.vendor.id;
+        let body = build_body(&self.info.api_model, &request, self.info.vendor.id == "openai");
 
-        let response = self
-            .http
-            .post(format!("{}/v1/chat/completions", self.info.vendor.base_url))
-            .bearer_auth(&self.api_key)
-            .json(&body)
+        let mut http_request =
+            self.http.post(endpoint(&self.info.base_url, "/chat/completions")).json(&body);
+        // Local servers and some proxies accept requests without a key. Sending
+        // an empty `Authorization: Bearer ` header is rejected by several of them.
+        if !self.api_key.trim().is_empty() {
+            http_request = http_request.bearer_auth(&self.api_key);
+        }
+        let response = http_request
             .send()
             .await
-            .map_err(|source| ProviderError::Network { provider: PROVIDER, source })?;
+            .map_err(|source| ProviderError::Network { provider, source })?;
 
         let status = response.status();
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             return Err(ProviderError::Api {
-                provider: PROVIDER,
+                provider,
                 status: status.as_u16(),
                 body: truncate_body(&body),
             });
@@ -83,14 +84,13 @@ impl Provider for OpenAi {
             .eventsource()
             .flat_map(move |event| {
                 let mapped: Vec<Result<Delta, ProviderError>> = match event {
-                    Err(err) => vec![Err(ProviderError::Decode {
-                        provider: PROVIDER,
-                        detail: err.to_string(),
-                    })],
+                    Err(err) => {
+                        vec![Err(ProviderError::Decode { provider, detail: err.to_string() })]
+                    }
                     Ok(event) => match parse_event(&event.data, &mut state) {
                         Ok(deltas) => deltas.into_iter().map(Ok).collect(),
                         Err(detail) => {
-                            vec![Err(ProviderError::Decode { provider: PROVIDER, detail })]
+                            vec![Err(ProviderError::Decode { provider, detail })]
                         }
                     },
                 };
@@ -102,8 +102,26 @@ impl Provider for OpenAi {
     }
 }
 
+/// Builds the chat-completions URL, tolerating a base that already ends in `/v1`.
+///
+/// Local servers are documented both as `http://localhost:11434` and as
+/// `http://localhost:11434/v1`, and a custom endpoint is written by a person.
+/// Both spellings must work rather than doubling the version segment.
+fn endpoint(base: &str, path: &str) -> String {
+    let base = base.trim_end_matches('/');
+    if base.ends_with("/v1") { format!("{base}{path}") } else { format!("{base}/v1{path}") }
+}
+
 /// Builds the JSON request body.
-fn build_body(api_model: &str, request: &Request) -> serde_json::Value {
+///
+/// `max_completion_tokens` is OpenAI's current field; most compatible servers
+/// still expect `max_tokens` and reject the newer spelling, so the field is
+/// chosen by vendor.
+fn build_body(
+    api_model: &str,
+    request: &Request,
+    max_completion_tokens: bool,
+) -> serde_json::Value {
     let mut messages: Vec<serde_json::Value> = Vec::with_capacity(request.messages.len() + 1);
 
     if let Some(system) = &request.system {
@@ -115,12 +133,13 @@ fn build_body(api_model: &str, request: &Request) -> serde_json::Value {
 
     let mut body = serde_json::json!({
         "model": api_model,
-        "max_completion_tokens": request.max_tokens,
         "stream": true,
         // Without this, no usage is streamed and the cost display reads zero.
         "stream_options": { "include_usage": true },
         "messages": messages,
     });
+    let token_field = if max_completion_tokens { "max_completion_tokens" } else { "max_tokens" };
+    body[token_field] = serde_json::json!(request.max_tokens);
 
     if !request.tools.is_empty() {
         body["tools"] = request
@@ -514,14 +533,42 @@ mod tests {
     #[test]
     fn usage_streaming_is_requested_explicitly() {
         let request = Request::new(None, vec![Message::user("hi")]);
-        let body = build_body("gpt-4.1-mini", &request);
+        let body = build_body("gpt-4.1-mini", &request, true);
         assert_eq!(body["stream_options"]["include_usage"], true);
+    }
+
+    #[test]
+    fn compatible_servers_get_the_older_token_limit_field() {
+        let request = Request::new(None, vec![Message::user("hi")]);
+        let openai = build_body("gpt-4.1-mini", &request, true);
+        let ollama = build_body("llama3.2", &request, false);
+
+        assert_eq!(openai["max_completion_tokens"], 4_096);
+        assert!(openai.get("max_tokens").is_none());
+        assert_eq!(ollama["max_tokens"], 4_096);
+        assert!(ollama.get("max_completion_tokens").is_none());
+    }
+
+    #[test]
+    fn an_endpoint_is_built_once_whichever_spelling_the_base_uses() {
+        assert_eq!(
+            endpoint("http://localhost:11434", "/chat/completions"),
+            "http://localhost:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            endpoint("http://localhost:1234/v1/", "/chat/completions"),
+            "http://localhost:1234/v1/chat/completions"
+        );
+        assert_eq!(
+            endpoint("https://api.deepseek.com", "/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
     }
 
     #[test]
     fn the_system_prompt_is_sent_as_the_first_message() {
         let request = Request::new(Some("be terse".to_owned()), vec![Message::user("hi")]);
-        let body = build_body("gpt-4.1-mini", &request);
+        let body = build_body("gpt-4.1-mini", &request, true);
 
         let messages = body["messages"].as_array().expect("messages is an array");
         assert_eq!(messages[0]["role"], "system");
@@ -537,7 +584,7 @@ mod tests {
             input_schema: serde_json::json!({ "type": "object" }),
         }]);
 
-        let body = build_body("gpt-4.1-mini", &request);
+        let body = build_body("gpt-4.1-mini", &request, true);
 
         assert_eq!(body["tools"][0]["type"], "function");
         assert_eq!(body["tools"][0]["function"]["name"], "read_file");
@@ -554,7 +601,7 @@ mod tests {
                 is_error: false,
             }])],
         );
-        let body = build_body("gpt-4.1-mini", &request);
+        let body = build_body("gpt-4.1-mini", &request, true);
 
         assert_eq!(body["messages"][0]["role"], "tool");
         assert_eq!(body["messages"][0]["tool_call_id"], "call_1");
@@ -571,7 +618,7 @@ mod tests {
             })],
         };
         let request = Request::new(None, vec![message]);
-        let body = build_body("gpt-4.1-mini", &request);
+        let body = build_body("gpt-4.1-mini", &request, true);
 
         let arguments = body["messages"][0]["tool_calls"][0]["function"]["arguments"]
             .as_str()

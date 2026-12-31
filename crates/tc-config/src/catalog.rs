@@ -8,16 +8,19 @@
 //! # Known models and unknown ones
 //!
 //! The built-in table covers the models most people reach for, with their prices.
-//! But OpenRouter alone proxies hundreds, and a fixed table would make most of
-//! them unreachable. So any `openrouter/…` identifier resolves, and one whose
-//! price we do not know says **so** rather than guessing — an invented price is
-//! worse than an absent one, because it looks like information.
+//! But gateways and local servers host catalogues far larger than this build can
+//! track. So every provider that proxies other models (OpenRouter, DeepSeek, xAI,
+//! Google, Ollama, llama.cpp, LM Studio, a custom endpoint) accepts any model id;
+//! one whose price we do not know says **so** rather than guessing — an invented
+//! price is worse than an absent one, because it looks like information.
 //!
 //! # Prices
 //!
 //! The prices below are published list prices at the time of writing and are
 //! **indicative defaults**, not a billing source of truth. Vendors change them.
 //! `truecode models` prints what is currently assumed, so the number can be checked.
+//! Local servers (Ollama, llama.cpp, LM Studio) run on your own machine: their
+//! models have no price and cost nothing.
 
 use tc_core::Price;
 
@@ -34,8 +37,34 @@ pub enum ProviderKind {
     Anthropic,
     /// OpenAI Chat Completions API (`/v1/chat/completions`, bearer token).
     ///
-    /// Also used for every OpenAI-compatible gateway, OpenRouter included.
+    /// Also used for every OpenAI-compatible gateway and local server, including
+    /// DeepSeek, Grok, OpenRouter, Ollama, llama.cpp, LM Studio and custom servers.
     OpenAi,
+    /// Google Gemini API (`/v1beta/models/<model>:streamGenerateContent`, `x-goog-api-key`).
+    Google,
+}
+
+impl ProviderKind {
+    /// Parses the `api_style` value for a custom endpoint.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "openai" | "openai-compatible" | "openai_compatible" => Some(Self::OpenAi),
+            "anthropic" | "anthropic-compatible" => Some(Self::Anthropic),
+            "google" | "gemini" => Some(Self::Google),
+            _ => None,
+        }
+    }
+
+    /// Human-readable protocol name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Anthropic => "Anthropic Messages",
+            Self::OpenAi => "OpenAI Chat Completions",
+            Self::Google => "Google Gemini",
+        }
+    }
 }
 
 /// A provider true-code can talk to.
@@ -47,22 +76,20 @@ pub struct Vendor {
     pub name: &'static str,
     /// Wire protocol it speaks.
     pub kind: ProviderKind,
-    /// Base URL of the API.
+    /// Base URL of the API. Empty only for `custom`, which requires `base_url`.
     pub base_url: &'static str,
     /// Environment variable holding the API key.
     pub api_key_env: &'static str,
     /// Where to get a key, for the setup screen.
     pub signup_url: &'static str,
     /// Model to start with when this provider is chosen in setup.
-    ///
-    /// Choosing a provider and then being told the configured model belongs to a
-    /// different one is a dead end for exactly the person the setup screen exists
-    /// for. So picking a provider picks a model too.
     pub default_model: &'static str,
     /// Whether any model identifier is accepted, not only catalogued ones.
-    ///
-    /// True for gateways that proxy a catalogue far larger than we could track.
     pub accepts_any_model: bool,
+    /// Whether a key is required. Local servers and custom endpoints usually need none.
+    pub key_required: bool,
+    /// Whether this provider runs on the local machine.
+    pub local: bool,
 }
 
 /// Every provider true-code knows how to reach.
@@ -76,6 +103,8 @@ pub static VENDORS: &[Vendor] = &[
         signup_url: "https://console.anthropic.com/settings/keys",
         default_model: "claude-sonnet-4-5",
         accepts_any_model: false,
+        key_required: true,
+        local: false,
     },
     Vendor {
         id: "openai",
@@ -86,6 +115,32 @@ pub static VENDORS: &[Vendor] = &[
         signup_url: "https://platform.openai.com/api-keys",
         default_model: "gpt-4.1",
         accepts_any_model: false,
+        key_required: true,
+        local: false,
+    },
+    Vendor {
+        id: "google",
+        name: "Google Gemini",
+        kind: ProviderKind::Google,
+        base_url: "https://generativelanguage.googleapis.com",
+        api_key_env: "GEMINI_API_KEY",
+        signup_url: "https://aistudio.google.com/apikey",
+        default_model: "gemini-2.5-flash",
+        accepts_any_model: true,
+        key_required: true,
+        local: false,
+    },
+    Vendor {
+        id: "deepseek",
+        name: "DeepSeek",
+        kind: ProviderKind::OpenAi,
+        base_url: "https://api.deepseek.com",
+        api_key_env: "DEEPSEEK_API_KEY",
+        signup_url: "https://platform.deepseek.com/api_keys",
+        default_model: "deepseek-chat",
+        accepts_any_model: true,
+        key_required: true,
+        local: false,
     },
     Vendor {
         id: "openrouter",
@@ -98,6 +153,70 @@ pub static VENDORS: &[Vendor] = &[
         // One key, hundreds of models from every vendor. Pinning that to a fixed
         // list would make most of them unreachable for no benefit.
         accepts_any_model: true,
+        key_required: true,
+        local: false,
+    },
+    Vendor {
+        id: "grok",
+        name: "xAI Grok",
+        kind: ProviderKind::OpenAi,
+        base_url: "https://api.x.ai",
+        api_key_env: "XAI_API_KEY",
+        signup_url: "https://console.x.ai",
+        default_model: "grok-4",
+        accepts_any_model: true,
+        key_required: true,
+        local: false,
+    },
+    Vendor {
+        id: "ollama",
+        name: "Ollama",
+        kind: ProviderKind::OpenAi,
+        base_url: "http://localhost:11434",
+        api_key_env: "OLLAMA_API_KEY",
+        signup_url: "https://ollama.com/download",
+        default_model: "llama3.2",
+        accepts_any_model: true,
+        key_required: false,
+        local: true,
+    },
+    Vendor {
+        id: "llamacpp",
+        name: "llama.cpp",
+        kind: ProviderKind::OpenAi,
+        base_url: "http://localhost:8080",
+        api_key_env: "LLAMACPP_API_KEY",
+        signup_url: "https://github.com/ggml-org/llama.cpp",
+        default_model: "local-model",
+        accepts_any_model: true,
+        key_required: false,
+        local: true,
+    },
+    Vendor {
+        id: "lmstudio",
+        name: "LM Studio",
+        kind: ProviderKind::OpenAi,
+        base_url: "http://localhost:1234",
+        api_key_env: "LMSTUDIO_API_KEY",
+        signup_url: "https://lmstudio.ai",
+        default_model: "local-model",
+        accepts_any_model: true,
+        key_required: false,
+        local: true,
+    },
+    Vendor {
+        id: "custom",
+        name: "Custom endpoint",
+        kind: ProviderKind::OpenAi,
+        // Deliberately empty: a custom provider without `base_url` is a config
+        // error, never a silent request to some default host.
+        base_url: "",
+        api_key_env: "CUSTOM_API_KEY",
+        signup_url: "https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md#custom-endpoints",
+        default_model: "local-model",
+        accepts_any_model: true,
+        key_required: false,
+        local: false,
     },
 ];
 
@@ -116,6 +235,10 @@ pub struct ModelInfo {
     pub api_model: String,
     /// The provider this model is reached through.
     pub vendor: &'static Vendor,
+    /// Resolved base URL (config `base_url` may override the vendor default).
+    pub base_url: String,
+    /// Protocol to speak. A custom endpoint may choose any supported protocol.
+    pub protocol: ProviderKind,
     /// Size of the context window in tokens, used for the context-health meter.
     pub context_window: u32,
     /// Indicative list price, or `None` when it is genuinely unknown.
@@ -202,6 +325,66 @@ static KNOWN: &[Known] = &[
         },
     },
     Known {
+        id: "google/gemini-2.5-pro",
+        api_model: "gemini-2.5-pro",
+        vendor: "google",
+        context_window: 1_048_576,
+        price: Price {
+            input_per_mtok: 1.25,
+            output_per_mtok: 10.00,
+            cached_input_per_mtok: 0.31,
+            cache_write_per_mtok: 0.0,
+        },
+    },
+    Known {
+        id: "google/gemini-2.5-flash",
+        api_model: "gemini-2.5-flash",
+        vendor: "google",
+        context_window: 1_048_576,
+        price: Price {
+            input_per_mtok: 0.30,
+            output_per_mtok: 2.50,
+            cached_input_per_mtok: 0.075,
+            cache_write_per_mtok: 0.0,
+        },
+    },
+    Known {
+        id: "deepseek/deepseek-chat",
+        api_model: "deepseek-chat",
+        vendor: "deepseek",
+        context_window: 128_000,
+        price: Price {
+            input_per_mtok: 0.28,
+            output_per_mtok: 0.42,
+            cached_input_per_mtok: 0.028,
+            cache_write_per_mtok: 0.0,
+        },
+    },
+    Known {
+        id: "deepseek/deepseek-reasoner",
+        api_model: "deepseek-reasoner",
+        vendor: "deepseek",
+        context_window: 128_000,
+        price: Price {
+            input_per_mtok: 0.28,
+            output_per_mtok: 0.42,
+            cached_input_per_mtok: 0.028,
+            cache_write_per_mtok: 0.0,
+        },
+    },
+    Known {
+        id: "grok/grok-4",
+        api_model: "grok-4",
+        vendor: "grok",
+        context_window: 256_000,
+        price: Price {
+            input_per_mtok: 3.00,
+            output_per_mtok: 15.00,
+            cached_input_per_mtok: 0.75,
+            cache_write_per_mtok: 0.0,
+        },
+    },
+    Known {
         id: "openrouter/anthropic/claude-sonnet-4.5",
         api_model: "anthropic/claude-sonnet-4.5",
         vendor: "openrouter",
@@ -244,9 +427,9 @@ pub fn catalog() -> Vec<ModelInfo> {
 ///
 /// The provider decides how the identifier is read, which is the only rule that
 /// survives contact with a gateway. OpenRouter's own ids look exactly like our
-/// prefixed form — `anthropic/claude-sonnet-4.5` is a real OpenRouter model —
-/// so guessing from the prefix alone gets it wrong for the people most likely to
-/// be confused already.
+/// prefixed form — `anthropic/claude-sonnet-4.5` is a real OpenRouter model — so
+/// guessing from the prefix alone gets it wrong for the people most likely to be
+/// confused already.
 ///
 /// With a passthrough provider the identifier is taken **verbatim**, minus an
 /// optional `<provider>/` prefix. That is what makes
@@ -272,6 +455,8 @@ pub fn lookup_for(provider: &'static Vendor, id: &str) -> Option<ModelInfo> {
         id: format!("{}/{bare}", provider.id),
         api_model: bare.to_owned(),
         vendor: provider,
+        base_url: provider.base_url.to_owned(),
+        protocol: provider.kind,
         context_window: UNKNOWN_CONTEXT_WINDOW,
         price: None,
     })
@@ -292,10 +477,13 @@ pub fn lookup(id: &str) -> Option<ModelInfo> {
 
 /// Turns a table entry into a resolved model.
 fn build(known: &Known) -> ModelInfo {
+    let vendor = vendor(known.vendor).expect("every catalogue entry names a known vendor");
     ModelInfo {
         id: known.id.to_owned(),
         api_model: known.api_model.to_owned(),
-        vendor: vendor(known.vendor).expect("every catalogue entry names a known vendor"),
+        vendor,
+        base_url: vendor.base_url.to_owned(),
+        protocol: vendor.kind,
         context_window: known.context_window,
         price: Some(known.price),
     }
@@ -342,9 +530,34 @@ mod tests {
     }
 
     #[test]
+    fn every_requested_provider_is_present() {
+        for id in [
+            "openai",
+            "anthropic",
+            "google",
+            "deepseek",
+            "openrouter",
+            "grok",
+            "ollama",
+            "llamacpp",
+            "lmstudio",
+            "custom",
+        ] {
+            assert!(vendor(id).is_some(), "provider `{id}` is missing");
+        }
+    }
+
+    #[test]
+    fn local_and_custom_providers_do_not_require_a_key() {
+        for id in ["ollama", "llamacpp", "lmstudio", "custom"] {
+            let vendor = vendor(id).expect("known");
+            assert!(!vendor.key_required, "{id} should not require a key");
+        }
+        assert!(vendor("openai").expect("known").key_required);
+    }
+
+    #[test]
     fn a_gateway_model_id_is_taken_verbatim() {
-        // This is how OpenRouter actually names models, and splitting it on the
-        // first slash to look for a vendor called "inclusionai" is what broke.
         let openrouter = vendor("openrouter").expect("known");
         let info = lookup_for(openrouter, "inclusionai/ling-3.0-flash-vl:free")
             .expect("a real OpenRouter id must resolve");
@@ -365,9 +578,6 @@ mod tests {
 
     #[test]
     fn a_vendor_shared_with_the_gateway_follows_the_chosen_provider() {
-        // `anthropic/claude-sonnet-4.5` is a real OpenRouter model *and* looks
-        // like our direct-Anthropic form. The configured provider decides, or the
-        // people most likely to be confused get the wrong one.
         let openrouter = vendor("openrouter").expect("known");
         let info = lookup_for(openrouter, "anthropic/claude-sonnet-4.5").expect("resolves");
 
@@ -382,8 +592,6 @@ mod tests {
 
     #[test]
     fn an_unknown_model_from_a_fixed_vendor_is_rejected() {
-        // Anthropic's catalogue is small and we track it; a typo here is a typo,
-        // not a new model, and guessing would produce a confusing API error.
         assert!(lookup("anthropic/claude-does-not-exist").is_none());
     }
 
@@ -394,6 +602,24 @@ mod tests {
 
         assert_eq!(info.api_model, "some-vendor/brand-new-model");
         assert_eq!(info.vendor.id, "openrouter");
+    }
+
+    #[test]
+    fn local_models_resolve_without_a_price() {
+        let info = lookup("ollama/qwen2.5-coder:7b").expect("Ollama accepts any installed model");
+        assert_eq!(info.api_model, "qwen2.5-coder:7b");
+        assert_eq!(info.base_url, "http://localhost:11434");
+        assert_eq!(info.price, None);
+
+        let llm = lookup("lmstudio/qwen/qwen3-8b").expect("LM Studio accepts any id");
+        assert_eq!(llm.base_url, "http://localhost:1234");
+        assert_eq!(llm.protocol, ProviderKind::OpenAi);
+    }
+
+    #[test]
+    fn google_uses_its_own_protocol() {
+        let info = lookup("google/gemini-2.5-flash").expect("catalogued");
+        assert_eq!(info.protocol, ProviderKind::Google);
     }
 
     #[test]
@@ -421,7 +647,17 @@ mod tests {
     #[test]
     fn every_vendor_is_reachable_and_documented() {
         for vendor in VENDORS {
-            assert!(vendor.base_url.starts_with("https://"), "{} is not on https", vendor.id);
+            if vendor.id == "custom" {
+                assert!(vendor.base_url.is_empty(), "a custom endpoint has no default host");
+            } else if vendor.local {
+                assert!(
+                    vendor.base_url.starts_with("http://localhost"),
+                    "{} is not a local address",
+                    vendor.id
+                );
+            } else {
+                assert!(vendor.base_url.starts_with("https://"), "{} is not on https", vendor.id);
+            }
             assert!(!vendor.api_key_env.is_empty());
             assert!(
                 vendor.signup_url.starts_with("https://"),

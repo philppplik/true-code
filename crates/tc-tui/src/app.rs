@@ -4,8 +4,10 @@
 //! can be unit-tested without a terminal. Rendering reads this; it never owns it.
 
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use tc_agent::{AgentEvent, ApprovalRequest, FinishReason, PermissionMode, Proof, Question};
-use tc_config::Budget;
+use tc_config::theme::ThemeEntry;
+use tc_config::{BootConfig, Budget, ThemeConfig};
 use tc_tools::{TodoItem, TodoStatus};
 
 use tc_core::{Cost, Price, Usage};
@@ -78,6 +80,10 @@ pub enum Submission {
     Compact,
     /// Open the About screen.
     About,
+    /// Open the settings screen.
+    Settings,
+    /// Switch theme by name, or list the available themes when no name was given.
+    Theme(Option<String>),
 }
 
 /// Tabs of the About screen, in display order.
@@ -90,6 +96,70 @@ pub struct AboutState {
     pub tab: usize,
     /// Lines scrolled down inside the active tab.
     pub scroll: u16,
+}
+
+/// Tabs of the settings screen, in display order.
+pub const SETTINGS_TABS: [&str; 4] = ["Theme", "Colors", "Style", "Boot"];
+
+/// Colour fields the Colors tab edits, in display order.
+pub const COLOR_FIELDS: [&str; 12] = [
+    "accent",
+    "accent_alt",
+    "mint",
+    "warn",
+    "danger",
+    "text",
+    "muted",
+    "border",
+    "surface",
+    "on_accent",
+    "background",
+    "logo",
+];
+
+/// Style rows the Style tab edits, in display order.
+pub const STYLE_FIELDS: [&str; 5] = ["border_style", "glyphs", "bold", "italic", "logo_style"];
+
+/// Boot rows the Boot tab edits, in display order.
+pub const BOOT_FIELDS: [&str; 4] = ["enabled", "animation", "duration", "skip_on_key"];
+
+/// Durations offered by the Boot tab, in milliseconds.
+pub const BOOT_DURATIONS: [u64; 4] = [600, 1100, 2000, 3200];
+
+/// State of the settings screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsState {
+    /// Index into [`SETTINGS_TABS`].
+    pub tab: usize,
+    /// Selected row inside the active tab.
+    pub selected: usize,
+    /// Colour being typed, when the Colors tab is in edit mode.
+    pub editing: Option<String>,
+    /// Every selectable theme, loaded when the screen opens.
+    pub themes: Vec<ThemeEntry>,
+    /// Working copy of the theme, previewed live.
+    pub draft: ThemeConfig,
+    /// Working copy of the boot settings.
+    pub boot: BootConfig,
+    /// Set when a committed change should be written to the user config.
+    pub persist: bool,
+    /// Number of rows in the active tab.
+    pub scroll: u16,
+    /// Project directory, so custom theme files resolve in the preview.
+    pub cwd: PathBuf,
+}
+
+impl SettingsState {
+    /// Number of rows in the active tab.
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        match self.tab {
+            0 => self.themes.len().max(1),
+            1 => COLOR_FIELDS.len(),
+            2 => STYLE_FIELDS.len(),
+            _ => BOOT_FIELDS.len(),
+        }
+    }
 }
 
 /// What the app is currently doing.
@@ -146,6 +216,14 @@ pub struct App {
     pub plan: Vec<TodoItem>,
     /// The About screen, when it is open. While set, it owns the keyboard.
     pub about: Option<AboutState>,
+    /// The settings screen, when it is open. While set, it owns the keyboard.
+    pub settings: Option<SettingsState>,
+    /// Project directory, used to resolve custom theme files.
+    pub cwd: PathBuf,
+    /// Theme as configured, kept in sync with committed settings changes.
+    pub theme_config: ThemeConfig,
+    /// Boot settings as configured.
+    pub boot_config: BootConfig,
 }
 
 impl App {
@@ -180,6 +258,10 @@ impl App {
             commands: Vec::new(),
             plan: Vec::new(),
             about: None,
+            settings: None,
+            cwd: PathBuf::from("."),
+            theme_config: ThemeConfig::default(),
+            boot_config: BootConfig::default(),
         }
     }
 
@@ -339,12 +421,17 @@ impl App {
             "/help" => Some(Submission::Help),
             "/compact" => Some(Submission::Compact),
             "/about" => Some(Submission::About),
+            "/settings" => Some(Submission::Settings),
+            "/theme" => Some(Submission::Theme(None)),
             "/model" => Some(Submission::Model(None)),
             // `/model <id>` rather than a picker modal: the ids that matter are
             // gateway ids this build has never heard of, so any list we rendered
             // would be a subset of what actually works.
             other if other.starts_with("/model ") => {
                 Some(Submission::Model(Some(other["/model ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/theme ") => {
+                Some(Submission::Theme(Some(other["/theme ".len()..].trim().to_owned())))
             }
             // A user command expands to a prompt. The transcript keeps what was
             // typed, not the expansion: the short form is what they will look
@@ -421,6 +508,214 @@ impl App {
         }
     }
 
+    /// Opens the settings screen with the current theme and boot settings.
+    pub fn open_settings(&mut self) {
+        let themes = tc_config::theme::list_themes(&self.cwd);
+        let selected =
+            themes.iter().position(|entry| entry.name == self.theme_config.name).unwrap_or(0);
+        self.settings = Some(SettingsState {
+            tab: 0,
+            selected: themes.get(selected).map_or(0, |_| selected),
+            editing: None,
+            themes,
+            draft: self.theme_config.clone(),
+            boot: self.boot_config.clone(),
+            persist: false,
+            scroll: 0,
+            cwd: self.cwd.clone(),
+        });
+    }
+
+    /// Closes the settings screen.
+    pub fn close_settings(&mut self) {
+        self.settings = None;
+    }
+
+    /// Switches to another settings tab, wrapping around.
+    pub fn settings_next_tab(&mut self) {
+        if let Some(state) = &mut self.settings
+            && state.editing.is_none()
+        {
+            state.tab = (state.tab + 1) % SETTINGS_TABS.len();
+            state.selected = 0;
+            state.scroll = 0;
+        }
+    }
+
+    /// Switches to the previous settings tab, wrapping around.
+    pub fn settings_prev_tab(&mut self) {
+        if let Some(state) = &mut self.settings
+            && state.editing.is_none()
+        {
+            state.tab = (state.tab + SETTINGS_TABS.len() - 1) % SETTINGS_TABS.len();
+            state.selected = 0;
+            state.scroll = 0;
+        }
+    }
+
+    /// Jumps to a settings tab by index, when it exists.
+    pub fn settings_tab(&mut self, tab: usize) {
+        if let Some(state) = &mut self.settings
+            && state.editing.is_none()
+            && tab < SETTINGS_TABS.len()
+        {
+            state.tab = tab;
+            state.selected = 0;
+            state.scroll = 0;
+        }
+    }
+
+    /// Clears every colour override on the Theme tab, returning to the selected
+    /// theme's own palette.
+    pub fn settings_reset_overrides(&mut self) -> bool {
+        let Some(state) = &mut self.settings else {
+            return false;
+        };
+        if state.tab != 0 || state.editing.is_some() {
+            return false;
+        }
+        let name = state
+            .themes
+            .get(state.selected)
+            .map_or_else(|| state.draft.name.clone(), |entry| entry.name.clone());
+        state.draft = ThemeConfig { name, ..ThemeConfig::default() };
+        state.persist = true;
+        true
+    }
+
+    /// Moves the selection by `delta` rows, clamping at both ends.
+    ///
+    /// On the Theme tab this also previews the highlighted theme immediately, so
+    /// the whole interface repaints while arrowing through the list.
+    pub fn settings_move(&mut self, delta: isize) -> bool {
+        let Some(state) = &mut self.settings else {
+            return false;
+        };
+        if state.editing.is_some() {
+            return false;
+        }
+        let count = state.row_count();
+        let current = isize::try_from(state.selected).unwrap_or(0);
+        let next =
+            (current + delta).clamp(0, isize::try_from(count.saturating_sub(1)).unwrap_or(0));
+        state.selected = usize::try_from(next).unwrap_or(0);
+        if state.tab == 0
+            && let Some(entry) = state.themes.get(state.selected)
+        {
+            state.draft.name.clone_from(&entry.name);
+            return true;
+        }
+        false
+    }
+
+    /// What Enter or Space does on the current settings row.
+    ///
+    /// Returns whether the previewed theme changed.
+    pub fn settings_activate(&mut self) -> bool {
+        let Some(state) = &mut self.settings else {
+            return false;
+        };
+        match state.tab {
+            0 => {
+                state.persist = true;
+                true
+            }
+            1 => {
+                let field = COLOR_FIELDS[state.selected.min(COLOR_FIELDS.len() - 1)];
+                if let Some(buffer) = state.editing.take() {
+                    let trimmed = buffer.trim().to_ascii_lowercase();
+                    if field == "background"
+                        && matches!(trimmed.as_str(), "default" | "none" | "transparent")
+                    {
+                        set_theme_colour(&mut state.draft, field, None);
+                        state.persist = true;
+                        return true;
+                    }
+                    if let Some(rgb) = tc_config::theme::parse_hex(&buffer) {
+                        set_theme_colour(&mut state.draft, field, Some(rgb.hex()));
+                        state.persist = true;
+                        return true;
+                    }
+                } else {
+                    let cwd = state.cwd.clone();
+                    state.editing = Some(current_theme_colour(&state.draft, field, &cwd));
+                }
+                false
+            }
+            2 => {
+                cycle_style(&mut state.draft, state.selected);
+                state.persist = true;
+                true
+            }
+            _ => {
+                cycle_boot(&mut state.boot, state.selected);
+                state.persist = true;
+                false
+            }
+        }
+    }
+
+    /// Types a character into the colour editor.
+    pub fn settings_edit_char(&mut self, ch: char) {
+        if let Some(state) = &mut self.settings
+            && let Some(buffer) = &mut state.editing
+        {
+            buffer.push(ch);
+        }
+    }
+
+    /// Deletes the last character in the colour editor.
+    pub fn settings_backspace(&mut self) {
+        if let Some(state) = &mut self.settings
+            && let Some(buffer) = &mut state.editing
+        {
+            buffer.pop();
+        }
+    }
+
+    /// Leaves edit mode, or closes the settings screen when not editing.
+    ///
+    /// Returns whether the screen is still open.
+    pub fn settings_back(&mut self) -> bool {
+        if let Some(state) = &mut self.settings
+            && state.editing.take().is_some()
+        {
+            return true;
+        }
+        self.settings = None;
+        false
+    }
+
+    /// The theme including any valid colour currently being typed.
+    #[must_use]
+    pub fn settings_preview(&self) -> ThemeConfig {
+        let Some(state) = &self.settings else {
+            return self.theme_config.clone();
+        };
+        let mut draft = state.draft.clone();
+        if let Some(buffer) = &state.editing {
+            let field = COLOR_FIELDS[state.selected.min(COLOR_FIELDS.len() - 1)];
+            if let Some(rgb) = tc_config::theme::parse_hex(buffer) {
+                set_theme_colour(&mut draft, field, Some(rgb.hex()));
+            }
+        }
+        draft
+    }
+
+    /// Copies committed settings into the app's config and reports whether they
+    /// should be written to disk.
+    pub fn take_settings_persist(&mut self) -> Option<(ThemeConfig, BootConfig)> {
+        let state = self.settings.as_mut()?;
+        self.theme_config = state.draft.clone();
+        self.boot_config = state.boot.clone();
+        if state.persist {
+            state.persist = false;
+            Some((self.theme_config.clone(), self.boot_config.clone()))
+        } else {
+            None
+        }
+    }
+
     /// The most recent proof panel in the transcript, if a run produced one.
     #[must_use]
     pub fn last_proof(&self) -> Option<&Proof> {
@@ -451,12 +746,14 @@ impl App {
             return Vec::new();
         }
         let needle = body.to_lowercase();
-        let builtin: [(&str, &str); 6] = [
+        let builtin: [(&str, &str); 8] = [
             ("/undo", "revert the last change true-code made"),
             ("/compact", "summarise the conversation to free context"),
             ("/handoff", "write a session summary to a file"),
             ("/model", "show the model; /model <id> switches"),
             ("/about", "about true-code, the developer and licenses"),
+            ("/settings", "themes, colours, style and the boot intro"),
+            ("/theme", "show the theme; /theme <name> switches"),
             ("/help", "list every command"),
         ];
         let mut out: Vec<(String, String)> = builtin
@@ -527,6 +824,8 @@ This project's commands:
   /handoff   write a summary of this session to a file
   /model     show the current model; /model <id> switches, keeping the conversation
   /about     about true-code, the developer, licenses and updates
+  /settings  themes, colours, typography and the boot intro
+  /theme     show the theme; /theme <name> switches
   /help      this list
 
          Keys: Enter send · Esc abort the running turn · Ctrl+C quit · PgUp/PgDn scroll.
@@ -587,6 +886,92 @@ This project's commands:
             return 0.0;
         }
         f64::from(self.usage.total_input()) / f64::from(self.context_window)
+    }
+}
+
+/// Reads one colour field from a theme table, with its built-in fallback.
+fn current_theme_colour(theme: &ThemeConfig, field: &str, cwd: &std::path::Path) -> String {
+    let resolved = theme.resolved(cwd);
+    match field {
+        "accent" => theme.accent.clone().unwrap_or_else(|| resolved.accent.hex()),
+        "accent_alt" => theme.accent_alt.clone().unwrap_or_else(|| resolved.accent_alt.hex()),
+        "mint" => theme.mint.clone().unwrap_or_else(|| resolved.mint.hex()),
+        "warn" => theme.warn.clone().unwrap_or_else(|| resolved.warn.hex()),
+        "danger" => theme.danger.clone().unwrap_or_else(|| resolved.danger.hex()),
+        "text" => theme.text.clone().unwrap_or_else(|| resolved.text.hex()),
+        "muted" => theme.muted.clone().unwrap_or_else(|| resolved.muted.hex()),
+        "border" => theme.border.clone().unwrap_or_else(|| resolved.border.hex()),
+        "surface" => theme.surface.clone().unwrap_or_else(|| resolved.surface.hex()),
+        "on_accent" => theme.on_accent.clone().unwrap_or_else(|| resolved.on_accent.hex()),
+        "logo" => theme.logo.clone().unwrap_or_else(|| resolved.logo.hex()),
+        "background" => theme.background.clone().unwrap_or_else(|| {
+            resolved.background.map_or_else(|| "default".to_owned(), tc_config::theme::Rgb::hex)
+        }),
+        _ => String::new(),
+    }
+}
+
+/// Writes one colour field, ignoring unknown field names.
+fn set_theme_colour(theme: &mut ThemeConfig, field: &str, value: Option<String>) {
+    match field {
+        "accent" => theme.accent = value,
+        "accent_alt" => theme.accent_alt = value,
+        "mint" => theme.mint = value,
+        "warn" => theme.warn = value,
+        "danger" => theme.danger = value,
+        "text" => theme.text = value,
+        "muted" => theme.muted = value,
+        "border" => theme.border = value,
+        "surface" => theme.surface = value,
+        "on_accent" => theme.on_accent = value,
+        "logo" => theme.logo = value,
+        "background" => theme.background = value,
+        _ => {}
+    }
+}
+
+/// Advances one row of the Style tab to its next value.
+fn cycle_style(theme: &mut ThemeConfig, selected: usize) {
+    let next = |current: &str, options: &[&str]| -> String {
+        let index = options.iter().position(|option| *option == current).unwrap_or(0);
+        options[(index + 1) % options.len()].to_owned()
+    };
+    match STYLE_FIELDS[selected.min(STYLE_FIELDS.len() - 1)] {
+        "border_style" => {
+            theme.border_style = next(&theme.border_style, &tc_config::theme::BORDER_STYLES);
+        }
+        "glyphs" => {
+            theme.glyphs = next(&theme.glyphs, &tc_config::theme::GLYPH_SETS);
+        }
+        "bold" => theme.bold = !theme.bold,
+        "italic" => theme.italic = !theme.italic,
+        "logo_style" => {
+            theme.logo_style = next(&theme.logo_style, &tc_config::theme::LOGO_STYLES);
+        }
+        _ => {}
+    }
+}
+
+/// Advances one row of the Boot tab to its next value.
+fn cycle_boot(boot: &mut BootConfig, selected: usize) {
+    match BOOT_FIELDS[selected.min(BOOT_FIELDS.len() - 1)] {
+        "enabled" => boot.enabled = !boot.enabled,
+        "animation" => {
+            boot.animation = match boot.animation.as_str() {
+                "logo" => "wordmark".to_owned(),
+                "wordmark" => "none".to_owned(),
+                _ => "logo".to_owned(),
+            };
+        }
+        "duration" => {
+            let index = BOOT_DURATIONS
+                .iter()
+                .position(|duration| *duration == boot.duration_ms)
+                .unwrap_or(1);
+            boot.duration_ms = BOOT_DURATIONS[(index + 1) % BOOT_DURATIONS.len()];
+        }
+        "skip_on_key" => boot.skip_on_key = !boot.skip_on_key,
+        _ => {}
     }
 }
 
@@ -963,5 +1348,94 @@ mod tests {
         let mut app = test_app();
         app.scroll_down(5);
         assert_eq!(app.scroll, 0);
+    }
+
+    #[test]
+    fn slash_settings_and_theme_are_local_commands() {
+        let mut app = test_app();
+        app.input = "/settings".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Settings));
+        app.input = "/theme sunset".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Theme(Some("sunset".to_owned()))));
+        app.input = "/theme".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Theme(None)));
+    }
+
+    #[test]
+    fn the_settings_screen_starts_on_the_active_theme() {
+        let mut app = test_app();
+        app.theme_config.name = "sunset".to_owned();
+        app.open_settings();
+        let state = app.settings.as_ref().expect("settings open");
+        assert_eq!(state.tab, 0);
+        assert_eq!(state.themes[state.selected].name, "sunset");
+        assert_eq!(state.draft.name, "sunset");
+    }
+
+    #[test]
+    fn moving_through_themes_previews_them_live() {
+        let mut app = test_app();
+        app.open_settings();
+        let first = app.settings.as_ref().expect("open").draft.name.clone();
+        assert!(app.settings_move(1));
+        let second = app.settings.as_ref().expect("open").draft.name.clone();
+        assert_ne!(first, second, "arrowing must preview the next theme");
+        assert_eq!(app.settings_preview().name, second);
+
+        // Enter commits the previewed theme and asks to persist it.
+        assert!(app.settings_activate());
+        let persisted = app.take_settings_persist().expect("persist requested");
+        assert_eq!(persisted.0.name, second);
+        assert_eq!(app.theme_config.name, second);
+    }
+
+    #[test]
+    fn a_colour_can_be_edited_as_hex_and_is_committed_on_enter() {
+        let mut app = test_app();
+        app.open_settings();
+        app.settings_next_tab(); // Colors
+        let state = app.settings.as_mut().expect("open");
+        state.selected = 0; // accent
+        assert!(!app.settings_activate(), "first Enter starts editing");
+        let state = app.settings.as_mut().expect("open");
+        assert!(state.editing.is_some());
+        state.editing = Some("#ff0000".to_owned());
+        assert_eq!(app.settings_preview().accent.as_deref(), Some("#ff0000"));
+        assert!(app.settings_activate());
+        let state = app.settings.as_ref().expect("open");
+        assert_eq!(state.draft.accent.as_deref(), Some("#ff0000"));
+        assert!(state.editing.is_none());
+        assert!(state.persist);
+    }
+
+    #[test]
+    fn escape_leaves_the_colour_editor_before_closing_settings() {
+        let mut app = test_app();
+        app.open_settings();
+        app.settings_next_tab();
+        app.settings_activate();
+        assert!(app.settings_back(), "first Esc cancels editing");
+        assert!(app.settings.as_ref().expect("open").editing.is_none());
+        assert!(!app.settings_back(), "second Esc closes settings");
+        assert!(app.settings.is_none());
+    }
+
+    #[test]
+    fn style_and_boot_rows_cycle_through_their_values() {
+        let mut app = test_app();
+        app.open_settings();
+        app.settings_tab(2); // Style
+        assert!(app.settings_activate());
+        assert_eq!(app.settings.as_ref().expect("open").draft.border_style, "plain");
+        app.settings_tab(3); // Boot
+        assert!(!app.settings_activate(), "boot changes do not change the theme");
+        assert!(!app.settings.as_ref().expect("open").boot.enabled);
+    }
+
+    #[test]
+    fn the_help_text_lists_settings_and_theme() {
+        for command in ["/settings", "/theme"] {
+            assert!(App::help_text().contains(command), "`{command}` is undocumented");
+        }
     }
 }

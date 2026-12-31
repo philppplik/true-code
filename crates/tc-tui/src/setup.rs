@@ -9,6 +9,9 @@
 //! The key goes into the **OS keyring**, never into a file true-code wrote. That
 //! commitment is in `SECURITY.md` and this screen does not get to break it.
 //!
+//! Local servers (Ollama, llama.cpp, LM Studio) and a custom endpoint need no key:
+//! pressing Enter on an empty field selects them with no secret at all.
+//!
 //! # Typing a secret in a TUI
 //!
 //! The input is masked, and the key is held in a `String` that lives only as long
@@ -26,17 +29,19 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use tc_config::Vendor;
+
+use crate::theme;
 
 /// What the user settled on.
 #[derive(Debug)]
 pub struct Setup {
     /// The provider they chose.
     pub vendor: &'static Vendor,
-    /// The key they entered.
+    /// The key they entered. Empty for providers that need none.
     pub key: String,
 }
 
@@ -85,7 +90,9 @@ pub fn run(vendors: &'static [Vendor]) -> anyhow::Result<Option<Setup>> {
                 key.pop();
             }
             (Stage::Entering, KeyCode::Char(ch)) if !ch.is_control() => key.push(ch),
-            (Stage::Entering, KeyCode::Enter) if !key.trim().is_empty() => {
+            (Stage::Entering, KeyCode::Enter)
+                if !key.trim().is_empty() || !vendors[selected].key_required =>
+            {
                 return Ok(Some(Setup { vendor: &vendors[selected], key: key.trim().to_owned() }));
             }
             _ => {}
@@ -94,6 +101,7 @@ pub fn run(vendors: &'static [Vendor]) -> anyhow::Result<Option<Setup>> {
 }
 
 /// Draws the screen.
+#[allow(clippy::too_many_lines)]
 fn draw(frame: &mut ratatui::Frame, vendors: &[Vendor], selected: usize, key: &str, stage: Stage) {
     let [header, list, entry, footer] = Layout::vertical([
         Constraint::Length(4),
@@ -106,13 +114,10 @@ fn draw(frame: &mut ratatui::Frame, vendors: &[Vendor], selected: usize, key: &s
     frame.render_widget(
         Paragraph::new(vec![
             Line::raw(""),
+            Line::from(Span::styled(format!("  Welcome to true-code {}", tc_config::about::VERSION), theme::title())),
             Line::from(Span::styled(
-                "  Welcome to true-code",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(Span::styled(
-                "  Choose where the model should come from, then paste your key.",
-                Style::default().fg(Color::Gray),
+                "  Choose where the model should come from, then paste your key (local servers need none).",
+                theme::muted(),
             )),
         ]),
         header,
@@ -123,26 +128,30 @@ fn draw(frame: &mut ratatui::Frame, vendors: &[Vendor], selected: usize, key: &s
         .enumerate()
         .flat_map(|(index, vendor)| {
             let chosen = index == selected;
-            let colour = if chosen { Color::Cyan } else { Color::White };
+            let colour = if chosen { theme::accent() } else { theme::text_colour() };
+            let needs = if vendor.key_required { "" } else { "  ·  no key needed" };
+            let target = if vendor.local { "local" } else { vendor.signup_url };
             vec![
                 Line::from(vec![
                     Span::styled(
-                        if chosen { "  ▸ " } else { "    " },
-                        Style::default().fg(Color::Cyan),
+                        if chosen {
+                            format!("  {} ", theme::selector())
+                        } else {
+                            "    ".to_owned()
+                        },
+                        Style::new().fg(theme::accent()),
                     ),
                     Span::styled(
                         vendor.name,
-                        Style::default().fg(colour).add_modifier(if chosen {
-                            Modifier::BOLD
+                        Style::new().fg(colour).add_modifier(if chosen {
+                            ratatui::style::Modifier::BOLD
                         } else {
-                            Modifier::empty()
+                            ratatui::style::Modifier::empty()
                         }),
                     ),
+                    Span::styled(format!("  {}", vendor.default_model), theme::muted()),
                 ]),
-                Line::from(Span::styled(
-                    format!("      key from {}", vendor.signup_url),
-                    Style::default().fg(Color::DarkGray),
-                )),
+                Line::from(Span::styled(format!("      {target}{needs}"), theme::muted())),
             ]
         })
         .collect();
@@ -151,13 +160,13 @@ fn draw(frame: &mut ratatui::Frame, vendors: &[Vendor], selected: usize, key: &s
         Paragraph::new(choices).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(if stage == Stage::Choosing {
-                    Color::Cyan
+                .border_type(theme::border_type())
+                .border_style(Style::new().fg(if stage == Stage::Choosing {
+                    theme::accent()
                 } else {
-                    Color::DarkGray
+                    theme::border_colour()
                 }))
-                .title(" provider "),
+                .title(Line::from(Span::styled(" provider ", theme::title()))),
         ),
         list,
     );
@@ -165,33 +174,46 @@ fn draw(frame: &mut ratatui::Frame, vendors: &[Vendor], selected: usize, key: &s
     // Masked: a key typed here would otherwise sit in the terminal's scrollback
     // for anyone who scrolls up, including in a screen recording.
     let masked = "•".repeat(key.chars().count());
+    let key_hint = if vendors[selected].key_required {
+        format!(" › {masked}")
+    } else if key.is_empty() {
+        " › no key needed — press Enter".to_owned()
+    } else {
+        format!(" › {masked}")
+    };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled(" › ", Style::default().fg(Color::Cyan)),
-            Span::raw(masked),
+            Span::styled(format!(" {} ", theme::prompt_mark()), Style::new().fg(theme::accent())),
+            Span::raw(key_hint),
         ]))
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(if stage == Stage::Entering {
-                    Color::Cyan
+                .border_type(theme::border_type())
+                .border_style(Style::new().fg(if stage == Stage::Entering {
+                    theme::accent()
                 } else {
-                    Color::DarkGray
+                    theme::border_colour()
                 }))
-                .title(format!(" {} API key ", vendors[selected].name)),
+                .title(Line::from(Span::styled(
+                    format!(" {} API key ", vendors[selected].name),
+                    theme::title(),
+                ))),
         ),
         entry,
     );
 
     let hint = match stage {
         Stage::Choosing => "  ↑/↓ choose · Enter continue · Esc cancel",
-        Stage::Entering => "  Paste the key, then Enter · Backspace goes back · Esc cancel",
+        Stage::Entering => {
+            if vendors[selected].key_required {
+                "  Paste the key, then Enter · Backspace goes back · Esc cancel"
+            } else {
+                "  Enter to use it without a key · Backspace goes back · Esc cancel"
+            }
+        }
     };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(hint, Style::default().fg(Color::DarkGray)))),
-        footer,
-    );
+    frame.render_widget(Paragraph::new(Line::from(Span::styled(hint, theme::muted()))), footer);
 }
 
 /// Owns the terminal's global state and restores it on drop.

@@ -10,20 +10,22 @@
 //!
 //! **API keys are never read from config files.** They come from the environment
 //! only, so that a config file can be committed to a repository without turning
-//! into a credential leak. An OS keyring backend is planned for P1 (see
-//! `docs/adr/0006-secret-storage.md`).
+//! into a credential leak. Local servers and custom endpoints do not need a key;
+//! when one is set it is sent, when none is set the request goes out without one.
 
 pub mod about;
 pub mod catalog;
 pub mod instructions;
 pub mod secrets;
+pub mod theme;
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use catalog::{ModelInfo, Vendor, catalog, lookup, vendor};
+pub use catalog::{ModelInfo, ProviderKind, Vendor, catalog, lookup, vendor};
 pub use secrets::{SecretError, Source};
+pub use theme::{ResolvedTheme, ThemeConfig};
 
 /// Directory name used for project-local state, inside a repository.
 pub const PROJECT_DIR: &str = ".truecode";
@@ -72,8 +74,20 @@ pub enum ConfigError {
     },
 
     /// The configured provider is not one true-code knows.
-    #[error("unknown provider `{0}` — use anthropic, openai or openrouter")]
+    #[error(
+        "unknown provider `{0}` — use anthropic, openai, google, deepseek, openrouter, grok, ollama, llamacpp, lmstudio or custom"
+    )]
     UnknownProvider(String),
+
+    /// The `custom` provider was chosen without a base URL.
+    #[error(
+        "provider `custom` needs `base_url` in the config — for example base_url = \"http://localhost:8000/v1\""
+    )]
+    MissingBaseUrl,
+
+    /// `api_style` is not a protocol true-code speaks.
+    #[error("unknown api_style `{0}` — use openai, anthropic or google")]
+    UnknownApiStyle(String),
 
     /// The config file could not be written.
     #[error("cannot write {path}: {source}")]
@@ -119,11 +133,46 @@ impl Budget {
     }
 }
 
+/// The opening animation shown when the TUI starts.
+///
+/// Short on purpose: a splash screen that costs a second on every launch is a
+/// tax, so it is skippable on the first key and can be switched off entirely.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BootConfig {
+    /// Whether the boot intro plays.
+    pub enabled: bool,
+    /// `logo`, `wordmark` or `none`.
+    pub animation: String,
+    /// Total length in milliseconds.
+    pub duration_ms: u64,
+    /// Any key skips to the main screen.
+    pub skip_on_key: bool,
+}
+
+impl Default for BootConfig {
+    fn default() -> Self {
+        Self { enabled: true, animation: "logo".to_owned(), duration_ms: 1100, skip_on_key: true }
+    }
+}
+
+impl BootConfig {
+    /// Whether `animation` is one the TUI can play.
+    #[must_use]
+    pub fn animation_label(&self) -> &str {
+        match self.animation.as_str() {
+            "logo" | "wordmark" | "none" => self.animation.as_str(),
+            _ => "logo",
+        }
+    }
+}
+
 /// Resolved configuration for a true-code session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Which provider to talk to: `anthropic`, `openai` or `openrouter`.
+    /// Which provider to talk to: `anthropic`, `openai`, `google`, `deepseek`,
+    /// `openrouter`, `grok`, `ollama`, `llamacpp`, `lmstudio` or `custom`.
     ///
     /// Decides how [`Self::model`] is read. A gateway's own ids look exactly like
     /// our prefixed form — `anthropic/claude-sonnet-4.5` is a real OpenRouter
@@ -131,6 +180,15 @@ pub struct Config {
     pub provider: String,
     /// The model, as the chosen provider names it.
     pub model: String,
+    /// Base URL override. Required for `custom`; also redirects a built-in
+    /// provider through a proxy or a different local port.
+    pub base_url: Option<String>,
+    /// Protocol override for a custom endpoint: `openai`, `anthropic` or `google`.
+    pub api_style: Option<String>,
+    /// Name of the environment variable holding the key for this provider.
+    ///
+    /// Defaults to the provider's usual variable (`CUSTOM_API_KEY` for custom).
+    pub api_key_env: Option<String>,
     /// Spending limits.
     pub budget: Budget,
     /// Optional override for the system prompt.
@@ -138,6 +196,10 @@ pub struct Config {
     /// Kept prefix-stable at runtime: nothing dynamic (date, file list) may be
     /// prepended to it, or prompt caching breaks and input costs multiply.
     pub system_prompt: Option<String>,
+    /// Colours, border style, glyphs and typography.
+    pub theme: ThemeConfig,
+    /// Opening animation.
+    pub boot: BootConfig,
 }
 
 impl Default for Config {
@@ -145,8 +207,13 @@ impl Default for Config {
         Self {
             provider: catalog::DEFAULT_VENDOR.to_owned(),
             model: catalog::DEFAULT_MODEL.to_owned(),
+            base_url: None,
+            api_style: None,
+            api_key_env: None,
             budget: Budget::default(),
             system_prompt: None,
+            theme: ThemeConfig::default(),
+            boot: BootConfig::default(),
         }
     }
 }
@@ -178,13 +245,39 @@ impl Config {
             .ok_or_else(|| ConfigError::UnknownProvider(self.provider.clone()))
     }
 
+    /// The protocol a request for this configuration uses.
+    fn protocol(&self, vendor: &'static Vendor) -> Result<ProviderKind, ConfigError> {
+        match (vendor.id, self.api_style.as_deref().map(str::trim).filter(|s| !s.is_empty())) {
+            ("custom", Some(style)) => ProviderKind::parse(style)
+                .ok_or_else(|| ConfigError::UnknownApiStyle(style.to_owned())),
+            ("custom", None) => Ok(ProviderKind::OpenAi),
+            (_, Some(style)) => ProviderKind::parse(style)
+                .ok_or_else(|| ConfigError::UnknownApiStyle(style.to_owned())),
+            (_, None) => Ok(vendor.kind),
+        }
+    }
+
     /// Looks up the catalogue entry for the configured model.
     pub fn model_info(&self) -> Result<ModelInfo, ConfigError> {
         let vendor = self.vendor()?;
-        catalog::lookup_for(vendor, &self.model).ok_or_else(|| ConfigError::UnknownModel {
-            model: self.model.clone(),
-            provider: vendor.id,
-        })
+        let protocol = self.protocol(vendor)?;
+        let mut info = catalog::lookup_for(vendor, &self.model).ok_or_else(|| {
+            ConfigError::UnknownModel { model: self.model.clone(), provider: vendor.id }
+        })?;
+
+        let base =
+            self.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty()).map_or_else(
+                || vendor.base_url.to_owned(),
+                |url| url.trim_end_matches('/').to_owned(),
+            );
+
+        if vendor.id == "custom" && base.is_empty() {
+            return Err(ConfigError::MissingBaseUrl);
+        }
+
+        info.base_url = base;
+        info.protocol = protocol;
+        Ok(info)
     }
 
     /// Reads the API key for the configured provider.
@@ -194,9 +287,78 @@ impl Config {
     /// Keyed off the provider rather than the resolved model on purpose: a
     /// mistyped model id must not also be reported as a missing key, or one
     /// mistake turns into two failures pointing in different directions.
+    ///
+    /// Local servers and custom endpoints do not require a key: an absent key is
+    /// an empty string, not an error.
     pub fn api_key(&self) -> Result<String, ConfigError> {
-        Ok(secrets::key_for(self.vendor()?)?.0)
+        let vendor = self.vendor()?;
+        let override_env =
+            self.api_key_env.as_deref().map(str::trim).filter(|name| !name.is_empty());
+        let found = match override_env {
+            Some(name) => secrets::find_with_env(vendor, name),
+            None => secrets::find(vendor),
+        };
+
+        match found {
+            Some((key, _)) => Ok(key),
+            None if vendor.key_required => Err(ConfigError::MissingApiKey(SecretError::Missing {
+                provider: vendor.id,
+                env_var: vendor.api_key_env,
+            })),
+            None => Ok(String::new()),
+        }
     }
+
+    /// Writes the `[boot]` table to the user config file, keeping every other key.
+    pub fn save_boot(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("boot", &self.boot)
+    }
+
+    /// Writes the `[theme]` table to the user config file, keeping every other key.
+    ///
+    /// User-level on purpose: a theme is a preference, not a property of the
+    /// repository, and switching colours must not dirty a git working tree.
+    pub fn save_theme(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("theme", &self.theme)
+    }
+
+    /// The theme after overrides and custom theme files are resolved.
+    #[must_use]
+    pub fn resolved_theme(&self, cwd: &Path) -> ResolvedTheme {
+        self.theme.resolved(cwd)
+    }
+}
+
+/// Inserts one named table into the user config file without touching the rest.
+fn write_user_section<T: Serialize>(section: &str, value: &T) -> Result<PathBuf, ConfigError> {
+    let path = user_config_path().ok_or_else(|| ConfigError::Write {
+        path: PathBuf::from("config.toml"),
+        source: std::io::Error::new(std::io::ErrorKind::NotFound, "no home directory found"),
+    })?;
+
+    let mut document: toml::Value = match std::fs::read_to_string(&path) {
+        Ok(raw) => toml::from_str(&raw).unwrap_or_else(|_| toml::Value::Table(toml::Table::new())),
+        Err(_) => toml::Value::Table(toml::Table::new()),
+    };
+    let invalid = |err: String| ConfigError::Write {
+        path: path.clone(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, err),
+    };
+    let Some(table) = document.as_table_mut() else {
+        return Err(invalid("user config is not a table".to_owned()));
+    };
+
+    let section_value = toml::Value::try_from(value).map_err(|err| invalid(err.to_string()))?;
+    table.insert(section.to_owned(), section_value);
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|source| ConfigError::Write { path: path.clone(), source })?;
+    }
+    let body = toml::to_string_pretty(&document).map_err(|err| invalid(err.to_string()))?;
+    std::fs::write(&path, body)
+        .map_err(|source| ConfigError::Write { path: path.clone(), source })?;
+    Ok(path)
 }
 
 /// Records the chosen provider and model in the project's config file.
@@ -255,8 +417,13 @@ fn merge(base: Config, path: &Path) -> Result<Config, ConfigError> {
     Ok(Config {
         provider: layer.provider.unwrap_or(base.provider),
         model: layer.model.unwrap_or(base.model),
+        base_url: layer.base_url.or(base.base_url),
+        api_style: layer.api_style.or(base.api_style),
+        api_key_env: layer.api_key_env.or(base.api_key_env),
         budget: layer.budget.unwrap_or(base.budget),
         system_prompt: layer.system_prompt.or(base.system_prompt),
+        theme: layer.theme.unwrap_or(base.theme),
+        boot: layer.boot.unwrap_or(base.boot),
     })
 }
 
@@ -267,13 +434,27 @@ fn merge(base: Config, path: &Path) -> Result<Config, ConfigError> {
 struct ConfigLayer {
     provider: Option<String>,
     model: Option<String>,
+    base_url: Option<String>,
+    api_style: Option<String>,
+    api_key_env: Option<String>,
     budget: Option<Budget>,
     system_prompt: Option<String>,
+    theme: Option<ThemeConfig>,
+    boot: Option<BootConfig>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn custom_config(base_url: Option<&str>) -> Config {
+        Config {
+            provider: "custom".to_owned(),
+            model: "my-model".to_owned(),
+            base_url: base_url.map(str::to_owned),
+            ..Config::default()
+        }
+    }
 
     #[test]
     fn defaults_point_at_a_model_that_exists_in_the_catalogue() {
@@ -317,5 +498,82 @@ mod tests {
     fn unknown_keys_are_rejected_instead_of_silently_ignored() {
         let result: Result<ConfigLayer, _> = toml::from_str("modle = \"typo\"");
         assert!(result.is_err(), "a typo must fail loudly, not be dropped");
+    }
+
+    #[test]
+    fn a_custom_endpoint_requires_a_base_url() {
+        let error = custom_config(None).model_info().expect_err("no host to call");
+        assert!(matches!(error, ConfigError::MissingBaseUrl));
+    }
+
+    #[test]
+    fn a_custom_endpoint_speaks_the_chosen_protocol() {
+        let config = Config {
+            model: "claude-sonnet-4-5".to_owned(),
+            api_style: Some("anthropic".to_owned()),
+            ..custom_config(Some("https://proxy.example/"))
+        };
+        let info = config.model_info().expect("resolves");
+        assert_eq!(info.base_url, "https://proxy.example");
+        assert_eq!(info.protocol, ProviderKind::Anthropic);
+        assert_eq!(info.api_model, "claude-sonnet-4-5");
+    }
+
+    #[test]
+    fn an_unknown_api_style_is_a_configuration_error() {
+        let config = Config {
+            api_style: Some("smoke-signals".to_owned()),
+            ..custom_config(Some("http://localhost:9"))
+        };
+        assert!(matches!(config.model_info(), Err(ConfigError::UnknownApiStyle(_))));
+    }
+
+    #[test]
+    fn a_base_url_redirects_a_builtin_provider_through_a_proxy() {
+        let config = Config {
+            provider: "openai".to_owned(),
+            model: "gpt-4.1-mini".to_owned(),
+            base_url: Some("http://localhost:8081/v1".to_owned()),
+            ..Config::default()
+        };
+        let info = config.model_info().expect("resolves");
+        assert_eq!(info.base_url, "http://localhost:8081/v1");
+        assert_eq!(info.protocol, ProviderKind::OpenAi);
+    }
+
+    #[test]
+    fn a_local_provider_needs_no_key() {
+        let config = Config {
+            provider: "ollama".to_owned(),
+            model: "llama3.2".to_owned(),
+            ..Config::default()
+        };
+        assert_eq!(config.api_key().expect("no key needed"), "");
+    }
+
+    #[test]
+    fn a_remote_provider_without_a_key_still_reports_what_is_missing() {
+        let config = Config {
+            provider: "deepseek".to_owned(),
+            model: "deepseek-chat".to_owned(),
+            api_key_env: Some("TRUECODE_TEST_KEY_THAT_DOES_NOT_EXIST".to_owned()),
+            ..Config::default()
+        };
+        // Ensure the ambient variable cannot make this test order-dependent.
+        if std::env::var("DEEPSEEK_API_KEY").is_err() {
+            assert!(config.api_key().is_err());
+        }
+    }
+
+    #[test]
+    fn theme_and_boot_are_part_of_the_config_layers() {
+        let layer: ConfigLayer = toml::from_str(
+            "[theme]\nname = \"sunset\"\naccent = \"#ff0000\"\n\n[boot]\nenabled = false\n",
+        )
+        .expect("layer parses");
+        let theme = layer.theme.expect("theme parsed");
+        assert_eq!(theme.name, "sunset");
+        assert_eq!(theme.accent.as_deref(), Some("#ff0000"));
+        assert!(!layer.boot.expect("boot parsed").enabled);
     }
 }

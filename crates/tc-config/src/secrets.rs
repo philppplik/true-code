@@ -76,11 +76,27 @@ impl Source {
 
 /// Reads the API key for a provider.
 pub fn key_for(vendor: &Vendor) -> Result<(String, Source), SecretError> {
-    let from_env = std::env::var(vendor.api_key_env).ok();
-    let from_keyring = entry(vendor)?.get_password().ok();
+    find(vendor).ok_or(SecretError::Missing { provider: vendor.id, env_var: vendor.api_key_env })
+}
 
+/// Reads a key when one exists, without treating absence as an error.
+///
+/// Used for local servers and custom endpoints, which work without a key but may
+/// still sit behind one.
+#[must_use]
+pub fn find(vendor: &Vendor) -> Option<(String, Source)> {
+    find_with_env(vendor, vendor.api_key_env)
+}
+
+/// Like [`find`], but reads the environment variable with a custom name.
+///
+/// The keyring entry stays keyed by the provider id, so a custom endpoint can
+/// name its own variable (`MY_GATEWAY_KEY`) without losing keyring storage.
+#[must_use]
+pub fn find_with_env(vendor: &Vendor, env_var: &str) -> Option<(String, Source)> {
+    let from_env = std::env::var(env_var).ok();
+    let from_keyring = entry(vendor).ok().and_then(|entry| entry.get_password().ok());
     resolve(from_env, from_keyring)
-        .ok_or(SecretError::Missing { provider: vendor.id, env_var: vendor.api_key_env })
 }
 
 /// Picks between the two sources.
@@ -102,7 +118,7 @@ fn resolve(from_env: Option<String>, from_keyring: Option<String>) -> Option<(St
 /// Whether a key is available, and from where. Never returns the key itself.
 #[must_use]
 pub fn source_for(vendor: &Vendor) -> Option<Source> {
-    key_for(vendor).ok().map(|(_, source)| source)
+    find(vendor).map(|(_, source)| source)
 }
 
 /// Stores a key in the OS keyring.

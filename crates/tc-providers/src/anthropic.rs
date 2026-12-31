@@ -28,9 +28,6 @@ use tc_core::{Delta, Price, Role, StopReason, ToolCall, Usage};
 
 use crate::{Content, DeltaStream, Provider, ProviderError, Request, truncate_body, without_bom};
 
-/// Name used in error messages.
-const PROVIDER: &str = "anthropic";
-
 /// API version header value required by the Messages API.
 const API_VERSION: &str = "2023-06-01";
 
@@ -65,23 +62,27 @@ impl Provider for Anthropic {
     }
 
     async fn stream(&self, request: Request) -> Result<DeltaStream, ProviderError> {
+        let provider = self.info.vendor.id;
         let body = build_body(&self.info.api_model, &request);
 
-        let response = self
+        let mut http_request = self
             .http
-            .post(format!("{}/v1/messages", self.info.vendor.base_url))
-            .header("x-api-key", &self.api_key)
+            .post(endpoint(&self.info.base_url, "/messages"))
             .header("anthropic-version", API_VERSION)
-            .json(&body)
+            .json(&body);
+        if !self.api_key.trim().is_empty() {
+            http_request = http_request.header("x-api-key", &self.api_key);
+        }
+        let response = http_request
             .send()
             .await
-            .map_err(|source| ProviderError::Network { provider: PROVIDER, source })?;
+            .map_err(|source| ProviderError::Network { provider, source })?;
 
         let status = response.status();
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             return Err(ProviderError::Api {
-                provider: PROVIDER,
+                provider,
                 status: status.as_u16(),
                 body: truncate_body(&body),
             });
@@ -93,15 +94,12 @@ impl Provider for Anthropic {
             .eventsource()
             .filter_map(move |event| {
                 let mapped = match event {
-                    Err(err) => Some(Err(ProviderError::Decode {
-                        provider: PROVIDER,
-                        detail: err.to_string(),
-                    })),
+                    Err(err) => {
+                        Some(Err(ProviderError::Decode { provider, detail: err.to_string() }))
+                    }
                     Ok(event) => match parse_event(&event.data, &mut state) {
                         Ok(delta) => delta.map(Ok),
-                        Err(detail) => {
-                            Some(Err(ProviderError::Decode { provider: PROVIDER, detail }))
-                        }
+                        Err(detail) => Some(Err(ProviderError::Decode { provider, detail })),
                     },
                 };
                 std::future::ready(mapped)
@@ -110,6 +108,12 @@ impl Provider for Anthropic {
 
         Ok(stream)
     }
+}
+
+/// Builds the messages URL, tolerating a base that already ends in `/v1`.
+fn endpoint(base: &str, path: &str) -> String {
+    let base = base.trim_end_matches('/');
+    if base.ends_with("/v1") { format!("{base}{path}") } else { format!("{base}/v1{path}") }
 }
 
 /// Builds the JSON request body.
@@ -546,6 +550,18 @@ mod tests {
             }
             other => panic!("expected a completed delta, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_endpoint_is_built_once_whichever_spelling_the_base_uses() {
+        assert_eq!(
+            endpoint("https://api.anthropic.com", "/messages"),
+            "https://api.anthropic.com/v1/messages"
+        );
+        assert_eq!(
+            endpoint("https://proxy.example/v1/", "/messages"),
+            "https://proxy.example/v1/messages"
+        );
     }
 
     #[test]

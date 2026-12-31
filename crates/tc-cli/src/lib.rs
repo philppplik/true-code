@@ -37,7 +37,9 @@ const EXAMPLES: &str = "Examples:
   truecode --learn                         ask me one question after each change
   truecode -p \"what does src/lib.rs do?\"   one question, answer on stdout
 
-  truecode auth login openrouter           store a key (anthropic | openai | openrouter)
+  truecode auth login openrouter           store a key (anthropic, openai, google, deepseek,
+                                           openrouter, grok, ollama, llamacpp, lmstudio, custom)
+  truecode themes                          list themes (12 built in, plus .truecode/themes)
   truecode doctor                          check the setup before anything else
   truecode verify                          run this project's build, tests and lint
   truecode undo                            revert the last change it made
@@ -204,6 +206,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List the available themes and show which one is active.
+    Themes,
     /// Write a starter .truecode/constraints.toml for this project.
     Init,
     /// Show the shell hooks configured for this project.
@@ -262,6 +266,7 @@ pub fn run() -> anyhow::Result<()> {
             update::run(yes)?;
         }
         Some(Command::About { json }) => print_about(json)?,
+        Some(Command::Themes) => print_themes(&config, &cwd),
         Some(Command::Init) => init_project(&cwd)?,
         Some(Command::Hooks) => print_hooks(&cwd)?,
         Some(Command::Mcp) => {
@@ -410,7 +415,7 @@ fn start_session(
             profile: tc_agent::Profile::load(cwd)?,
             instructions: instructions.text,
         };
-        tc_tui::run(Agent::new(setup, &config), &config, mode, approvals, commands)
+        tc_tui::run(Agent::new(setup, &config), &config, mode, approvals, commands, cwd)
             .await
             .map(|()| 0)
     })
@@ -451,13 +456,20 @@ fn undo_last(cwd: &Path) -> anyhow::Result<String> {
 /// then being told the configured model belongs to a different one is a dead end
 /// for exactly the person this screen exists for.
 fn first_run_setup(config: &mut Config, cwd: &Path) {
+    // The setup screen uses the same palette as the session that follows.
+    let _ = tc_tui::theme::apply(&config.theme, cwd);
+
     // A failure to *draw the setup screen* is not the problem to report; the
     // missing key is, and the caller raises it.
     let Ok(Some(chosen)) = tc_tui::setup::run(tc_config::catalog::VENDORS) else {
         return;
     };
 
-    if let Err(err) = tc_config::secrets::store(chosen.vendor, &chosen.key) {
+    // Local servers and custom endpoints need no key. Storing an empty string
+    // would make the next run think a key exists.
+    if !chosen.key.is_empty()
+        && let Err(err) = tc_config::secrets::store(chosen.vendor, &chosen.key)
+    {
         // A headless Linux box with no keyring, usually. The key still works for
         // this session, so use it and say so.
         eprintln!("Could not save the key ({err}). Using it for this session only.");
@@ -538,15 +550,26 @@ Worth coming back to: {}",
 fn auth(action: &AuthAction) -> anyhow::Result<()> {
     match action {
         AuthAction::Status => {
-            println!("{:<14} {:<20} SET IT WITH", "PROVIDER", "KEY");
+            println!("{:<16} {:<16} {:<20} SET IT WITH", "PROVIDER", "KEY", "DEFAULT MODEL");
             for vendor in tc_config::catalog::VENDORS {
-                let found = tc_config::secrets::source_for(vendor)
-                    .map_or_else(|| "—".to_owned(), |source| source.label().to_owned());
-                println!("{:<14} {:<20} truecode auth login {}", vendor.name, found, vendor.id);
+                let found = tc_config::secrets::source_for(vendor).map_or_else(
+                    || {
+                        if vendor.key_required { "—".to_owned() } else { "not needed".to_owned() }
+                    },
+                    |source| source.label().to_owned(),
+                );
+                let setup = if vendor.key_required {
+                    format!("truecode auth login {}", vendor.id)
+                } else {
+                    vendor.api_key_env.to_owned()
+                };
+                println!(
+                    "{:<16} {:<16} {:<20} {}",
+                    vendor.name, found, vendor.default_model, setup
+                );
             }
             println!(
-                "
-An environment variable always wins over the keyring."
+                "\nAn environment variable always wins over the keyring. Local servers and a custom endpoint work without a key."
             );
         }
 
@@ -658,6 +681,7 @@ fn verify(cwd: &Path) -> anyhow::Result<bool> {
 /// Returns whether everything needed to start a session is in place. A first run
 /// fails for one of about four reasons, and guessing which one from a stack trace
 /// is a bad first impression.
+#[allow(clippy::too_many_lines)]
 fn doctor(config: &Config, cwd: &Path) -> bool {
     let mut ready = true;
 
@@ -707,12 +731,29 @@ fn doctor(config: &Config, cwd: &Path) -> bool {
     check(
         "api key",
         config.vendor().map_err(|err| err.to_string()).and_then(|vendor| {
-            tc_config::secrets::key_for(vendor)
-                .map(|(_, source)| format!("found in the {}", source.label()))
+            let found = config
+                .api_key_env
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map_or_else(
+                    || tc_config::secrets::find(vendor),
+                    |name| tc_config::secrets::find_with_env(vendor, name),
+                );
+            match found {
+                Some((_, source)) => Ok(format!("found in the {}", source.label())),
+                None if vendor.key_required => {
+                    Err(tc_config::secrets::key_for(vendor).expect_err("missing").to_string())
+                }
                 // Naming the provider's own variable matters: a hardcoded
                 // ANTHROPIC_API_KEY hint sends an OpenRouter user to set a key
                 // that will never be read.
-                .map_err(|err| err.to_string())
+                None => Ok(if vendor.local {
+                    "not needed (local)".to_owned()
+                } else {
+                    format!("not needed (optional: set {})", vendor.api_key_env)
+                }),
+            }
         }),
     );
 
@@ -799,11 +840,30 @@ Sent to the model but NOT checked:"
 /// Prices are shown rather than hidden so that a stale assumption is visible
 /// instead of quietly producing a wrong cost estimate.
 fn print_models(config: &Config, filter: Option<&str>) -> anyhow::Result<()> {
-    // For a gateway the list has to be live: OpenRouter proxies hundreds of
-    // models and the catalogue changes weekly, so a compiled-in table would be
-    // wrong the day it shipped.
-    if config.vendor().is_ok_and(|vendor| vendor.accepts_any_model) {
-        return remote::print_gateway_models(filter);
+    if let Ok(vendor) = config.vendor() {
+        // For a gateway the list has to be live: OpenRouter proxies hundreds of
+        // models and the catalogue changes weekly, so a compiled-in table would
+        // be wrong the day it shipped.
+        if vendor.id == "openrouter" {
+            return remote::print_gateway_models(filter);
+        }
+        // Local servers and custom endpoints can list what they actually serve.
+        if vendor.id == "custom" || vendor.local {
+            let base = config.model_info().map(|info| info.base_url);
+            if let Ok(base) = base {
+                let key = config.api_key().unwrap_or_default();
+                if !base.is_empty() && remote::print_openai_models(&base, &key, filter)? {
+                    return Ok(());
+                }
+                println!(
+                    "Could not fetch a live list from {base}. Showing the built-in catalogue.\n"
+                );
+            } else {
+                println!(
+                    "Set `base_url` in .truecode/config.toml to list this endpoint's models.\n"
+                );
+            }
+        }
     }
 
     println!("{:<40} {:>10}  {:>9}  {:>9}", "MODEL", "CONTEXT", "IN/MTOK", "OUT/MTOK");
@@ -821,12 +881,38 @@ fn print_models(config: &Config, filter: Option<&str>) -> anyhow::Result<()> {
         }
     }
     println!("\nPrices are indicative list prices, not a billing source of truth.");
+    if let Ok(vendor) = config.vendor() {
+        println!(
+            "Active provider: {} ({}). Any model id works with providers that accept model ids verbatim.",
+            vendor.name,
+            vendor.kind.label()
+        );
+    }
     println!(
         "Configure OpenRouter and `truecode models <filter>` asks it for the live list —\n\
          hundreds of models, real prices. A model true-code cannot price reports no cost\n\
          rather than an invented one."
     );
     Ok(())
+}
+
+/// Prints the available themes and marks the active one.
+fn print_themes(config: &Config, cwd: &Path) {
+    let entries = tc_config::theme::list_themes(cwd);
+    println!("{:<14} {:<10} {:<9} DESCRIPTION", "THEME", "ACTIVE", "ACCENT");
+    for entry in entries {
+        let active = if entry.name == config.theme.name { "*" } else { "" };
+        let origin = if entry.builtin { "built-in" } else { "custom" };
+        println!(
+            "{:<14} {:<10} {:<9} {} ({origin})",
+            entry.name, active, entry.accent, entry.description
+        );
+    }
+    println!(
+        "\nSwitch in the TUI with `/theme <name>` or `/settings`.\n\
+         Custom themes: .truecode/themes/<name>.toml or the user config themes folder.\n\
+         Override any colour in the [theme] table of a config file."
+    );
 }
 
 /// Prints the About facts: the product, the developer and the licenses.
@@ -897,11 +983,31 @@ fn print_config(config: &Config, cwd: &Path) {
         }
         Err(err) => println!("model              {} — UNRESOLVED: {err}", config.model),
     }
+    if let Some(base_url) = &config.base_url {
+        println!("base url           {base_url}");
+    }
+    if let Some(style) = &config.api_style {
+        println!("api style          {style}");
+    }
+    if let Some(env) = &config.api_key_env {
+        println!("api key env        {env}");
+    }
     println!("budget (session)   ${:.2}", config.budget.session_limit_usd);
     println!("warn at            {} %", config.budget.warn_at_percent);
     println!(
         "system prompt      {}",
         if config.system_prompt.is_some() { "custom" } else { "built-in default" }
+    );
+    println!(
+        "theme              {} ({} colors overridden)",
+        config.theme.name,
+        config.theme.overridden_colours()
+    );
+    println!(
+        "boot intro         {} ({}, {} ms)",
+        if config.boot.enabled { "on" } else { "off" },
+        config.boot.animation_label(),
+        config.boot.duration_ms
     );
     match tc_config::user_config_path() {
         Some(path) => println!("user config        {}", path.display()),
