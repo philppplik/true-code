@@ -13,7 +13,9 @@
 //! into a credential leak. An OS keyring backend is planned for P1 (see
 //! `docs/adr/0006-secret-storage.md`).
 
+pub mod about;
 pub mod catalog;
+pub mod instructions;
 pub mod secrets;
 
 use std::path::{Path, PathBuf};
