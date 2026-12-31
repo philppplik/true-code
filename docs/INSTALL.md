@@ -4,65 +4,55 @@ The command is **`truecode`**. `true-code` works too — both names are installe
 because the project is called true-code and typing the hyphen is the mistake
 everyone makes once.
 
-There is no installer yet — no `scoop`, no `brew`, no prebuilt binaries. That is
-on the roadmap (phase P5) and deliberately not yet done: shipping signed binaries
-for four platforms is its own project, and the tool is still changing shape every
-week. Until then you build it, which takes one command and about two minutes.
-
 ---
 
-## 1. Install Rust
+## 1. One-line install
 
-true-code needs Rust **1.88 or newer**.
-
-**Windows**
+**Windows** (PowerShell 5.1 or 7) — installs to `%LOCALAPPDATA%\Programs\true-code`
+and adds that folder to your user `PATH`:
 
 ```powershell
-winget install Rustlang.Rustup
+irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex
 ```
 
-**macOS / Linux**
+**macOS / Linux** — installs `truecode` and a `true-code` link to `~/.local/bin`:
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh
 ```
 
-Open a **new** terminal afterwards — the installer adds `~/.cargo/bin` to your
-`PATH`, and an already-open shell will not have it yet. Check:
-
-```bash
-cargo --version
-```
-
-If that prints nothing, your `PATH` has not picked up `~/.cargo/bin` (on Windows:
-`%USERPROFILE%\.cargo\bin`). Restarting the terminal fixes it in almost every case.
-
-## 2. Build and install
-
-```bash
-git clone https://github.com/philppplik/true-code
-cd true-code
-cargo install --path crates/tc-cli
-```
-
-`cargo install` puts `truecode` in `~/.cargo/bin`, which is already on your `PATH`
-from step 1. Confirm:
+Both scripts download the release binary for your platform, verify its SHA-256
+against the release's `SHA256SUMS.txt` and stop if it does not match. Neither
+needs administrator rights. Open a **new terminal** afterwards:
 
 ```bash
 truecode --version
 ```
 
+Prebuilt binaries exist for Windows x64/ARM64, Linux x64/ARM64 and macOS
+arm64/x64. On another platform, build from source.
+
 <details>
-<summary>Prefer not to install it globally?</summary>
+<summary>Install from source (Rust 1.88 or newer)</summary>
 
 ```bash
-cargo build --release
-./target/release/truecode --help     # .\target\release\truecode.exe on Windows
+cargo install --git https://github.com/philppplik/true-code --locked
 ```
+
+or from a checkout:
+
+```bash
+git clone https://github.com/philppplik/true-code
+cd true-code
+cargo install --path crates/tc-cli --locked
+```
+
+`cargo install` puts `truecode` in `~/.cargo/bin`. No API key is needed to
+build; nothing in the test suite touches the network.
 
 </details>
 
-## 3. Choose a provider and add a key
+## 2. Choose a provider and add a key
 
 **The easy way** — just start it:
 
@@ -90,8 +80,6 @@ truecode auth logout openai       # remove one
 
 The key is read without echo, so it does not land in your shell history.
 
-### Which provider?
-
 | Provider | Key from | Why |
 |---|---|---|
 | **Anthropic** | [console.anthropic.com](https://console.anthropic.com/settings/keys) | The default model, `anthropic/claude-sonnet-4-5` |
@@ -104,22 +92,15 @@ model it proxies works, whether or not this build has heard of it:
 ```bash
 truecode models llama                  # search the live list, with real prices
 truecode --model inclusionai/ling-3.0-flash-vl:free
-truecode --model anthropic/claude-sonnet-4.5
 ```
 
-Model ids are whatever OpenRouter calls them — `truecode models <filter>` asks it
-directly rather than relying on a list compiled into this build, because the
-catalogue changes weekly. `:free` variants are marked `free` in the price column.
-
 For a model true-code has no price for, the cost display reports **no cost rather
-than a guessed one**. An invented price looks exactly like a real one, which is
-the problem with inventing it.
+than a guessed one**.
 
 ### Environment variables still work
 
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OPENROUTER_API_KEY` are read first and
-**always win** over the keyring, so CI stays predictable and a temporary override
-needs no cleanup.
+**always win** over the keyring, so CI stays predictable.
 
 ```powershell
 $env:ANTHROPIC_API_KEY = "sk-ant-..."          # this terminal only
@@ -130,22 +111,17 @@ $env:ANTHROPIC_API_KEY = "sk-ant-..."          # this terminal only
 export ANTHROPIC_API_KEY="sk-ant-..."          # add to ~/.zshrc to keep it
 ```
 
-On Linux the keyring forgets the key when the session ends, and on a headless box
-it may be unavailable entirely — the environment variable is the durable answer
-there. true-code says so rather than failing obscurely.
-
-## 4. Check the setup
+## 3. Check the setup
 
 ```bash
 truecode doctor
 ```
 
-It checks the model, the API key, the project rules and whether the session
-directory is writable, and names whatever is missing. Run it first whenever
-something behaves oddly — it answers the four questions a first run usually
-fails on.
+It checks the provider, the model, the API key, the project rules, project
+notes, skills and whether the session directory is writable, and names what is
+missing. Run it first whenever something behaves oddly.
 
-## 5. Use it
+## 4. Use it
 
 ```bash
 truecode                                  # a session, read-only
@@ -159,40 +135,48 @@ Run it **from inside the project you want to work on**. true-code only ever
 touches the directory it was started in, and `truecode -C <dir>` points it
 somewhere else.
 
-Commands: `truecode --help` lists everything. The ones worth knowing early:
-
 | Command | What it does |
 |---|---|
 | `truecode doctor` | Check the setup |
 | `truecode undo` | Revert the last change true-code made |
 | `truecode verify` | Run this project's build, tests and lint |
+| `truecode about [--json]` | Product, developer, licences and update information |
+| `truecode update [--yes]` | Check for a newer release, or install it |
 | `truecode auth status` | Which providers have a key |
 | `truecode learn` | What you have been asked about, and how it went |
 | `truecode init` | Write a starter rule file for this project |
-| `truecode update` | Check whether a newer version exists |
 | `truecode models <filter>` | Find a model id — live list with OpenRouter |
-| `truecode models` | Known models, context windows, assumed prices |
 | `truecode constraints` | Show the project rules in force |
 | `truecode mcp` | Check the MCP servers and list the tools they offer |
 | `truecode hooks` | Show the shell hooks this project runs |
-| `truecode -v <anything>` | Log what it is doing to stderr — the first thing to try when a message alone does not explain a failure |
+| `truecode -v <anything>` | Log what it is doing to stderr |
 | `truecode config` | Resolved configuration and where each part came from |
 
-Inside a session: `Enter` sends · `Esc` aborts the running turn · `/undo` reverts
-the last change · `/model` shows or switches the model · `/handoff` writes a
-session summary · `/help` lists commands · `Ctrl+C` quits.
+Inside a session: `Enter` sends · `Esc` aborts · `/` lists commands · `Tab`
+completes · `PgUp`/`PgDn` scroll · `Ctrl+C` quits. Commands: `/undo`,
+`/compact`, `/handoff`, `/model`, `/about`, `/help` plus your own commands.
 
-`/model <id>` switches mid-session and **keeps the conversation** — useful when a
-task turns out to need a bigger model than you started with. The id is resolved
-before the switch, so a typo is refused there and then rather than surfacing as a
-failed request later.
+### The About screen
 
-## Your own commands
+`/about` opens a full-screen view with four tabs (`←` `→` or `1`–`4` to switch,
+`↑` `↓` to scroll, `Esc` to close):
 
-A Markdown file in `.truecode/commands/` becomes a slash command. The file name
-is the command name; the body is the prompt.
+- **About** — what true-code is, and its facts at a glance.
+- **Developer** — Philipp Paulik, in prose.
+- **Licenses** — the full MIT text and every direct dependency with its licence.
+- **Update** — the installed version, this platform, and the two update commands.
 
-`.truecode/commands/review.md`:
+`truecode about --json` returns the same facts for scripts, including the full
+licence text and the crate list.
+
+## Your own commands and notes
+
+**Project instructions.** Put a `TRUECODE.md`, `AGENTS.md` or `CLAUDE.md` at the
+project root. Its text is restated to the model on every request (up to 16 kB per
+file, 32 kB in total). `truecode config` shows which files were found.
+
+**Slash commands.** A Markdown file in `.truecode/commands/` becomes a slash
+command. The file name is the command name; the body is the prompt.
 
 ```markdown
 ---
@@ -203,18 +187,25 @@ Run `git diff --staged`, then review it for $ARGUMENTS.
 Say what you actually checked and what you did not.
 ```
 
-Then `/review error handling` in a session. `$ARGUMENTS` is everything typed
-after the name; `$1`…`$9` are the individual words. A body with no placeholder
-gets the arguments appended on their own line, so nothing you type is lost.
-`/help` lists your project's commands alongside the built-in ones.
-
-This is the same format Claude Code uses, on purpose — existing command files
-work here without being rewritten. Frontmatter keys true-code does not know are
-ignored rather than refused.
-
+`$ARGUMENTS` is everything typed after the name; `$1`…`$9` are the individual
+words. A body with no placeholder gets the arguments appended on its own line.
 Commands are text substitution and nothing more: no shell execution, no file
-inclusion. A prompt file that could run commands is one a pull request could
-turn into a backdoor.
+inclusion.
+
+**Skills.** `.truecode/skills/<name>/SKILL.md`, with `name` and `description`
+front matter and the instructions in the body:
+
+```markdown
+---
+name: release
+description: How to cut a release in this repository
+---
+Run `cargo test --workspace`, update CHANGELOG.md, tag vX.Y.Z ...
+```
+
+Only the name and description sit in the `skill` tool's schema; the model calls
+the tool to load the body when the task matches. Skills are plain text — no
+scripts, no includes.
 
 ## Hooks
 
@@ -241,21 +232,17 @@ truecode hooks
 ```
 
 **A pre-tool hook can refuse.** Exit **2** blocks the tool call and the hook's
-stderr becomes the reason the model is told — so it can correct itself rather
-than guess. **Any other non-zero exit is reported but does not block**, because a
-lint command that is not installed should not make the agent unusable.
+stderr becomes the reason the model is told. **Any other non-zero exit is
+reported but does not block**, because a lint command that is not installed
+should not make the agent unusable.
 
 Post-tool hooks run only after a tool succeeded, and their output goes to the
 model. Stop hooks run before the proof panel, so a hook that runs the tests
-becomes part of the evidence.
-
-Each hook is given 60 seconds, then killed.
+becomes part of the evidence. Each hook is given 60 seconds, then killed.
 
 > **Hooks are not a security boundary.** They run shell commands with your full
-> privileges, from a file in the repository. Anyone who can land a commit can run
-> a command on your next session — the same trust model as a `Makefile` or a git
-> hook. Use `truecode hooks` to see what a project would run before you start a
-> session in it.
+> privileges, from a file in the repository. Use `truecode hooks` to see what a
+> project would run before you start a session in it.
 
 ## Using true-code in CI
 
@@ -265,8 +252,7 @@ The headless flag takes a prompt and prints the answer on stdout:
 truecode -p "summarise what changed in this PR" > review.md
 ```
 
-Check the setup first — both commands exit non-zero when something is wrong, so
-a workflow fails before it spends tokens:
+Check the setup first — both commands exit non-zero when something is wrong:
 
 ```yaml
 - run: truecode doctor
@@ -276,17 +262,12 @@ a workflow fails before it spends tokens:
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-In CI use the environment variable, not the keyring — there is no logged-in
-session for a keyring to belong to. `-p` **refuses every change by default**,
-because there is nobody to ask; `--yes` approves them, and is the one flag worth
-thinking twice about before putting in a workflow.
+In CI use the environment variable, not the keyring. `-p` **refuses every change
+by default**, because there is nobody to ask; `--yes` approves them.
 
 ## Adding tools with MCP
 
-true-code can use tools from any [MCP](https://modelcontextprotocol.io) server —
-filesystem access outside the project, a database, an issue tracker, a browser.
-None of it is built in; all of it arrives this way.
-
+true-code can use tools from any [MCP](https://modelcontextprotocol.io) server.
 List the servers in `.truecode/mcp.toml`, one table each:
 
 ```toml
@@ -304,81 +285,95 @@ command = "whatever"
 enabled = false          # configured, not started
 ```
 
-Then check it without starting a session:
-
 ```bash
 truecode mcp
 ```
 
-It starts each server, lists the tools it offers, names any that failed, and
-exits non-zero if one did — so it works as a CI step too.
-
 Their tools appear to the model as `mcp__<server>__<tool>`, named after *your*
-name for the server, so two servers offering a `search` tool stay apart and
-neither can shadow a built-in one.
-
-> **Every MCP tool call is shown for approval before it runs**, including ones
-> the server says are read-only. MCP's `readOnlyHint` is a hint from the server
-> about its own code, and the specification says so — it is not a guarantee, and
-> treating it as one would let any published server opt itself out of
-> confirmation. See [ADR 0011](adr/0011-mcp-client.md).
+name for the server. **Every MCP tool call is shown for approval before it
+runs**, including ones the server says are read-only — the protocol's
+`readOnlyHint` is a hint from the server about its own code.
 
 Environment values in `env` are literal — there is no `${VAR}` expansion, on
-purpose. If a server needs a secret, export it in your shell before starting
-true-code, where you can see that you did it.
+purpose. Export a secret in your shell before starting true-code.
 
 ## Updating
 
 ```bash
-cd true-code
-git pull
-cargo install --path crates/tc-cli --force
+truecode update          # check for a newer release (downloads nothing)
+truecode update --yes    # download, verify SHA-256 and install
 ```
+
+`truecode update --yes` downloads the binary for your platform, verifies its
+SHA-256 against the release's `SHA256SUMS.txt`, writes the verified file beside
+the running binary, moves the old binary to `truecode.exe.old` (`.old` on Unix)
+and puts the new one in place. If the final swap fails, the old binary is put
+back. A checksum mismatch deletes the download and leaves your installed binary
+untouched. Restart `truecode` afterwards.
+
+If you installed from source, update with `git pull` and
+`cargo install --path crates/tc-cli --locked --force`.
+
+You can also re-run the one-line install script; it installs the newest release
+over the old one.
 
 ## Uninstalling
 
-```bash
-cargo uninstall tc-cli
+**Windows:**
+
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\true-code"
+# optional: remove the folder from your user PATH in the Environment Variables dialog
 ```
 
-Project state lives in `.truecode/` inside each project you used it in — session
-logs, undo backups and your rules. Deleting that directory removes the history and
-makes `truecode undo` unable to revert anything; the rules file is worth keeping.
+**macOS / Linux:**
+
+```bash
+rm -f ~/.local/bin/truecode ~/.local/bin/true-code
+```
+
+If you installed with `cargo`: `cargo uninstall tc-cli`.
+
+Project state lives in `.truecode/` inside each project — session logs, undo
+backups, rules, skills and commands. Deleting that directory removes the history
+and makes `truecode undo` unable to revert anything.
 
 ---
 
 ## When something goes wrong
 
-**`truecode: command not found`** — `~/.cargo/bin` is not on your `PATH`, or the
-terminal predates the install. Open a new one; if it persists, add the directory
-to `PATH` by hand.
+**`truecode: command not found`** — open a new terminal; the installer updated
+your `PATH` but the current shell predates it. On Windows check that
+`%LOCALAPPDATA%\Programs\true-code` is in your user `PATH`; on Unix add
+`~/.local/bin` to it.
+
+**The install script stopped with "Checksum mismatch"** — the download was
+corrupt or incomplete. Nothing was installed. Run the script again.
 
 **`no API key for …`** — run `truecode auth login <provider>`, or set the
-environment variable in the shell you are actually running `truecode` from. On
-Windows a variable set with `$env:` only lasts for that terminal window.
+environment variable in the shell you are actually running `truecode` from.
 
 **A new key seems to have no effect** — an environment variable beats the keyring.
 `truecode auth status` shows which one is being used.
 
-**`the system keyring is unavailable`** — usual on a headless Linux box with no
-Secret Service running. Use the environment variable instead.
+**`the system keyring is unavailable`** — usual on a headless Linux box. Use the
+environment variable instead.
 
 **An HTTP error from the provider** — true-code says what the status means and
-what to do: a 401 points at `truecode auth login`, a 404 at `truecode models`, a
-402 says the account is out of credit, and a 5xx says plainly that it is not your
-setup. The provider's own message is kept above ours, because it is often the
-faster route to the cause.
+what to do: 401 points at `truecode auth login`, 404 at `truecode models`, 402
+says the account is out of credit, 5xx says it is not your setup.
 
-**`error: package requires rustc 1.88`** — `rustup update`.
+**`webfetch` refused a URL** — only public `http(s)` addresses are fetched;
+localhost, private ranges, the cloud metadata range and URLs with passwords are
+refused. The model can still read the page if you paste the text yourself.
 
 **The terminal looks broken after a crash** — it should not; the alternate screen
 is restored from a panic hook. If it ever does, `reset` on Unix or closing the
 window on Windows fixes it, and please
-[open an issue](https://github.com/philppplik/true-code/issues) with what you did.
+[open an issue](https://github.com/philppplik/true-code/issues).
 
-**Am I out of date?** — `truecode update` compares the commit it was built from
-against the repository. It tells you the command rather than running it: pulling
-into a checkout you have edited is not its decision to make.
+**Am I out of date?** — `truecode update` compares against the newest GitHub
+release. `truecode update --yes` installs it after verifying the checksum.
 
-**A build error after `git pull`** — `cargo clean` and build again. If it persists
-it is a real bug, not your machine; an issue with the output is useful.
+**A build error after updating from source** — `cargo clean` and build again. If
+it persists it is a real bug; an issue with the output is useful.
