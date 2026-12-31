@@ -1,0 +1,47 @@
+name: Bug report
+description: Something did not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never paste an API key or a full session log** —
+        logs can contain excerpts of your source code. Run `truecode doctor` and
+        `truecode about --json` first; they answer most setup questions.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `truecode ...` in a project with ...
+        2. Ask ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `truecode --version`
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and terminal
+      placeholder: Windows 11 ARM64 · Windows Terminal 1.x
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Redacted output of `truecode doctor`, if relevant.
+      render: text
