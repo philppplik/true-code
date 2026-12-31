@@ -429,7 +429,9 @@ Switch with `/theme <name>` or open `/settings` in the TUI:
   the duration and whether any key skips it.
 
 Everything applies immediately and is saved to the **user** config
-(`~/.config/true-code/config.toml`), never into the repository. To make a theme
+(`~/.config/true-code/config.toml` on Unix,
+`%APPDATA%	rue-code\config\config.toml` on Windows), never into the
+repository. To make a theme
 for a project, drop a TOML file in `.truecode/themes/<name>.toml`: set `name` to
 the built-in theme it starts from and override any colour or style field.
 
