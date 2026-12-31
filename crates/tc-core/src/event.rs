@@ -125,6 +125,16 @@ pub enum EventKind {
         /// walk backwards correctly through repeated edits to the same file.
         checkpoint_seq: u64,
     },
+    /// The conversation was compacted into a summary to save context.
+    ///
+    /// The summary is kept so a later resume can continue from the same note the
+    /// model saw, and so a surprising compaction can be audited afterwards.
+    Compacted {
+        /// How many messages were replaced by the summary.
+        replaced_messages: usize,
+        /// The summary the model wrote.
+        summary: String,
+    },
     /// A comprehension question was put to the user.
     Asked {
         /// The concept it was about.
