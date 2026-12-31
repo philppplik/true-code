@@ -6,6 +6,8 @@
 # SHA-256 against the release's SHA256SUMS.txt, installs it to
 # %LOCALAPPDATA%\Programs\true-code and adds that folder to your user PATH.
 # Nothing is installed when the checksum does not match.
+#
+# Set TRUECODE_INSTALL_DIR to install somewhere else without touching PATH.
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -25,9 +27,19 @@ if (-not $file) {
 }
 
 $sumsUrl = "https://github.com/$repo/releases/latest/download/SHA256SUMS.txt"
-$sums = (Invoke-WebRequest -Uri $sumsUrl -Headers $headers -UseBasicParsing).Content
+$sumsResponse = Invoke-WebRequest -Uri $sumsUrl -Headers $headers -UseBasicParsing
+# Windows PowerShell 5.1 hands back a byte[] for GitHub release assets because
+# GitHub serves them as application/octet-stream. Splitting that as text finds
+# no filenames at all — the reason ARM installs once failed on a release that
+# did list the file. Decode explicitly and strip a UTF-8 BOM if one is present.
+if ($sumsResponse.Content -is [byte[]]) {
+    $sums = [System.Text.Encoding]::UTF8.GetString($sumsResponse.Content).TrimStart([char]0xFEFF)
+} else {
+    $sums = ([string]$sumsResponse.Content).TrimStart([char]0xFEFF)
+}
+
 $expected = $null
-foreach ($line in ($sums -split "`n")) {
+foreach ($line in ($sums -split "`r?`n")) {
     $parts = $line.Trim() -split '\s+'
     if ($parts.Length -ge 2 -and $parts[1].TrimStart('*') -eq $asset) {
         $expected = $parts[0].ToLowerInvariant()
@@ -38,7 +50,8 @@ if (-not $expected) {
     throw "SHA256SUMS.txt does not list $asset - refusing to install an unverified file."
 }
 
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\true-code'
+$customDir = [bool]$env:TRUECODE_INSTALL_DIR
+$installDir = if ($customDir) { $env:TRUECODE_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\true-code' }
 $target = Join-Path $installDir 'truecode.exe'
 $staging = "$target.download"
 
@@ -61,13 +74,15 @@ if (Test-Path $target) {
 }
 Move-Item -Force $staging $target
 
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (-not $userPath) { $userPath = '' }
-$entries = $userPath -split ';' | Where-Object { $_ }
-if ($entries -notcontains $installDir) {
-    $newPath = (@($entries) + $installDir) -join ';'
-    [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
-    Write-Host "Added $installDir to your user PATH. Open a new terminal to use 'truecode'."
+if (-not $customDir) {
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (-not $userPath) { $userPath = '' }
+    $entries = $userPath -split ';' | Where-Object { $_ }
+    if ($entries -notcontains $installDir) {
+        $newPath = (@($entries) + $installDir) -join ';'
+        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+        Write-Host "Added $installDir to your user PATH. Open a new terminal to use 'truecode'."
+    }
 }
 
 $version = & $target --version
