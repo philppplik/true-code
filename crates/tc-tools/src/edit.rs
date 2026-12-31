@@ -215,6 +215,192 @@ impl Patch {
     }
 }
 
+/// Applies several exact replacements to one file as a single change.
+///
+/// One call, one diff, one confirmation. If any replacement cannot be matched
+/// unambiguously, nothing is written — a half-applied refactor is harder to
+/// reason about than a failed one.
+#[derive(Debug)]
+pub struct MultiEdit;
+
+/// Largest number of replacements accepted in a single call.
+const MAX_EDITS: usize = 100;
+
+#[async_trait::async_trait]
+impl Tool for MultiEdit {
+    fn name(&self) -> &'static str {
+        "multi_edit"
+    }
+
+    fn description(&self) -> &'static str {
+        "Apply several exact replacements to one file in one call. Each edit has \
+         `old_string` and `new_string` (and optional `replace_all`), with the same \
+         exact-match rules as `patch`. Edits apply in order; if any one fails, \
+         nothing is written. Prefer this over several `patch` calls for one file."
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path relative to the project root.",
+                },
+                "edits": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MAX_EDITS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old_string": {
+                                "type": "string",
+                                "description": "Exact text to replace, including indentation.",
+                            },
+                            "new_string": {
+                                "type": "string",
+                                "description": "Replacement text. Empty deletes.",
+                            },
+                            "replace_all": {
+                                "type": "boolean",
+                                "description": "Replace every occurrence. Defaults to false.",
+                            },
+                        },
+                        "required": ["old_string", "new_string"],
+                    },
+                },
+            },
+            "required": ["path", "edits"],
+        })
+    }
+
+    fn is_read_only(&self) -> bool {
+        false
+    }
+
+    async fn preview(
+        &self,
+        input: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<Effect, ToolError> {
+        let (path, before, after, _) = self.compute(&input, ctx)?;
+        Ok(Effect::Write(FileDiff::new(ctx.display_path(&path), Some(&before), &after)))
+    }
+
+    async fn run(&self, input: serde_json::Value, ctx: &ToolContext) -> Result<String, ToolError> {
+        let (path, _, after, replacements) = self.compute(&input, ctx)?;
+        let requested = required_str(&input, self.name(), "path")?;
+        write_atomically(&path, &requested, &after)?;
+        let plural = if replacements == 1 { "occurrence" } else { "occurrences" };
+        Ok(format!(
+            "Replaced {replacements} {plural} in {} with one change.",
+            ctx.display_path(&path)
+        ))
+    }
+}
+
+impl MultiEdit {
+    /// Resolves the arguments and computes the fully edited content.
+    fn compute(
+        &self,
+        input: &serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<(std::path::PathBuf, String, String, usize), ToolError> {
+        let requested = required_str(input, self.name(), "path")?;
+        let edits = input.get("edits").and_then(serde_json::Value::as_array).ok_or_else(|| {
+            ToolError::InvalidInput {
+                tool: self.name().to_owned(),
+                detail: "missing required array argument `edits`".to_owned(),
+            }
+        })?;
+        if edits.is_empty() {
+            return Err(ToolError::InvalidInput {
+                tool: self.name().to_owned(),
+                detail: "`edits` must contain at least one replacement".to_owned(),
+            });
+        }
+        if edits.len() > MAX_EDITS {
+            return Err(ToolError::InvalidInput {
+                tool: self.name().to_owned(),
+                detail: format!(
+                    "`edits` holds at most {MAX_EDITS} replacements, got {}",
+                    edits.len()
+                ),
+            });
+        }
+
+        let path = ctx.resolve(&requested)?;
+        let before = read_existing(&path, &requested)?.ok_or_else(|| ToolError::Io {
+            operation: "read",
+            path: requested.clone(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "file does not exist — use write_file to create it",
+            ),
+        })?;
+
+        let mut after = before.clone();
+        let mut replacements = 0usize;
+
+        for (index, edit) in edits.iter().enumerate() {
+            let old =
+                edit.get("old_string").and_then(serde_json::Value::as_str).ok_or_else(|| {
+                    ToolError::InvalidInput {
+                        tool: self.name().to_owned(),
+                        detail: format!("`edits[{index}].old_string` must be a string"),
+                    }
+                })?;
+            let new =
+                edit.get("new_string").and_then(serde_json::Value::as_str).ok_or_else(|| {
+                    ToolError::InvalidInput {
+                        tool: self.name().to_owned(),
+                        detail: format!("`edits[{index}].new_string` must be a string"),
+                    }
+                })?;
+            let replace_all =
+                edit.get("replace_all").and_then(serde_json::Value::as_bool).unwrap_or(false);
+
+            if old.is_empty() {
+                return Err(ToolError::InvalidInput {
+                    tool: self.name().to_owned(),
+                    detail: format!("`edits[{index}].old_string` must not be empty"),
+                });
+            }
+
+            let matches = after.matches(old).count();
+            if matches == 0 {
+                return Err(ToolError::InvalidInput {
+                    tool: self.name().to_owned(),
+                    detail: format!(
+                        "`edits[{index}].old_string` does not appear in {requested} (after the \
+                         earlier edits in this call). Read the file again and adjust the edit."
+                    ),
+                });
+            }
+            if matches > 1 && !replace_all {
+                return Err(ToolError::InvalidInput {
+                    tool: self.name().to_owned(),
+                    detail: format!(
+                        "`edits[{index}].old_string` appears {matches} times in {requested}. Add \
+                         surrounding lines until it is unique, or set replace_all."
+                    ),
+                });
+            }
+
+            if replace_all {
+                after = after.replace(old, new);
+                replacements += matches;
+            } else {
+                after = after.replacen(old, new, 1);
+                replacements += 1;
+            }
+        }
+
+        Ok((path, before, after, replacements))
+    }
+}
+
 /// Reads a file's current contents, or `None` if it does not exist.
 ///
 /// Non-UTF-8 files are refused rather than corrupted: writing text over a binary
@@ -496,5 +682,49 @@ mod tests {
     fn both_editing_tools_declare_themselves_mutating() {
         assert!(!WriteFile.is_read_only());
         assert!(!Patch.is_read_only());
+        assert!(!MultiEdit.is_read_only());
+    }
+
+    #[tokio::test]
+    async fn multi_edit_applies_every_edit_in_one_change() {
+        let (dir, ctx) = project();
+        let input = serde_json::json!({
+            "path": "src/lib.rs",
+            "edits": [
+                { "old_string": "fn one() {}", "new_string": "fn uno() {}" },
+                { "old_string": "fn two() {}", "new_string": "fn dos() {}" }
+            ],
+        });
+
+        let effect = MultiEdit.preview(input.clone(), &ctx).await.expect("preview");
+        assert!(matches!(effect, Effect::Write(_)));
+        assert_eq!(
+            read(&dir, "src/lib.rs"),
+            "fn one() {}\nfn two() {}\n",
+            "preview writes nothing"
+        );
+
+        MultiEdit.run(input, &ctx).await.expect("run");
+        assert_eq!(read(&dir, "src/lib.rs"), "fn uno() {}\nfn dos() {}\n");
+    }
+
+    #[tokio::test]
+    async fn multi_edit_writes_nothing_when_one_edit_fails() {
+        let (dir, ctx) = project();
+        let input = serde_json::json!({
+            "path": "src/lib.rs",
+            "edits": [
+                { "old_string": "fn one() {}", "new_string": "fn uno() {}" },
+                { "old_string": "does not exist", "new_string": "x" }
+            ],
+        });
+
+        let error = MultiEdit.run(input, &ctx).await.expect_err("second edit fails");
+        assert!(error.to_string().contains("edits[1]"));
+        assert_eq!(
+            read(&dir, "src/lib.rs"),
+            "fn one() {}\nfn two() {}\n",
+            "a failed call must not leave a half-applied file"
+        );
     }
 }
