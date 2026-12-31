@@ -11,6 +11,8 @@
 
 mod headless;
 mod remote;
+mod sha256;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,7 +44,9 @@ const EXAMPLES: &str = "Examples:
   truecode constraints                     show the project rules in force
   truecode learn                           what you have been asked, and how it went
   truecode models llama                    find a model id (live, with OpenRouter)
-  truecode update                          check whether a newer version exists
+  truecode update                          check whether a newer release exists
+  truecode update --yes                    download, verify and install the newest release
+  truecode about                           about true-code, the developer and licenses (--json)
   truecode init                            write a starter rule file for this project
   truecode mcp                             check the MCP servers and list their tools
   truecode hooks                           show the shell hooks this project runs
@@ -186,8 +190,20 @@ enum Command {
     Verify,
     /// Show what you have been asked about, and how it went.
     Learn,
-    /// Check whether a newer version of true-code exists.
-    Update,
+    /// Check for a newer release, or install it with --yes.
+    Update {
+        /// Download the newest release, verify its SHA-256 and replace this binary.
+        ///
+        /// Without it nothing is downloaded; the check only reports.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// About true-code, the developer, licenses and updates.
+    About {
+        /// Print every fact as JSON, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Write a starter .truecode/constraints.toml for this project.
     Init,
     /// Show the shell hooks configured for this project.
@@ -237,12 +253,15 @@ pub fn run() -> anyhow::Result<()> {
 
     match cli.command {
         Some(Command::Models { filter }) => print_models(&config, filter.as_deref())?,
-        Some(Command::Config) => print_config(&config),
+        Some(Command::Config) => print_config(&config, &cwd),
         Some(Command::Undo) => println!("{}", undo_last(&cwd)?),
         Some(Command::Constraints) => print_constraints(&cwd)?,
         Some(Command::Auth { action }) => auth(&action)?,
         Some(Command::Learn) => print_learning(&cwd)?,
-        Some(Command::Update) => remote::check_for_update(),
+        Some(Command::Update { yes }) => {
+            update::run(yes)?;
+        }
+        Some(Command::About { json }) => print_about(json)?,
         Some(Command::Init) => init_project(&cwd)?,
         Some(Command::Hooks) => print_hooks(&cwd)?,
         Some(Command::Mcp) => {
@@ -316,6 +335,13 @@ fn start_session(
         Arc::from(tc_providers::provider_for(info, api_key));
 
     let mut tools = ToolSet::for_mode(mode);
+    // Skills are only offered when the project has some: an empty index would
+    // cost context on every request and teach the model nothing.
+    let skills = tc_tools::SkillTool::load(cwd);
+    if !skills.is_empty() {
+        tools.extend(vec![Box::new(skills)]);
+    }
+    let instructions = tc_config::instructions::load(cwd);
     let log = SessionLog::create(cwd, SessionId::new());
 
     // Loaded before anything runs: a rule the user wrote down but that does not
@@ -363,6 +389,7 @@ fn start_session(
                 mode,
                 teaching: false,
                 profile: tc_agent::Profile::default(),
+                instructions: instructions.text,
             };
             return headless::run(Agent::new(setup, &config), &prompt).await;
         }
@@ -381,6 +408,7 @@ fn start_session(
             // What this person has met before, so the question can prefer something
             // they have struggled with rather than starting from nothing each time.
             profile: tc_agent::Profile::load(cwd)?,
+            instructions: instructions.text,
         };
         tc_tui::run(Agent::new(setup, &config), &config, mode, approvals, commands)
             .await
@@ -698,6 +726,23 @@ fn doctor(config: &Config, cwd: &Path) -> bool {
             .map_err(|err| err.to_string()),
     );
 
+    let instructions = tc_config::instructions::load(cwd);
+    check(
+        "project notes",
+        Ok(if instructions.is_empty() {
+            "none (TRUECODE.md / AGENTS.md / CLAUDE.md)".to_owned()
+        } else {
+            instructions.sources.join(", ")
+        }),
+    );
+    check(
+        "project skills",
+        Ok(match tc_tools::skills::load(cwd).len() {
+            0 => "none in .truecode/skills".to_owned(),
+            n => format!("{n} in .truecode/skills"),
+        }),
+    );
+
     // Written to on every session; a read-only checkout degrades to no log, which
     // silently costs undo and replay.
     let sessions = cwd.join(".truecode").join("sessions");
@@ -784,8 +829,57 @@ fn print_models(config: &Config, filter: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Prints the About facts: the product, the developer and the licenses.
+fn print_about(json: bool) -> anyhow::Result<()> {
+    let about = tc_config::about::get();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&about)?);
+        return Ok(());
+    }
+
+    println!("{} {} — {}", about.name, about.version, about.tagline);
+    println!("{}", "─".repeat(72));
+    for paragraph in about.about {
+        println!("\n{paragraph}");
+    }
+
+    println!("\nAT A GLANCE");
+    println!("  version      v{}", about.version);
+    println!("  commands     {} (also true-code)", about.bin);
+    println!("  license      {}", about.license);
+    println!("  repository   {}", about.repository);
+    println!("  website      {}", about.website);
+    println!("  platform     {} · {}", std::env::consts::OS, std::env::consts::ARCH);
+
+    println!("\nABOUT THE DEVELOPER — {}", about.developer);
+    println!("  {}", about.developer_github);
+    for paragraph in about.developer_prose {
+        println!("\n{paragraph}");
+    }
+
+    println!("\nLICENSES");
+    println!(
+        "  {} is released under the {} license (full text: LICENSE).",
+        about.name, about.license
+    );
+    println!("  Direct dependencies:");
+    for krate in about.crates {
+        println!("    {:<18} {:<22} {}", krate.name, krate.license, krate.purpose);
+    }
+    println!(
+        "\n  Full license text: truecode about --json | python -c \"import json,sys; print(json.load(sys.stdin)['license_text'])\""
+    );
+    println!("  Third-party notices: THIRD-PARTY-NOTICES.md");
+
+    println!("\nUPDATES");
+    println!("  truecode update         check for a newer release (downloads nothing)");
+    println!("  truecode update --yes   download, verify SHA-256 and install");
+    println!("  releases: {}/releases/latest", about.repository);
+    Ok(())
+}
+
 /// Prints the resolved configuration.
-fn print_config(config: &Config) {
+fn print_config(config: &Config, cwd: &Path) {
     // Both the raw setting and what it resolves to. Printing only the raw value
     // hides the step that actually goes wrong, and printing only the resolved
     // one hides where to edit it.
@@ -819,6 +913,15 @@ fn print_config(config: &Config) {
         Ok(_) => println!("api key            found"),
         Err(err) => println!("api key            MISSING — {err}"),
     }
+
+    let instructions = tc_config::instructions::load(cwd);
+    if instructions.is_empty() {
+        println!("project notes      none (TRUECODE.md / AGENTS.md / CLAUDE.md)");
+    } else {
+        println!("project notes      {}", instructions.sources.join(", "));
+    }
+    let skills = tc_tools::skills::load(cwd);
+    println!("project skills     {} in .truecode/skills", skills.len());
 }
 
 /// Shows the configured hooks.
@@ -979,6 +1082,20 @@ mod tests {
     fn introspection_subcommands_are_reachable() {
         let cli = Cli::try_parse_from(["truecode", "models"]).expect("parses");
         assert!(matches!(cli.command, Some(Command::Models { .. })));
+    }
+
+    #[test]
+    fn update_installs_only_with_yes() {
+        let cli = Cli::try_parse_from(["truecode", "update"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::Update { yes: false })));
+        let cli = Cli::try_parse_from(["truecode", "update", "--yes"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::Update { yes: true })));
+    }
+
+    #[test]
+    fn about_is_available_with_json() {
+        let cli = Cli::try_parse_from(["truecode", "about", "--json"]).expect("parses");
+        assert!(matches!(cli.command, Some(Command::About { json: true })));
     }
 
     #[test]

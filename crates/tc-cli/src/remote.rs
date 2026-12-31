@@ -1,21 +1,11 @@
-//! The two things worth asking the network about.
+//! The live model catalogue.
 //!
-//! `truecode update` — am I behind? — and `truecode models`, which for a gateway
-//! has to be a live question: OpenRouter proxies hundreds of models and the list
-//! changes weekly, so a compiled-in table would be wrong the day it shipped.
-//!
-//! Both degrade rather than fail. Being offline is not an error here; it just
-//! means the answer is "cannot tell", which is said plainly.
+//! `truecode models` for a gateway has to be a live question: OpenRouter proxies
+//! hundreds of models and the list changes weekly, so a compiled-in table would
+//! be wrong the day it shipped. Being offline degrades rather than fails: it
+//! says the list cannot be fetched.
 
 use std::time::Duration;
-
-/// Commit this binary was built from, recorded by `build.rs`.
-///
-/// Empty when it was not built from a git checkout.
-pub const BUILT_FROM: &str = env!("TRUECODE_COMMIT");
-
-/// Where to look for newer commits.
-const REPO_API: &str = "https://api.github.com/repos/philppplik/true-code/commits/main";
 
 /// OpenRouter's public model list. No key needed.
 const OPENROUTER_MODELS: &str = "https://openrouter.ai/api/v1/models";
@@ -25,58 +15,6 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// GitHub rejects requests without one.
 const USER_AGENT: &str = concat!("truecode/", env!("CARGO_PKG_VERSION"));
-
-/// Reports whether a newer version exists.
-pub fn check_for_update() {
-    println!("truecode {}", env!("CARGO_PKG_VERSION"));
-
-    if BUILT_FROM.is_empty() {
-        println!("\nThis build does not record a commit, so it cannot tell whether it is behind.");
-        println!("Rebuild from a git checkout to get update checks:");
-        println!("  git clone https://github.com/philppplik/true-code");
-        return;
-    }
-    println!("built from {BUILT_FROM}");
-
-    let latest = match newest_commit() {
-        Ok(latest) => latest,
-        Err(err) => {
-            // Offline is not a failure of the tool. Exiting non-zero here would
-            // break anyone who runs this in a script on a flaky connection.
-            println!("\nCould not reach GitHub ({err}). No idea whether you are up to date.");
-            return;
-        }
-    };
-
-    if latest.starts_with(BUILT_FROM)
-        || BUILT_FROM.starts_with(&latest[..BUILT_FROM.len().min(latest.len())])
-    {
-        println!("\nUp to date.");
-        return;
-    }
-
-    println!("\nA newer version is available ({}).", &latest[..12.min(latest.len())]);
-    println!("Update with:");
-    println!("  cd <your true-code checkout>");
-    println!("  git pull && cargo install --path crates/tc-cli --force");
-    println!("\nNot run for you: it would need to know where you cloned it, and pulling into");
-    println!("a checkout you have edited is not a decision this command gets to make.");
-}
-
-/// Fetches the newest commit on `main`.
-fn newest_commit() -> anyhow::Result<String> {
-    let response = client()?
-        .get(REPO_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()?
-        .error_for_status()?;
-
-    let body: serde_json::Value = response.json()?;
-    body.get("sha")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| anyhow::anyhow!("GitHub returned no commit"))
-}
 
 /// Prints models a gateway offers, optionally filtered.
 ///
