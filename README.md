@@ -5,8 +5,13 @@
 **An agentic coding harness that shows you what it did — and what it cost.**
 
 [![CI](https://github.com/philppplik/true-code/actions/workflows/ci.yml/badge.svg)](https://github.com/philppplik/true-code/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
-[![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
+[![CodeQL](https://github.com/philppplik/true-code/actions/workflows/codeql.yml/badge.svg)](https://github.com/philppplik/true-code/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/philppplik/true-code?sort=semver&color=38bdf8)](https://github.com/philppplik/true-code/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-34d399.svg)](LICENSE)
+![Platforms](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-x64%20%7C%20ARM64-a78bfa)
+![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
+
+[Website](https://trc.philipp-paulik.de) · [Install](#-install) · [Tools](#-tools) · [Use](#-use) · [Update](#-updating) · [Developer](#-about-the-developer) · [Docs](#-documentation)
 
 </div>
 
@@ -31,14 +36,16 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 
 ## Status
 
-**Phase P1 — an agent that can change code, once you agree.** What works today:
+**v0.2.0 — a coding agent you can trust with your repository, in a terminal UI
+built for it.** What works today:
 
 - **Agent loop with tools.** The agent reads your actual code before answering:
-  `read_file`, `list_dir`, `glob`, `grep` — and in write mode `write_file` and
-  `patch`, in full mode `shell`. You see every call as it happens.
+  `read_file`, `list_dir`, `glob`, `grep`, `todo`, `webfetch` — and in write mode
+  `write_file`, `patch` and `multi_edit` (several exact edits, one diff, one
+  confirmation), in full mode `shell`. You see every call as it happens.
 - **Nothing changes without you seeing the diff.** Every write is previewed and
-  confirmed before it is applied; every command is shown before it runs
-  ([ADR 0006](docs/adr/0006-confirm-before-changing.md)).
+  confirmed before it is applied; every command and every URL fetch is shown
+  before it runs ([ADR 0006](docs/adr/0006-confirm-before-changing.md)).
 - **Three permission modes**, defaulting to the safe one. A tool the mode does
   not allow is never offered to the model at all.
 - **Guard rails that stop with a reason** — turn limit, session budget, and loop
@@ -55,6 +62,19 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
   `.truecode/constraints.toml`; they are restated on every request *and* verified
   against the change before it is applied
   ([ADR 0008](docs/adr/0008-constraint-ledger.md)).
+- **Project instructions, skills and commands.** `TRUECODE.md`, `AGENTS.md` or
+  `CLAUDE.md` at the project root are restated to the model on every request.
+  `.truecode/skills/<name>/SKILL.md` holds longer instructions that the `skill`
+  tool loads only when the task matches. `.truecode/commands/<name>.md` becomes
+  a slash command.
+- **MCP client.** Tools from any [Model Context Protocol](https://modelcontextprotocol.io)
+  server, namespaced `mcp__<server>__<tool>`, each call confirmed before it runs
+  ([ADR 0011](docs/adr/0011-mcp-client.md)).
+- **Hooks.** Shell commands before a tool, after a tool, or at the end of a run;
+  a pre-tool hook exiting `2` refuses the call and tells the model why
+  ([ADR 0012](docs/adr/0012-commands-and-hooks.md)).
+- **`/compact`.** A long conversation becomes a dense summary and continues from
+  it; the original messages stay in the session log.
 - **Undo.** `/undo` in the TUI, or `truecode undo` from the shell — which works
   long after the session ended, because it reads the session log
   ([ADR 0007](docs/adr/0007-undo-from-the-event-log.md)).
@@ -63,29 +83,62 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 - **Three providers, one key each — or one key for all of them.** Anthropic,
   OpenAI and OpenRouter, with tool calls and prompt-cache accounting on every
   one. Any model OpenRouter proxies works, including ones newer than this build.
+- **A TUI with a session sidebar** — model, mode, spend, cache hit rate, context
+  gauge, the model's plan and the proof verdict at a glance, slash-command
+  suggestions, and an About screen with the licences.
 - **Headless mode** (`-p`) for scripts and CI.
-
-Not yet built: OS sandboxing, MCP, the LEARN mode.
-See [the roadmap](docs/PLAN-v0.1.md#6-roadmap-realistisch-mit-abnahmekriterien).
+- **Verified releases and self-update.** `truecode update` checks; `truecode update --yes`
+  downloads, verifies the SHA-256 and replaces the binary.
+- **About.** `truecode about [--json]` and `/about` in the TUI: the product, the
+  developer, the full MIT licence and every direct dependency.
 
 > Undo reverts what *true-code* changed, newest first. It is not version control:
 > it knows nothing about edits you made by hand in between, and restoring a
 > checkpoint will overwrite them. Commit your work.
 
-> Treat this as a spike, not a product. It will change shape.
+## 📦 Install
 
-## Install
+### One line
 
-Requires [Rust](https://rustup.rs) 1.88 or newer. There is no installer yet —
-prebuilt binaries are phase P5.
+**Windows** (PowerShell) — installs to `%LOCALAPPDATA%\Programs\true-code` and
+adds `truecode` to your user `PATH`:
 
-```bash
-git clone https://github.com/philppplik/true-code
-cd true-code
-cargo install --path crates/tc-cli
+```powershell
+irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex
 ```
 
-That puts **`truecode`** on your `PATH`. Then:
+**macOS / Linux** — installs `truecode` (and a `true-code` link) to `~/.local/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh
+```
+
+Both scripts download the newest release asset for your platform, verify it
+against the release's `SHA256SUMS.txt` and stop if the checksum does not match.
+Prebuilt binaries exist for Windows x64/ARM64, Linux x64/ARM64 and macOS
+arm64/x64.
+
+<details>
+<summary><b>Other ways to install</b></summary>
+
+**From source** (Rust 1.88 or newer):
+
+```bash
+cargo install --git https://github.com/philppplik/true-code --locked
+```
+
+**Manual download** — every file on the
+[release page](https://github.com/philppplik/true-code/releases/latest) is built
+by GitHub Actions from the tagged source and attested for build provenance.
+Verify with `sha256sum -c SHA256SUMS.txt` and
+`gh attestation verify <file> --repo philppplik/true-code`.
+
+**Microsoft Store / winget / Homebrew:** not yet. The one-line scripts are the
+supported path.
+
+</details>
+
+Open a **new terminal** afterwards, then:
 
 ```bash
 truecode
@@ -96,26 +149,40 @@ goes into your OS keyring — never into a file. Or do it up front:
 
 ```bash
 truecode auth login openrouter    # or: anthropic, openai
-truecode doctor                   # checks model, key, rules, session directory
-truecode init                     # a starter rule file for this project
+truecode doctor                   # checks model, key, rules, skills, session directory
 truecode update                   # am I behind?
+truecode about                    # product, developer, licences
 ```
 
 **OpenRouter gives you every vendor with one key**, which is the least painful
 place to start:
 
 ```bash
-truecode models llama                                  # live list, real prices
+truecode models llama                  # live list, real prices
 truecode --model inclusionai/ling-3.0-flash-vl:free
 ```
 
-Step-by-step, including Windows specifics and what to do when something goes
-wrong: **[docs/INSTALL.md](docs/INSTALL.md)**.
+Step-by-step, including Windows specifics, hooks, MCP and troubleshooting:
+**[docs/INSTALL.md](docs/INSTALL.md)**.
 
-## Use
+### Updating
 
-Set the API key for whichever provider you want. Keys are read from the
-environment only — never from a config file, so a committed config can never
+```bash
+truecode update          # asks GitHub for the newest release; downloads nothing
+truecode update --yes    # downloads the release binary, verifies SHA-256, replaces itself
+```
+
+`truecode update --yes` downloads the raw binary for your platform, compares its
+SHA-256 with the release's `SHA256SUMS.txt`, writes the verified file beside the
+running binary, moves the old binary to `truecode.exe.old` (`.old` on Unix) and
+puts the new one in its place. A checksum mismatch deletes the download and
+leaves the installed binary untouched. Restart `truecode` afterwards. The TUI's
+About screen (`/about`, tab **Update**) shows the same commands.
+
+## ⌨️ Use
+
+Set an API key for whichever provider you want. Keys are read from the
+environment first — never from a config file, so a committed config can never
 leak a credential.
 
 ```bash
@@ -123,7 +190,7 @@ export ANTHROPIC_API_KEY=...   # PowerShell: $env:ANTHROPIC_API_KEY = "..."
 ```
 
 ```bash
-true-code                                  # interactive TUI, read-only
+truecode                                  # interactive TUI, read-only
 truecode --permission-mode write          # can edit files, with confirmation
 truecode --permission-mode full           # can also run commands
 truecode -p "explain this error" > answer.md
@@ -131,8 +198,11 @@ truecode models                           # catalogue with assumed prices
 truecode config                           # resolved config, and where it came from
 ```
 
-In the TUI: `Enter` sends · `Esc` aborts the running turn · `Ctrl+C` quits ·
-`PgUp`/`PgDn` scroll · `/undo` reverts the last change · `/help` lists commands.
+In the TUI: `Enter` sends · `Esc` aborts the running turn · `/` lists commands ·
+`Tab` completes a slash command · `PgUp`/`PgDn` scroll · `Ctrl+C` quits.
+`/undo` reverts the last change · `/compact` summarises the conversation ·
+`/handoff` writes a session summary · `/model` switches model · `/about` opens
+About · `/help` lists everything.
 
 When the agent proposes a change, a diff appears and waits:
 `y` apply · `n` skip · `a` always allow this tool · `Esc` stop the run.
@@ -142,12 +212,33 @@ There is deliberately no "apply on Enter".
 
 | Mode | Can do | Confirmation |
 |---|---|---|
-| `read-only` *(default)* | read, search | none needed |
+| `read-only` *(default)* | read, search, fetch a URL, plan | none for reads; each URL fetch is confirmed |
 | `write` | + create and edit files | diff, per change |
 | `full` | + run shell commands | diff or command, per call |
 
 Headless runs refuse changes, because there is nobody to ask. `--yes` approves
-everything and is meant for CI — it is exactly as dangerous as it sounds.
+everything and is meant for CI — it is exactly as dangerous as it sounds, and it
+still refuses a change that breaks a rule in `.truecode/constraints.toml`.
+
+### 🧰 Tools
+
+| Tool | Mode | What it does |
+|---|---|---|
+| `read_file` | read | Read a UTF-8 text file, optionally a line range. Output is line-numbered and capped. |
+| `list_dir` | read | List a directory, respecting `.gitignore`. |
+| `glob` | read | Find files by glob pattern, respecting `.gitignore`. |
+| `grep` | read | Regex search across the project, respecting `.gitignore`. |
+| `todo` | any | Record or update the session plan (`pending`, `in_progress`, `completed`, `cancelled`). The TUI shows it in the sidebar. |
+| `webfetch` | any | Fetch a public http(s) URL as readable text. Confirmed before every request; local and private addresses are refused. |
+| `skill` | any | Load a project skill's instructions from `.truecode/skills/<name>/SKILL.md`. Only one-line descriptions sit in the schema; the body loads on demand. |
+| `write_file` | write | Create a file or replace its contents; written atomically via a temp file and rename. |
+| `patch` | write | Exact-match replacement in one file; ambiguous matches are refused. |
+| `multi_edit` | write | Several exact replacements in one file as one diff; if any fails, nothing is written. |
+| `shell` | full | Run one command through `cmd /C` (Windows) or `sh -c`. Catastrophic commands are refused outright; every command is shown before it runs. |
+| `mcp__<server>__<tool>` | any, confirmed | Tools from MCP servers in `.truecode/mcp.toml`; each call is confirmed. |
+
+Every tool result is capped at 32 kB with a visible truncation marker, and no
+tool can read or write outside the project root.
 
 ### Proof, not claims
 
@@ -157,27 +248,23 @@ does not ask the model whether it worked. Every run ends with what it watched
 happen:
 
 ```
-proof
-  changed   src/auth.rs
-  ok  test  cargo test --workspace  (exit 0)
-  ok  lint  cargo clippy -- -D warnings  (exit 0)
-  verdict   verified
+  ⬢ proof VERIFIED
+          changed src/auth.rs
+          ok  test cargo test --workspace (exit 0)
+          ok  lint cargo clippy -- -D warnings (exit 0)
 ```
 
 and, when nothing checked the change:
 
 ```
-proof
-  changed   src/auth.rs
-  checks    none ran
-  verdict   UNVERIFIED
-            Nothing here has been checked. Run `truecode verify`, or use
-            --permission-mode full so the agent can run the tests itself.
+  ⬢ proof UNVERIFIED
+          changed src/auth.rs
+          Nothing here has been checked. Run `truecode verify`, or use
+          --permission-mode full so the agent can run the tests itself.
 ```
 
 The second one is the feature. Anything can print a green tick after a good run;
-the value is in refusing to print one that was not earned. A confident answer is
-not evidence — only an exit code the harness observed is.
+the value is in refusing to print one that was not earned.
 
 ```bash
 truecode verify   # run this project's build, tests and lint
@@ -188,36 +275,22 @@ In headless mode an alarming verdict exits non-zero.
 
 ### Understanding what it built
 
-Heavy AI use measurably erodes your grasp of your own codebase: developers who
-mostly generate score worse on comprehension tests, and most maintenance of
-agent-written code is done by humans afterwards. Nobody addresses this, because
-learning is not measurable in benchmarks and it *reduces* token consumption.
-
 ```bash
 truecode --learn
 ```
 
 After a change, one question about that change — then the explanation, whether
-you got it right or not. Someone who guessed correctly has learned nothing yet.
+you got it right or not. No score, no streak, no badges: gamification measurably
+lowered both intrinsic motivation and exam performance.
 
 ```bash
 truecode learn    # what you have been asked, and how it went
 ```
 
-No score, no streak, no badges: gamification measurably lowered both intrinsic
-motivation and exam performance. The profile tracks which concepts you have met
-and how you did, and feeds that back so the next question prefers something you
-have struggled with. That is differentiation on **prior knowledge** — the
-predictor that works — rather than on a "learning style", which is a neuromyth
-(d = 0.04 across four meta-analyses).
+### Project rules, instructions and skills
 
-It is off unless you ask for it, it fires only at the end of a run, and it never
-blocks anything.
-
-### Project rules
-
-The measured failure of CLI agents is not bad code — it is ignoring a rule you
-stated. Saying it once in a prompt does not survive ten turns. So write it down:
+Rules are restated to the model on every request **and** checked against the
+change before it is applied:
 
 ```toml
 # .truecode/constraints.toml
@@ -234,23 +307,24 @@ forbid_command = 'cargo publish'
 text = "Comments explain why, not what."
 ```
 
-Rules are restated to the model on every request **and** checked against the
-change before it is applied. A violation turns the confirmation red and lists the
-rule above the diff — you still decide, but you decide knowingly.
+Notes about the project are read from `TRUECODE.md`, `AGENTS.md` or `CLAUDE.md`
+at the project root and restated in full on every request. Skills are longer
+instructions loaded on demand:
 
-`[[reminder]]` entries are sent to the model but **not** checked. They are
-labelled that way everywhere, because a green tick nobody earned is worse than no
-tick at all.
+```
+.truecode/skills/release/SKILL.md
+---
+name: release
+description: How to cut a release in this repository
+---
+Run the checks, update CHANGELOG.md, tag vX.Y.Z ...
+```
 
 ```bash
 truecode constraints   # what is in force, and what is only a reminder
+truecode hooks         # shell hooks this project runs
+truecode mcp           # MCP servers and the tools they offer
 ```
-
-In headless mode `--yes` still refuses a change that breaks a rule. "Do not ask me
-about routine changes" is not "ignore the rules I wrote down".
-
-This repository uses its own ledger — see
-[`.truecode/constraints.toml`](.truecode/constraints.toml).
 
 ### Taking a change back
 
@@ -260,6 +334,17 @@ truecode undo    # revert the last change true-code made in this project
 
 Run it again to step further back. It reads the newest session log, so it works
 from a fresh shell, tomorrow, after you have closed everything.
+
+### About and licences
+
+```bash
+truecode about          # product, developer, licences, update commands
+truecode about --json   # the same facts for scripts, including full licence text
+```
+
+In the TUI, `/about` opens a full-screen view with four tabs: **About** (what
+true-code is, at a glance), **Developer** (Philipp Paulik, in prose), **Licenses**
+(MIT text and every direct dependency) and **Update**.
 
 ## Configure
 
@@ -275,25 +360,29 @@ session_limit_usd = 2.0
 warn_at_percent = 70
 ```
 
-Run `truecode config` to see what actually took effect.
+Run `truecode config` to see what actually took effect, which project notes were
+loaded and how many skills were found.
 
 ## Platform support
 
-Windows is a first-class target, not an afterthought — kernel sandboxing is
-Unix-only in every competing tool, which leaves a real gap. CI runs the full
-suite on Windows, Linux and macOS on every push.
+Windows is a first-class target, not an afterthought. TLS uses the native stack
+(Schannel on Windows, Security.framework on macOS, OpenSSL on Linux), so Windows
+builds need no C toolchain and respect the OS trust store. CI runs the full suite
+on Windows, Linux and macOS on every push; releases ship x64 and ARM64 binaries
+for all three platforms.
 
 ## Architecture
 
 ```
 crates/
 ├── tc-core/       domain model — messages, tool calls, usage, cost, event log
-├── tc-config/     layered config, model catalogue, secret resolution
+├── tc-config/     layered config, model catalogue, secrets, about, project instructions
 ├── tc-providers/  one narrow trait, one normalised stream, many vendors
-├── tc-tools/      workspace-scoped tools with a hard path boundary
-├── tc-agent/      the loop — turns, tool execution, guard rails, session log
-├── tc-tui/        ratatui interface — streaming, cost, instant abort
-└── tc-cli/        the `truecode` binary
+├── tc-tools/      workspace-scoped tools with a hard path boundary (fs, search, edit, shell, web, todo, skills)
+├── tc-mcp/        MCP client on rmcp; foreign tools, always confirmed
+├── tc-agent/      the loop — turns, tool execution, guard rails, hooks, proof, learning, session log
+├── tc-tui/        ratatui interface — transcript, session sidebar, plan, diffs, About screen
+└── tc-cli/        the `truecode` binary — headless, about, verified update
 ```
 
 **Architecture law #1:** the engine never depends on the UI. Anything that only
@@ -301,19 +390,47 @@ works inside the TUI cannot be tested in CI, scripted, or driven by an editor.
 
 Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 
-## Contributing
+## Documentation
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). In short: `cargo fmt`, `cargo clippy
--- -D warnings` and `cargo test` must be clean, commits follow
-[Conventional Commits](https://www.conventionalcommits.org/), and `main` is
-protected — changes land through pull requests.
+- [docs/INSTALL.md](docs/INSTALL.md) — install, update, providers, commands, hooks, MCP, CI, troubleshooting
+- [docs/adr/](docs/adr/) — architecture decision records
+- [docs/PLAN-v0.1.md](docs/PLAN-v0.1.md) — the roadmap and its acceptance criteria
+- [docs/RESEARCH-Gaps-2026-09.md](docs/RESEARCH-Gaps-2026-09.md) — why these three gaps
+- [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 
-## Security
+## 👤 About the developer
 
-Never paste an API key into an issue. Report vulnerabilities privately as
-described in [SECURITY.md](SECURITY.md).
+**Philipp Paulik** ([@philppplik](https://github.com/philppplik)) builds true-code
+in his spare time, with the same profile on the [project website](https://trc.philipp-paulik.de/entwickler/philipp-paulik/).
+
+Philipp Paulik is a media designer and software developer from Germany. After his
+Abitur in 2024 he spent a year in social work at a primary school in
+Neunkirchen-Seelscheid. Since August 2025 he has been completing an apprenticeship
+as a media designer for digital and print media, with a focus on cross-media
+design, at YES Investmedia GmbH in Bonn, accompanied by the
+Heinrich-Hertz-Europakolleg.
+
+His work connects classic UI/UX and media design with software development and
+applied AI. On GitHub, as @philppplik, he maintains more than 60 public
+repositories — almost all under the MIT licence — built on the principle of
+writing the small everyday tools that are missing himself.
+
+The same text is in the program: `truecode about`, `/about` in the TUI, or the
+**Developer** tab of the About screen.
+
+## 🤝 Contributing
+
+Bug reports, new tools, skills examples and focused patches are welcome — see
+[CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
+Everyone taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Credits
+
+true-code stands on the shoulders of the open-source ecosystem listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — from ratatui and crossterm to
+the rmcp SDK — and on the wider community of terminal coding agents whose ideas
+raised the bar for what a harness should be.
 
 ## License
 
-[MIT](LICENSE). Permissive, short enough to read in a minute, and compatible with
-the MCP and ACP ecosystems this project intends to join.
+[MIT](LICENSE) © 2026 Philipp Paulik
