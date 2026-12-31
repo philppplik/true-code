@@ -95,6 +95,30 @@ How to work:
 
 ";
 
+/// System prompt for context compaction.
+///
+/// Asks for the thread a fresh reader needs: what was decided, what changed,
+/// what is still open — not a play-by-play of every tool call.
+pub const COMPACT_PROMPT: &str = "\
+You compress coding-agent conversations so a fresh context can continue the work. \
+Write a dense plain-text summary with these sections: Goal, Decisions, Changed \
+files (paths and what changed), Verified (commands and their results, or 'nothing \
+verified'), Open questions and next step. Keep exact file paths, names and error \
+messages. Do not invent anything that is not in the conversation. No preamble.";
+
+/// Appends project instructions, if any, to the system prompt.
+fn instructions_section(instructions: &str) -> &str {
+    if instructions.trim().is_empty() { "" } else { instructions }
+}
+
+/// Clips text to at most `max` characters on a character boundary.
+fn clip_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((index, _)) => format!("{}\n\n[truncated]", &text[..index]),
+        None => text.to_owned(),
+    }
+}
+
 /// Mode-specific instructions, appended to [`SYSTEM_PROMPT`].
 ///
 /// Appended rather than interpolated, so the cached prefix stays byte-identical.
@@ -234,6 +258,11 @@ pub enum AgentEvent {
         /// Why it ended.
         reason: FinishReason,
     },
+    /// The model wrote or updated its plan for the current task.
+    Plan {
+        /// The complete list of steps and their states.
+        todos: Vec<tc_tools::TodoItem>,
+    },
     /// Something worth telling the user, outside a run.
     ///
     /// Undo reports through here, so the UI needs no special case for it.
@@ -308,6 +337,11 @@ pub struct AgentSetup {
     pub teaching: bool,
     /// What this user has met before.
     pub profile: Profile,
+    /// Project instructions from `TRUECODE.md`, `AGENTS.md` or `CLAUDE.md`.
+    ///
+    /// Empty when the project has none. Restated on every request in full,
+    /// after the cached prefix, because a rule stated once decays.
+    pub instructions: String,
 }
 
 impl Agent {
@@ -325,6 +359,7 @@ impl Agent {
             mode,
             teaching: setup_teaching,
             profile,
+            instructions,
         } = setup;
 
         let schemas = tools
@@ -348,7 +383,12 @@ impl Agent {
             // cache still hits — and the rules are restated in full on every
             // request instead of decaying with the conversation.
             system_prompt: config.system_prompt.clone().unwrap_or_else(|| {
-                format!("{SYSTEM_PROMPT}{}{}", mode_prompt(mode), ledger.prompt_section())
+                format!(
+                    "{SYSTEM_PROMPT}{}{}{}",
+                    mode_prompt(mode),
+                    ledger.prompt_section(),
+                    instructions_section(&instructions)
+                )
             }),
             budget: config.budget,
             approver,
@@ -686,7 +726,9 @@ impl Agent {
         let violations = match &effect {
             Effect::Write(diff) => self.ledger.check_diff(diff),
             Effect::Execute { command, .. } => self.ledger.check_command(command),
-            Effect::ReadOnly => Vec::new(),
+            // Fetching a page changes no file and runs no command, so no project
+            // rule can be broken by it. It is still confirmed (Effect::Fetch).
+            Effect::ReadOnly | Effect::Fetch { .. } => Vec::new(),
         };
 
         for violation in &violations {
@@ -776,6 +818,77 @@ impl Agent {
                 .await;
             }
         }
+    }
+
+    /// Replaces the conversation so far with a compact summary of it.
+    ///
+    /// Context quality degrades long before the window is full, and every later
+    /// turn pays for the whole history. Compaction asks the model for a summary
+    /// that keeps decisions, changed files and open questions, then continues
+    /// from that note. The original messages stay in the session log.
+    ///
+    /// Returns the message to show the user.
+    pub async fn compact(&mut self, events: &mpsc::Sender<AgentEvent>) -> Result<String, String> {
+        // Nothing worth summarising: one exchange is already minimal.
+        if self.history.len() <= 2 {
+            return Ok("Nothing to compact yet — the conversation is already short.".to_owned());
+        }
+
+        let mut transcript = String::new();
+        for message in &self.history {
+            let role = match message.role {
+                Role::System => "System",
+                Role::User => "User",
+                Role::Assistant => "Assistant",
+            };
+            let text = message.text_content();
+            if text.trim().is_empty() {
+                continue;
+            }
+            let _ = writeln!(transcript, "## {role}\n{}\n", text.trim());
+        }
+        // Roughly 40k characters keeps the summary request cheaper than the
+        // history it replaces on any model in the catalogue.
+        let transcript = clip_chars(&transcript, 40_000);
+        let replaced = self.history.len();
+
+        let request = Request::new(
+            Some(COMPACT_PROMPT.to_owned()),
+            vec![Message::user(format!("Summarise this conversation:\n\n{transcript}"))],
+        );
+        let mut stream = self.provider.stream(request).await.map_err(|err| err.explain())?;
+
+        let mut summary = String::new();
+        while let Some(item) = stream.next().await {
+            match item.map_err(|err| err.explain())? {
+                Delta::Text { text } => summary.push_str(&text),
+                Delta::Completed { usage, .. } => {
+                    let cost = self.provider.price().cost_of(usage);
+                    self.spent = self.spent.add(cost);
+                    send(events, AgentEvent::TurnCompleted { usage, cost }).await;
+                }
+                Delta::Started { .. } | Delta::ToolCall(_) => {}
+            }
+        }
+
+        let summary = summary.trim().to_owned();
+        if summary.is_empty() {
+            return Err("the model returned an empty summary — nothing was compacted".to_owned());
+        }
+
+        let note = format!(
+            "Summary of the earlier conversation, which was compacted to save context. \
+             Treat it as accurate and continue from it:\n\n{summary}"
+        );
+        self.history = vec![Message::user(note)];
+        self.log
+            .append(EventKind::Compacted { replaced_messages: replaced, summary: summary.clone() });
+        send(
+            events,
+            AgentEvent::Notice { text: format!("Compacted {replaced} messages into a summary.") },
+        )
+        .await;
+        Ok(format!("Compacted {replaced} messages. The conversation continues from the summary."))
     }
 
     /// Writes a summary of this session to `.truecode/handoffs/`.
@@ -962,6 +1075,12 @@ impl Agent {
             });
             send(events, AgentEvent::ToolFinished { tool: call.name.clone(), is_error }).await;
 
+            // The plan is shown as a panel of its own, so the user can watch
+            // progress without reading the tool's JSON arguments.
+            if !is_error && call.name == "todo" {
+                send(events, AgentEvent::Plan { todos: self.tool_ctx.todos() }).await;
+            }
+
             results.push(ToolResult { call_id: call.id.clone(), output, is_error });
         }
         ToolsOutcome::Continue(results)
@@ -1059,14 +1178,15 @@ fn summarise(input: &serde_json::Value) -> String {
     let Some(object) = input.as_object() else {
         return String::new();
     };
-    object
+    let joined = object
         .iter()
         .map(|(key, value)| match value {
-            serde_json::Value::String(text) => format!("{key}={text}"),
-            other => format!("{key}={other}"),
+            serde_json::Value::String(text) => format!("{key}={}", clip_chars(text, 120)),
+            other => format!("{key}={}", clip_chars(&other.to_string(), 120)),
         })
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    clip_chars(&joined, 240)
 }
 
 /// Sends an event, ignoring a closed receiver.
@@ -1217,5 +1337,22 @@ mod tests {
     #[test]
     fn summarising_a_non_object_yields_an_empty_line() {
         assert_eq!(summarise(&serde_json::json!("scalar")), "");
+    }
+
+    #[test]
+    fn a_huge_argument_is_clipped_in_the_transcript_summary() {
+        let summary = summarise(&serde_json::json!({ "content": "x".repeat(5000) }));
+        assert!(summary.len() < 300, "summary was {} bytes", summary.len());
+        assert!(summary.contains("truncated"));
+    }
+
+    #[test]
+    fn empty_project_instructions_add_nothing_to_the_prompt() {
+        assert_eq!(instructions_section(""), "");
+        assert_eq!(instructions_section("  \n "), "");
+        assert_eq!(
+            instructions_section("# Project instructions\nBe brief."),
+            "# Project instructions\nBe brief."
+        );
     }
 }
