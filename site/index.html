@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>true-code — right, reliable, grounded in your code</title>
+    <title>true-code — reliability and knowledge, grounded in your code</title>
     <meta
       name="description"
       content="true-code is an open-source coding agent for the terminal and the desktop. It works from your real project files, verifies each result before calling it done, shows the cost of every turn, and checks the rules you set before a change lands."
@@ -16,7 +16,7 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="true-code" />
     <meta property="og:url" content="https://trc.philipp-paulik.de/" />
-    <meta property="og:title" content="true-code — right, reliable, grounded in your code" />
+    <meta property="og:title" content="true-code — reliability and knowledge, grounded in your code" />
     <meta
       property="og:description"
       content="Open-source coding agent for terminal and desktop. Verified results instead of self-reported success, a diff before every write, a hard session budget, and answers grounded in your files."
@@ -26,7 +26,7 @@
     <meta property="og:image:height" content="326" />
     <meta property="og:image:alt" content="true-code pixel wordmark banner" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="true-code — right, reliable, grounded in your code" />
+    <meta name="twitter:title" content="true-code — reliability and knowledge, grounded in your code" />
     <meta
       name="twitter:description"
       content="Open-source coding agent for terminal and desktop. Verified results, a diff before every write, a hard session budget, and answers grounded in your files."
@@ -43,7 +43,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "true-code",
-        "description": "Open-source agentic coding harness in Rust with a TUI, headless CLI and native Tauri desktop app. Built on three promises: right, reliable and grounded in your files, with the cost of every turn in plain sight.",
+        "description": "Open-source agentic coding harness in Rust with a TUI, headless CLI and native Tauri desktop app. Built on two promises: reliability and knowledge grounded in your files, with the cost of every turn in plain sight.",
         "url": "https://trc.philipp-paulik.de/",
         "codeRepository": "https://github.com/philppplik/true-code",
         "license": "https://opensource.org/licenses/MIT",
@@ -114,7 +114,7 @@
             <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
             <span>GitHub</span>
           </a>
-          <a class="tc-btn tc-btn--primary header-cta" href="#install">
+          <a class="tc-btn tc-btn--primary header-cta" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">
             <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
             Install
           </a>
@@ -132,7 +132,7 @@
           <a href="#security">Security</a>
           <a href="#faq">FAQ</a>
           <a href="https://github.com/philppplik/true-code" rel="noopener">GitHub</a>
-          <a class="mobile-nav-cta" href="#install">Install true-code</a>
+          <a class="mobile-nav-cta" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">Install true-code</a>
         </nav>
       </div>
     </header>
@@ -158,7 +158,7 @@
           <div class="hero-grid">
             <div class="hero-copy">
               <h1 class="hero-title reveal" id="hero-title">
-                Right. Reliable.<br /><span class="grad">Knowledge, not guesses.</span>
+                Reliability.<br /><span class="grad">Knowledge, not guesses.</span>
               </h1>
               <p class="hero-lead reveal" style="--d: 80ms">
                 true-code is an open-source coding agent for your terminal and your desktop. It works from
@@ -166,9 +166,9 @@
                 every turn, and stays inside the rules you set.
               </p>
               <div class="hero-ctas reveal" style="--d: 160ms">
-                <a class="tc-btn tc-btn--primary btn-xl" href="#install">
+                <a class="tc-btn tc-btn--primary btn-xl" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">
                   <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-                  Install in one line
+                  Install
                 </a>
                 <a class="tc-btn tc-btn--secondary btn-xl" href="#features">
                   See how it works
@@ -179,12 +179,6 @@
                   Source
                 </a>
               </div>
-              <ul class="hero-meta reveal" style="--d: 220ms">
-                <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>MIT licensed</li>
-                <li>Rust 1.88+</li>
-                <li>Windows · macOS · Linux</li>
-                <li>No account, no telemetry</li>
-              </ul>
             </div>
 
             <figure
@@ -296,104 +290,6 @@
             </figure>
           </div>
 
-          <!-- Install + downloads -->
-          <div class="install-band reveal" id="install">
-            <div class="install-grid">
-              <div class="install-col">
-                <h3><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>macOS &amp; Linux</h3>
-                <div class="cmd-row">
-                  <pre class="cmd-code">curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh</pre>
-                  <button
-                    class="copy-btn"
-                    type="button"
-                    data-copy="curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh"
-                    aria-label="Copy macOS and Linux install command"
-                  >
-                    <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span class="copy-label">Copy</span>
-                  </button>
-                </div>
-                <p class="install-hint">
-                  Installs <code>truecode</code> to <code>~/.local/bin</code> and verifies the download against the release's
-                  <code>SHA256SUMS.txt</code>.
-                </p>
-              </div>
-              <div class="install-col">
-                <h3><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>Windows</h3>
-                <div class="cmd-row">
-                  <pre class="cmd-code">irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex</pre>
-                  <button
-                    class="copy-btn"
-                    type="button"
-                    data-copy="irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex"
-                    aria-label="Copy Windows install command"
-                  >
-                    <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span class="copy-label">Copy</span>
-                  </button>
-                </div>
-                <p class="install-hint">
-                  Runs in PowerShell. Installs to <code>%LOCALAPPDATA%\Programs\true-code</code> and adds <code>truecode</code> to your
-                  user PATH.
-                </p>
-              </div>
-              <div class="install-col">
-                <h3><svg class="icon" aria-hidden="true"><use href="#i-laptop"></use></svg>Desktop app</h3>
-                <div class="dl-grid">
-                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-windows-x64-setup.exe" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
-                    <span><b>Windows · Setup</b><small>x64 .exe installer</small></span>
-                  </a>
-                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-windows-x64.exe" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
-                    <span><b>Windows · Portable</b><small>x64 .exe</small></span>
-                  </a>
-                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-macos-arm64.dmg" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-laptop"></use></svg>
-                    <span><b>macOS · Apple silicon</b><small>arm64 .dmg</small></span>
-                  </a>
-                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-macos-x64.dmg" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-laptop"></use></svg>
-                    <span><b>macOS · Intel</b><small>x64 .dmg</small></span>
-                  </a>
-                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-linux-x64.AppImage" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg>
-                    <span><b>Linux · AppImage</b><small>x64 .AppImage</small></span>
-                  </a>
-                  <a class="dl-btn" href="https://github.com/philppplik/true-code/releases/latest/download/truecode-desktop-linux-x64.deb" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg>
-                    <span><b>Linux · Debian</b><small>x64 .deb</small></span>
-                  </a>
-                </div>
-                <p class="caveat">
-                  <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
-                  <span>Desktop builds are not code-signed yet: SmartScreen may warn on Windows, and macOS asks you to right-click → Open the first time.</span>
-                </p>
-              </div>
-            </div>
-            <p class="install-foot">
-              Prebuilt CLI binaries exist for Windows, Linux and macOS on x64 and ARM64 — all on the
-              <a href="https://github.com/philppplik/true-code/releases/latest" rel="noopener">releases page</a> with
-              <code>SHA256SUMS.txt</code>. Prefer source? <code>cargo install --git https://github.com/philppplik/true-code --locked</code>
-            </p>
-          </div>
-
-          <div class="facts reveal" role="list" aria-label="true-code in numbers">
-            <div class="fact" role="listitem">
-              <span class="fact-value"><span data-count="11">11</span></span>
-              <span class="fact-label">built-in tools, plus every MCP tool you connect</span>
-            </div>
-            <div class="fact" role="listitem">
-              <span class="fact-value"><span data-count="10">10</span></span>
-              <span class="fact-label">provider endpoints — hosted, local and custom</span>
-            </div>
-            <div class="fact" role="listitem">
-              <span class="fact-value"><span data-count="12">12</span></span>
-              <span class="fact-label">built-in themes, shared with the desktop app</span>
-            </div>
-            <div class="fact" role="listitem">
-              <span class="fact-value"><em data-count="0">0</em></span>
-              <span class="fact-label">telemetry, accounts or tracking on this site or in the app</span>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -436,7 +332,7 @@
       <!-- ============================================================ FEATURES -->
       <section class="section" id="features" aria-labelledby="features-title">
         <div class="wrap">
-          <div class="section-head reveal">
+          <div class="section-head section-head--center reveal">
             <h2 id="features-title">How it stays right, reliable and grounded.</h2>
             <p>
               Every part of true-code exists because something went wrong in a normal agent loop: the bill
@@ -1228,30 +1124,6 @@ restored src/routes/login.rs
               </details>
             </div>
 
-            <div class="security-foot">
-              <div class="security-links">
-                <a class="security-link" href="https://github.com/philppplik/true-code/blob/main/SECURITY.md" rel="noopener">
-                  <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>Security policy
-                  <span>SECURITY.md</span>
-                </a>
-                <a class="security-link" href="https://github.com/philppplik/true-code/security/advisories" rel="noopener">
-                  <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>Report a vulnerability
-                  <span>private advisory</span>
-                </a>
-                <a class="security-link" href="https://github.com/philppplik/true-code/actions" rel="noopener">
-                  <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CI, CodeQL and audit runs
-                  <span>Actions</span>
-                </a>
-              </div>
-              <div class="sec-log">
-                <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
-                <p>
-                  <b>Hardening log · December 2026.</b> CodeQL cleartext-logging alert fixed: the CLI no longer prints
-                  API-key environment variable names. Main is protected by required CI checks, review and no direct
-                  pushes.
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -1422,11 +1294,11 @@ restored src/routes/login.rs
       <div class="wrap footer-inner">
         <div class="footer-cta reveal">
           <div>
-            <h2>Right. Reliable. <em>Grounded in your code.</em></h2>
+            <h2>Reliability. <em>Grounded in your code.</em></h2>
             <p>Open source, MIT licensed, no account. Install the CLI in one line or take the desktop app for your platform.</p>
           </div>
           <div class="footer-cta-actions">
-            <a class="tc-btn tc-btn--primary btn-xl" href="#install">
+            <a class="tc-btn tc-btn--primary btn-xl" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">
               <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>Download
             </a>
             <a class="tc-btn tc-btn--outline btn-xl" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">
@@ -1439,7 +1311,6 @@ restored src/routes/login.rs
         <div class="footer-brand" aria-hidden="true">
           <img class="footer-signet" src="assets/signet.svg" alt="" width="88" height="88" loading="lazy" />
           <span class="footer-brand-name">true<span>-</span>code</span>
-          <span class="footer-brand-tag">built to be right, reliable and grounded in your code.</span>
         </div>
 
         <div class="footer-grid">
