@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>true-code — an agentic coding harness that shows you what it did, and what it cost</title>
+    <title>true-code — right, reliable, grounded in your code</title>
     <meta
       name="description"
-      content="true-code is an open-source coding agent for the terminal and the desktop. It previews every diff, confirms every command, tracks cost per turn, enforces a session budget, and ends each run with proof you can check — or says plainly that it couldn't."
+      content="true-code is an open-source coding agent for the terminal and the desktop. It works from your real project files, verifies each result before calling it done, shows the cost of every turn, and checks the rules you set before a change lands."
     />
     <link rel="canonical" href="https://trc.philipp-paulik.de/" />
     <meta name="theme-color" content="#09090c" />
@@ -16,20 +16,20 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="true-code" />
     <meta property="og:url" content="https://trc.philipp-paulik.de/" />
-    <meta property="og:title" content="true-code — see what it did, and what it cost" />
+    <meta property="og:title" content="true-code — right, reliable, grounded in your code" />
     <meta
       property="og:description"
-      content="Open-source coding agent for terminal and desktop. Diff before every write, live cost per turn, a hard session budget, and proof blocks with exit codes instead of self-reported success."
+      content="Open-source coding agent for terminal and desktop. Verified results instead of self-reported success, a diff before every write, a hard session budget, and answers grounded in your files."
     />
     <meta property="og:image" content="https://trc.philipp-paulik.de/assets/truecode-header.png" />
     <meta property="og:image:width" content="1500" />
     <meta property="og:image:height" content="326" />
     <meta property="og:image:alt" content="true-code pixel wordmark banner" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="true-code — see what it did, and what it cost" />
+    <meta name="twitter:title" content="true-code — right, reliable, grounded in your code" />
     <meta
       name="twitter:description"
-      content="Open-source coding agent for terminal and desktop. Diff before every write, live cost per turn, a hard session budget, and proof blocks with exit codes."
+      content="Open-source coding agent for terminal and desktop. Verified results, a diff before every write, a hard session budget, and answers grounded in your files."
     />
     <meta name="twitter:image" content="https://trc.philipp-paulik.de/assets/truecode-header.png" />
     <script>
@@ -43,7 +43,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "true-code",
-        "description": "Open-source agentic coding harness in Rust with a TUI, headless CLI and native Tauri desktop app. Shows cost per turn, previews every diff and ends each run with proof.",
+        "description": "Open-source agentic coding harness in Rust with a TUI, headless CLI and native Tauri desktop app. Built on three promises: right, reliable and grounded in your files, with the cost of every turn in plain sight.",
         "url": "https://trc.philipp-paulik.de/",
         "codeRepository": "https://github.com/philppplik/true-code",
         "license": "https://opensource.org/licenses/MIT",
@@ -158,12 +158,12 @@
           <div class="hero-grid">
             <div class="hero-copy">
               <h1 class="hero-title reveal" id="hero-title">
-                It shows you what it did.<br /><span class="grad">And what it cost.</span>
+                Right. Reliable.<br /><span class="grad">Knowledge, not guesses.</span>
               </h1>
               <p class="hero-lead reveal" style="--d: 80ms">
-                true-code is an open-source coding agent for your terminal and your desktop. It reads
-                your actual files, previews every change before it lands, tracks every turn in
-                dollars, and ends with proof you can check — or says plainly that it couldn't.
+                true-code is an open-source coding agent for your terminal and your desktop. It works from
+                your real project files, checks every change before it calls it done, shows the cost of
+                every turn, and stays inside the rules you set.
               </p>
               <div class="hero-ctas reveal" style="--d: 160ms">
                 <a class="tc-btn tc-btn--primary btn-xl" href="#install">
@@ -298,10 +298,6 @@
 
           <!-- Install + downloads -->
           <div class="install-band reveal" id="install">
-            <div class="install-head">
-              <h2>Three ways in. Same engine underneath.</h2>
-              <p>The CLI takes one line. The desktop app takes one download. Both read the same project config, sessions and themes.</p>
-            </div>
             <div class="install-grid">
               <div class="install-col">
                 <h3><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>macOS &amp; Linux</h3>
@@ -441,7 +437,7 @@
       <section class="section" id="features" aria-labelledby="features-title">
         <div class="wrap">
           <div class="section-head reveal">
-            <h2 id="features-title">More receipts, less theatre.</h2>
+            <h2 id="features-title">How it stays right, reliable and grounded.</h2>
             <p>
               Every part of true-code exists because something went wrong in a normal agent loop: the bill
               arrived late, the diff landed unseen, the “done” was not true. Here is what it does about each.
@@ -724,16 +720,28 @@
             </div>
           </div>
 
-          <!-- 5. Bento -->
-          <div class="bento-head reveal">
-            <h3>And the parts you'll reach for next.</h3>
-            <p>
-              The harness is bigger than one loop. Providers, themes, MCP, rules, skills, hooks, undo and a
-              learning mode all live in the same config and show up in the CLI, the TUI and the desktop app.
-            </p>
-          </div>
+          <!-- 5. Bento carousel -->
+          <div class="bento-block" data-carousel>
+            <div class="bento-head reveal">
+              <div class="bento-head-copy">
+                <h3>And the parts you'll reach for next.</h3>
+                <p>
+                  The harness is bigger than one loop. Providers, themes, MCP, rules, skills, hooks, undo and a
+                  learning mode all live in the same config and show up in the CLI, the TUI and the desktop app.
+                </p>
+              </div>
+              <div class="carousel-controls" hidden>
+                <button class="carousel-btn" type="button" data-carousel-prev aria-label="Previous features">
+                  <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+                </button>
+                <span class="carousel-count" data-carousel-count aria-live="polite">1 / 10</span>
+                <button class="carousel-btn" type="button" data-carousel-next aria-label="Next features">
+                  <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+                </button>
+              </div>
+            </div>
 
-          <div class="bento">
+            <div class="bento" data-carousel-track tabindex="0" role="region" aria-label="More features. Scroll or use the arrow buttons.">
             <article class="bento-tile bento-tile--wide">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg>Ten providers, one harness.</h3>
               <p>
@@ -901,6 +909,7 @@ restored src/routes/login.rs
                 </div>
               </div>
             </article>
+            </div>
           </div>
         </div>
       </section>
@@ -913,26 +922,9 @@ restored src/routes/login.rs
               <h2 id="trust-title">Trust is designed in, not promised.</h2>
               <p>
                 You are handing an agent your repository and your API key. That deserves more than a confident
-                README line. true-code is open source, keeps secrets out of your files, and states its limits
-                where you can read them.
+                README line. true-code is open source, keeps secrets out of your files, and writes its limits
+                down in the open.
               </p>
-              <div class="repo-card">
-                <div class="repo-card-top">
-                  <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
-                  philppplik/true-code <span>public repository</span>
-                </div>
-                <div class="repo-pills">
-                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>MIT license</span>
-                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Rust 1.88+ · no unsafe</span>
-                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CI: Windows · macOS · Linux</span>
-                  <span class="repo-pill"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CodeQL · RustSec · dependency review</span>
-                </div>
-                <div class="repo-links">
-                  <a href="https://github.com/philppplik/true-code" rel="noopener">Read the source <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
-                  <a href="https://github.com/philppplik/true-code/blob/main/SECURITY.md" rel="noopener">Security policy <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
-                  <a href="https://github.com/philppplik/true-code/releases/latest" rel="noopener">Releases <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
-                </div>
-              </div>
             </div>
 
             <div class="trust-side">
@@ -999,15 +991,6 @@ restored src/routes/login.rs
                 </div>
               </div>
 
-              <div class="limits reveal" style="--d: 120ms">
-                <h3><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>What it does not do</h3>
-                <ul>
-                  <li><b>It is not version control.</b> Undo restores checkpoints from the session log; it knows nothing about edits you made by hand afterwards and restoring one will overwrite them. Commit your work.</li>
-                  <li><b>It is not a container sandbox.</b> File tools are bounded to the project root, but shell in full mode runs with your privileges.</li>
-                  <li><b><code>--yes</code> is as dangerous as it sounds.</b> It approves everything in headless runs. It still refuses a change that breaks a project rule, but nothing else asks.</li>
-                  <li><b>The desktop builds are young.</b> Not code-signed on Windows, not notarized on macOS, and there is no winget, Homebrew or Microsoft Store package yet.</li>
-                </ul>
-              </div>
             </div>
           </div>
         </div>
@@ -1439,7 +1422,7 @@ restored src/routes/login.rs
       <div class="wrap footer-inner">
         <div class="footer-cta reveal">
           <div>
-            <h2>Your next change can come <em>with a receipt.</em></h2>
+            <h2>Right. Reliable. <em>Grounded in your code.</em></h2>
             <p>Open source, MIT licensed, no account. Install the CLI in one line or take the desktop app for your platform.</p>
           </div>
           <div class="footer-cta-actions">
@@ -1456,7 +1439,7 @@ restored src/routes/login.rs
         <div class="footer-brand" aria-hidden="true">
           <img class="footer-signet" src="assets/signet.svg" alt="" width="88" height="88" loading="lazy" />
           <span class="footer-brand-name">true<span>-</span>code</span>
-          <span class="footer-brand-tag">an agentic coding harness that shows you what it did — and what it cost.</span>
+          <span class="footer-brand-tag">built to be right, reliable and grounded in your code.</span>
         </div>
 
         <div class="footer-grid">
@@ -1465,7 +1448,7 @@ restored src/routes/login.rs
             <ul>
               <li><a href="#true">Why “true”</a></li>
               <li><a href="#features">Features</a></li>
-              <li><a href="#trust">Trust and honest limits</a></li>
+              <li><a href="#trust">Trust</a></li>
               <li><a href="#compare">Comparison</a></li>
               <li><a href="#security">Security model</a></li>
               <li><a href="#faq">FAQ</a></li>
