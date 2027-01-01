@@ -89,13 +89,15 @@ desktop sidebar built around recent chats. What works today:
   and any custom OpenAI-, Anthropic- or Google-compatible endpoint. Local servers
   need no key; tool calls and prompt-cache accounting work on every one
   ([ADR 0015](docs/adr/0015-providers-themes-and-boot.md)).
-- **Themes and deep customisation.** Twelve built-in themes and a `/settings`
-  screen with four tabs — Theme, Colors, Style, Boot — that applies live: accent,
-  alternate, mint, warn, danger, text, muted, border, surface, on-accent,
-  background and logo colours, border style, ASCII glyphs, bold, italic, logo
-  style and boot timing. Custom themes load from `.truecode/themes/<name>.toml`
-  or the user config; settings are saved to your user config, never the
-  repository.
+- **Themes and deep customisation.** Thirteen built-in themes (including the
+  `brand` Mesh palette) and a `/settings` screen with six tabs — Theme, Colors,
+  Style, Boot, Chat, Spend — that applies live: accent, alternate, mint, warn,
+  danger, text, muted, border, surface, on-accent, background and logo colours,
+  border style, ASCII glyphs, bold, italic, logo style, the true-code wordmark
+  font (gradient, mono, block), boot timing, transcript detail, loader style,
+  timestamps, tool arguments, and session, daily and monthly spend limits.
+  Custom themes load from `.truecode/themes/<name>.toml` or the user config;
+  settings are saved to your user config, never the repository.
 - **A TUI with a session sidebar** — model, mode, spend, cache hit rate, context
   gauge, active theme, the model's plan and the proof verdict at a glance,
   slash-command suggestions, and an About screen with the licences.
@@ -236,9 +238,11 @@ truecode config                           # resolved config, and where it came f
 In the TUI: `Enter` sends · `Esc` aborts the running turn · `/` lists commands ·
 `Tab` completes a slash command · `PgUp`/`PgDn` scroll · `Ctrl+C` quits.
 `/undo` reverts the last change · `/compact` summarises the conversation ·
-`/handoff` writes a session summary · `/model` switches model · `/theme` switches
-theme · `/settings` opens themes, colours, style and boot · `/about` opens About ·
-`/help` lists everything.
+`/handoff` writes a session summary · `/model` picks a model with live
+suggestions · `/chats` resumes an earlier conversation · `/spent` shows spend
+totals with a 14-day sparkline · `/limit` sets session, daily and monthly spend
+caps · `/settings` opens themes, colours, style, boot, chat and spend · `/about`
+opens About · `/help` lists everything.
 
 When the agent proposes a change, a diff appears and waits:
 `y` apply · `n` skip · `a` always allow this tool · `Esc` stop the run.
@@ -433,18 +437,23 @@ custom endpoints for their live `/v1/models` list.
 
 ### Themes, logo and boot intro
 
-Twelve themes ship built in: `midnight` (default), `aurora`, `sunset`, `forest`,
-`ocean`, `candy`, `tokyo`, `nord`, `gruvbox`, `amber`, `matrix` and `mono`.
-Switch with `/theme <name>` or open `/settings` in the TUI:
+Thirteen themes ship built in: `midnight` (default), `aurora`, `sunset`,
+`forest`, `ocean`, `candy`, `tokyo`, `nord`, `gruvbox`, `amber`, `matrix`,
+`mono` and `brand` (the Mesh palette). Open `/settings` in the TUI to switch:
 
 - **Theme** — pick a built-in or custom theme, previewed live.
 - **Colors** — edit accent, accent_alt, mint, warn, danger, text, muted, border,
   surface, on_accent, logo and background as hex; `default` keeps the terminal's
   own background.
 - **Style** — border style (rounded, plain, double, thick), glyphs (unicode or
-  ASCII), bold, italic and logo style (gradient, solid, minimal).
+  ASCII), bold, italic, logo style (gradient, solid, minimal) and true-code
+  font (brand gradient, mono, block ASCII).
 - **Boot** — enable or disable the intro, pick logo or wordmark animation, set
   the duration and whether any key skips it.
+- **Chat** — transcript detail (compact, normal, expanded), loader style
+  (ascii, braille, pulse), timestamps and tool arguments.
+- **Spend** — session, daily and monthly limits in USD (`0` = unlimited) with
+  sparkline and totals.
 
 Everything applies immediately and is saved to the **user** config
 (`~/.config/true-code/config.toml` on Unix,

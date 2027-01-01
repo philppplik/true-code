@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use tc_agent::{AgentEvent, ApprovalRequest, FinishReason, PermissionMode, Proof, Question};
 use tc_config::theme::ThemeEntry;
-use tc_config::{BootConfig, Budget, ThemeConfig};
+use tc_config::{BootConfig, Budget, Limits, ThemeConfig, UiConfig};
 use tc_tools::{TodoItem, TodoStatus};
 
 use tc_core::{Cost, Price, Usage};
@@ -98,6 +98,12 @@ pub enum Submission {
     Init,
     /// List the saved sessions for this project.
     Sessions,
+    /// Show spend totals and the last days, or reset the ledger.
+    Spent(Option<String>),
+    /// Show or change the spending limits.
+    Limit(Option<String>),
+    /// Open the saved-chat picker, or load a chat by id.
+    Chats(Option<String>),
     /// Show the most recent recorded errors.
     Logs,
     /// Leave the TUI.
@@ -117,7 +123,7 @@ pub struct AboutState {
 }
 
 /// Tabs of the settings screen, in display order.
-pub const SETTINGS_TABS: [&str; 4] = ["Theme", "Colors", "Style", "Boot"];
+pub const SETTINGS_TABS: [&str; 6] = ["Theme", "Colors", "Style", "Boot", "Chat", "Spend"];
 
 /// Colour fields the Colors tab edits, in display order.
 pub const COLOR_FIELDS: [&str; 12] = [
@@ -136,7 +142,15 @@ pub const COLOR_FIELDS: [&str; 12] = [
 ];
 
 /// Style rows the Style tab edits, in display order.
-pub const STYLE_FIELDS: [&str; 5] = ["border_style", "glyphs", "bold", "italic", "logo_style"];
+pub const STYLE_FIELDS: [&str; 6] =
+    ["border_style", "glyphs", "bold", "italic", "logo_style", "font"];
+
+/// Chat rows the Chat tab edits, in display order.
+pub const CHAT_FIELDS: [&str; 5] = ["detail", "loader", "loader_style", "timestamps", "tool_args"];
+
+/// Spend rows the Spend tab edits, in display order.
+pub const SPEND_FIELDS: [&str; 4] =
+    ["session_limit", "daily_limit", "monthly_limit", "warn_percent"];
 
 /// Boot rows the Boot tab edits, in display order.
 pub const BOOT_FIELDS: [&str; 4] = ["enabled", "animation", "duration", "skip_on_key"];
@@ -151,14 +165,23 @@ pub struct SettingsState {
     pub tab: usize,
     /// Selected row inside the active tab.
     pub selected: usize,
-    /// Colour being typed, when the Colors tab is in edit mode.
+    /// Text being typed while a row is in edit mode (colour, spend field).
     pub editing: Option<String>,
+    /// True right after a numeric editor opens: the first typed character
+    /// replaces the prefilled value instead of appending to it.
+    pub edit_replace: bool,
     /// Every selectable theme, loaded when the screen opens.
     pub themes: Vec<ThemeEntry>,
     /// Working copy of the theme, previewed live.
     pub draft: ThemeConfig,
     /// Working copy of the boot settings.
     pub boot: BootConfig,
+    /// Working copy of the chat-window settings.
+    pub ui: UiConfig,
+    /// Working copy of the session budget.
+    pub budget: Budget,
+    /// Working copy of the daily and monthly limits.
+    pub limits: Limits,
     /// Set when a committed change should be written to the user config.
     pub persist: bool,
     /// Number of rows in the active tab.
@@ -175,9 +198,46 @@ impl SettingsState {
             0 => self.themes.len().max(1),
             1 => COLOR_FIELDS.len(),
             2 => STYLE_FIELDS.len(),
-            _ => BOOT_FIELDS.len(),
+            3 => BOOT_FIELDS.len(),
+            4 => CHAT_FIELDS.len(),
+            _ => SPEND_FIELDS.len(),
         }
     }
+}
+
+/// Values committed by the settings screen, ready to be written to the user config.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsPersist {
+    /// Theme configuration with colour and style edits.
+    pub theme: ThemeConfig,
+    /// Boot intro configuration.
+    pub boot: BootConfig,
+    /// Chat-window configuration.
+    pub ui: UiConfig,
+    /// Session budget with limit edits.
+    pub budget: Budget,
+    /// Daily and monthly limits with edits.
+    pub limits: Limits,
+}
+
+/// State of the saved-chat picker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatPickerState {
+    /// Chats found on disk, newest first.
+    pub chats: Vec<crate::chats::ChatSummary>,
+    /// Highlighted row.
+    pub selected: usize,
+}
+
+/// State of the `/model` picker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelPickerState {
+    /// Provider the choices belong to.
+    pub provider: String,
+    /// Model choices, already filtered.
+    pub choices: Vec<crate::models::ModelChoice>,
+    /// Highlighted row.
+    pub selected: usize,
 }
 
 /// What the app is currently doing.
@@ -196,6 +256,8 @@ pub enum Status {
 pub struct App {
     /// Visible conversation.
     pub entries: Vec<Entry>,
+    /// Local `HH:MM` timestamp for each entry, parallel to [`Self::entries`].
+    pub entry_times: Vec<String>,
     /// Current input line.
     pub input: String,
     /// Cursor position within [`Self::input`], as a byte index.
@@ -210,6 +272,18 @@ pub struct App {
     history_draft: String,
     /// Reasoning / effort level shown in the status bar and sent to the agent.
     pub effort: tc_config::Effort,
+    /// Chat-window preferences (detail level, loader, timestamps).
+    pub ui: UiConfig,
+    /// Daily and monthly spending limits.
+    pub limits: Limits,
+    /// Provider id of the active model, for `/model` suggestions.
+    pub provider: String,
+    /// Frame counter for animations; advances on every frame tick.
+    pub tick: u64,
+    /// The saved-chat picker, when it is open.
+    pub chats: Option<ChatPickerState>,
+    /// The model picker, when it is open.
+    pub model_picker: Option<ModelPickerState>,
     /// What the app is doing right now.
     pub status: Status,
     /// Model identifier shown in the status bar.
@@ -271,6 +345,7 @@ impl App {
             pending: None,
             question: None,
             entries: Vec::new(),
+            entry_times: Vec::new(),
             input: String::new(),
             cursor: 0,
             selection: None,
@@ -278,6 +353,12 @@ impl App {
             history_index: None,
             history_draft: String::new(),
             effort: tc_config::Effort::Off,
+            ui: UiConfig::default(),
+            limits: Limits::default(),
+            provider: String::new(),
+            tick: 0,
+            chats: None,
+            model_picker: None,
             status: Status::Idle,
             model,
             context_window,
@@ -309,7 +390,7 @@ impl App {
             AgentEvent::Text { text } => self.append_assistant_text(&text),
 
             AgentEvent::ToolStarted { tool, summary } => {
-                self.entries.push(Entry::Tool { tool, summary, state: ToolState::Running });
+                self.push_entry(Entry::Tool { tool, summary, state: ToolState::Running });
             }
 
             AgentEvent::ToolFinished { tool, is_error } => {
@@ -319,7 +400,7 @@ impl App {
             AgentEvent::ToolDeclined { tool, summary } => {
                 // Recorded in the transcript, not just dismissed: what you refused
                 // is part of the session's history.
-                self.entries.push(Entry::Tool {
+                self.push_entry(Entry::Tool {
                     tool,
                     summary: format!("declined — {summary}"),
                     state: ToolState::Failed,
@@ -331,7 +412,7 @@ impl App {
                 self.cost = self.cost.add(cost);
             }
 
-            AgentEvent::Proven { proof } => self.entries.push(Entry::Proof(proof)),
+            AgentEvent::Proven { proof } => self.push_entry(Entry::Proof(proof)),
 
             AgentEvent::Plan { todos } => self.plan = todos,
 
@@ -352,7 +433,7 @@ impl App {
     fn append_assistant_text(&mut self, text: &str) {
         match self.entries.last_mut() {
             Some(Entry::Assistant(existing)) => existing.push_str(text),
-            _ => self.entries.push(Entry::Assistant(text.to_owned())),
+            _ => self.push_entry(Entry::Assistant(text.to_owned())),
         }
     }
 
@@ -435,11 +516,16 @@ impl App {
     /// Returns `None` when there is nothing to do — blank input, or a turn already
     /// in flight.
     pub fn submit(&mut self) -> Option<Submission> {
-        if self.status != Status::Idle {
-            return None;
-        }
         let typed = self.input.trim().to_owned();
         if typed.is_empty() {
+            return None;
+        }
+        // A turn in flight blocks everything. An exhausted budget blocks model
+        // turns, but local slash commands still work — `/limit` and `/spent`
+        // are how you get unstuck.
+        if self.status == Status::Working
+            || (self.status == Status::BudgetExhausted && !typed.starts_with('/'))
+        {
             return None;
         }
 
@@ -471,6 +557,9 @@ impl App {
             "/export" => Some(Submission::Export),
             "/init" => Some(Submission::Init),
             "/sessions" => Some(Submission::Sessions),
+            "/spent" => Some(Submission::Spent(None)),
+            "/limit" => Some(Submission::Limit(None)),
+            "/chats" => Some(Submission::Chats(None)),
             "/logs" => Some(Submission::Logs),
             "/quit" | "/exit" => Some(Submission::Quit),
             other if other.starts_with("/effort ") => {
@@ -488,6 +577,15 @@ impl App {
             other if other.starts_with("/theme ") => {
                 Some(Submission::Theme(Some(other["/theme ".len()..].trim().to_owned())))
             }
+            other if other.starts_with("/spent ") => {
+                Some(Submission::Spent(Some(other["/spent ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/limit ") => {
+                Some(Submission::Limit(Some(other["/limit ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/chats ") => {
+                Some(Submission::Chats(Some(other["/chats ".len()..].trim().to_owned())))
+            }
             // A user command expands to a prompt. The transcript keeps what was
             // typed, not the expansion: the short form is what they will look
             // for when scrolling back.
@@ -496,7 +594,7 @@ impl App {
                     other[1..].split_once(char::is_whitespace).unwrap_or((&other[1..], ""));
                 if let Some(command) = self.commands.iter().find(|command| command.name == word) {
                     let expanded = command.expand(arguments);
-                    self.entries.push(Entry::User(typed.clone()));
+                    self.push_entry(Entry::User(typed.clone()));
                     Some(Submission::Prompt(expanded))
                 } else {
                     // An unrecognised slash command is answered locally rather
@@ -507,7 +605,7 @@ impl App {
                 }
             }
             _ => {
-                self.entries.push(Entry::User(typed.clone()));
+                self.push_entry(Entry::User(typed.clone()));
                 Some(Submission::Prompt(typed))
             }
         }
@@ -563,7 +661,7 @@ impl App {
         }
     }
 
-    /// Opens the settings screen with the current theme and boot settings.
+    /// Opens the settings screen with the current theme, boot, chat and spend settings.
     pub fn open_settings(&mut self) {
         let themes = tc_config::theme::list_themes(&self.cwd);
         let selected =
@@ -572,13 +670,95 @@ impl App {
             tab: 0,
             selected: themes.get(selected).map_or(0, |_| selected),
             editing: None,
+            edit_replace: false,
             themes,
             draft: self.theme_config.clone(),
             boot: self.boot_config.clone(),
+            ui: self.ui.clone(),
+            budget: self.budget,
+            limits: self.limits,
             persist: false,
             scroll: 0,
             cwd: self.cwd.clone(),
         });
+    }
+
+    /// Advances the animation tick. Called once per rendered frame.
+    pub fn tick_frame(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
+    }
+
+    /// Opens the saved-chat picker.
+    pub fn open_chat_picker(&mut self, chats: Vec<crate::chats::ChatSummary>) {
+        self.chats = Some(ChatPickerState { chats, selected: 0 });
+    }
+
+    /// Closes the saved-chat picker.
+    pub fn close_chat_picker(&mut self) {
+        self.chats = None;
+    }
+
+    /// Moves the chat picker selection by `delta`, clamping at both ends.
+    pub fn chat_picker_move(&mut self, delta: isize) {
+        if let Some(state) = &mut self.chats {
+            let count = state.chats.len();
+            if count == 0 {
+                return;
+            }
+            let current = isize::try_from(state.selected).unwrap_or(0);
+            let max = isize::try_from(count - 1).unwrap_or(0);
+            state.selected = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+        }
+    }
+
+    /// The highlighted chat in the picker, if any.
+    #[must_use]
+    pub fn selected_chat(&self) -> Option<&crate::chats::ChatSummary> {
+        let state = self.chats.as_ref()?;
+        state.chats.get(state.selected)
+    }
+
+    /// Opens the `/model` picker with the given choices.
+    pub fn open_model_picker(
+        &mut self,
+        provider: String,
+        choices: Vec<crate::models::ModelChoice>,
+    ) {
+        self.model_picker = Some(ModelPickerState { provider, choices, selected: 0 });
+    }
+
+    /// Closes the `/model` picker.
+    pub fn close_model_picker(&mut self) {
+        self.model_picker = None;
+    }
+
+    /// Moves the model picker selection by `delta`, clamping at both ends.
+    pub fn model_picker_move(&mut self, delta: isize) {
+        if let Some(state) = &mut self.model_picker {
+            let count = state.choices.len();
+            if count == 0 {
+                return;
+            }
+            let current = isize::try_from(state.selected).unwrap_or(0);
+            let max = isize::try_from(count - 1).unwrap_or(0);
+            state.selected = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+        }
+    }
+
+    /// The highlighted model in the picker, if any.
+    #[must_use]
+    pub fn selected_model(&self) -> Option<&crate::models::ModelChoice> {
+        let state = self.model_picker.as_ref()?;
+        state.choices.get(state.selected)
+    }
+
+    /// Cycles the transcript detail level and returns the new one.
+    pub fn cycle_detail(&mut self) -> &str {
+        let levels = tc_config::TRANSCRIPT_DETAILS;
+        let index = levels.iter().position(|level| *level == self.ui.detail()).unwrap_or(1);
+        let next = levels[(index + 1) % levels.len()];
+        next.clone_into(&mut self.ui.transcript_detail);
+        self.ui.detail()
     }
 
     /// Closes the settings screen.
@@ -678,6 +858,7 @@ impl App {
             1 => {
                 let field = COLOR_FIELDS[state.selected.min(COLOR_FIELDS.len() - 1)];
                 if let Some(buffer) = state.editing.take() {
+                    state.edit_replace = false;
                     let trimmed = buffer.trim().to_ascii_lowercase();
                     if field == "background"
                         && matches!(trimmed.as_str(), "default" | "none" | "transparent")
@@ -702,8 +883,30 @@ impl App {
                 state.persist = true;
                 true
             }
-            _ => {
+            3 => {
                 cycle_boot(&mut state.boot, state.selected);
+                state.persist = true;
+                false
+            }
+            4 => {
+                if let Some(buffer) = state.editing.take() {
+                    state.edit_replace = false;
+                    commit_chat_field(&mut state.ui, state.selected, &buffer);
+                } else {
+                    cycle_chat(&mut state.ui, state.selected);
+                }
+                state.persist = true;
+                false
+            }
+            _ => {
+                let field = SPEND_FIELDS[state.selected.min(SPEND_FIELDS.len() - 1)];
+                if let Some(buffer) = state.editing.take() {
+                    state.edit_replace = false;
+                    commit_spend_field(state, field, &buffer);
+                } else {
+                    state.editing = Some(current_spend_field(state, field));
+                    state.edit_replace = true;
+                }
                 state.persist = true;
                 false
             }
@@ -715,6 +918,10 @@ impl App {
         if let Some(state) = &mut self.settings
             && let Some(buffer) = &mut state.editing
         {
+            if state.edit_replace {
+                buffer.clear();
+                state.edit_replace = false;
+            }
             buffer.push(ch);
         }
     }
@@ -724,6 +931,7 @@ impl App {
         if let Some(state) = &mut self.settings
             && let Some(buffer) = &mut state.editing
         {
+            state.edit_replace = false;
             buffer.pop();
         }
     }
@@ -735,6 +943,7 @@ impl App {
         if let Some(state) = &mut self.settings
             && state.editing.take().is_some()
         {
+            state.edit_replace = false;
             return true;
         }
         self.settings = None;
@@ -759,13 +968,22 @@ impl App {
 
     /// Copies committed settings into the app's config and reports whether they
     /// should be written to disk.
-    pub fn take_settings_persist(&mut self) -> Option<(ThemeConfig, BootConfig)> {
+    pub fn take_settings_persist(&mut self) -> Option<SettingsPersist> {
         let state = self.settings.as_mut()?;
         self.theme_config = state.draft.clone();
         self.boot_config = state.boot.clone();
+        self.ui = state.ui.clone();
+        self.budget = state.budget;
+        self.limits = state.limits;
         if state.persist {
             state.persist = false;
-            Some((self.theme_config.clone(), self.boot_config.clone()))
+            Some(SettingsPersist {
+                theme: self.theme_config.clone(),
+                boot: self.boot_config.clone(),
+                ui: self.ui.clone(),
+                budget: self.budget,
+                limits: self.limits,
+            })
         } else {
             None
         }
@@ -791,28 +1009,73 @@ impl App {
     ///
     /// Returns name and one-line description pairs. Empty unless the input is a
     /// command being typed — a suggestion list over a normal prompt is noise.
+    /// After `/model `, `/effort ` and `/limit ` the list becomes context-aware:
+    /// real model ids from the catalogue and the cached OpenRouter list, effort
+    /// levels, or limit subcommands.
     #[must_use]
     pub fn completions(&self) -> Vec<(String, String)> {
         let typed = self.input.trim_start();
         let Some(body) = typed.strip_prefix('/') else {
             return Vec::new();
         };
+
+        if let Some(rest) = body.strip_prefix("model ") {
+            return crate::models::choices(&self.provider, rest)
+                .into_iter()
+                .take(8)
+                .map(|choice| {
+                    let description = format!(
+                        "{} · {} · {} · {}",
+                        choice.role_tag(),
+                        choice.modalities(),
+                        choice.context_label(),
+                        choice.price_label()
+                    );
+                    (format!("/model {}", choice.id), description)
+                })
+                .collect();
+        }
+        if let Some(rest) = body.strip_prefix("effort ") {
+            let needle = rest.trim().to_ascii_lowercase();
+            return tc_config::Effort::ALL
+                .iter()
+                .filter(|level| level.label().starts_with(&needle))
+                .map(|level| (format!("/effort {}", level.label()), effort_hint(*level).to_owned()))
+                .collect();
+        }
+        if let Some(rest) = body.strip_prefix("limit ") {
+            let needle = rest.trim().to_ascii_lowercase();
+            let subs: &[(&str, &str)] = &[
+                ("session", "hard stop for this session in USD"),
+                ("daily", "hard stop for one UTC day across sessions"),
+                ("monthly", "hard stop for the calendar month"),
+                ("warn", "warning threshold as a percent of the session limit"),
+                ("off", "remove all spending limits"),
+            ];
+            return subs
+                .iter()
+                .filter(|(name, _)| name.starts_with(&needle))
+                .map(|(name, description)| (format!("/limit {name}"), (*description).to_owned()))
+                .collect();
+        }
         if body.contains(char::is_whitespace) {
             return Vec::new();
         }
         let needle = body.to_lowercase();
         // The eight everyday commands come first: the popup shows eight rows, so
-        // a bare `/` must not push `/settings` or `/theme` below the fold.
+        // a bare `/` must push the most-used commands to the top.
         let builtin: &[(&str, &str)] = &[
+            ("/model", "pick a model; /model <id> switches"),
+            ("/chats", "find and resume an earlier conversation"),
+            ("/spent", "spend totals, last 14 days and cost by model"),
+            ("/limit", "show or set session, daily and monthly spend limits"),
+            ("/settings", "themes, colours, fonts, chat and spend settings"),
+            ("/effort", "reasoning effort: off, low, medium, high or ultra"),
+            ("/about", "about true-code, the developer and licenses"),
+            ("/help", "list every command"),
             ("/undo", "revert the last change true-code made"),
             ("/compact", "summarise the conversation to free context"),
             ("/handoff", "write a session summary to a file"),
-            ("/model", "show the model; /model <id> switches"),
-            ("/about", "about true-code, the developer and licenses"),
-            ("/settings", "themes, colours, style and the boot intro"),
-            ("/theme", "show the theme; /theme <name> switches"),
-            ("/help", "list every command"),
-            ("/effort", "show reasoning effort; /effort <off|low|medium|high|ultra>"),
             ("/new", "start a fresh conversation in this window"),
             ("/clear", "empty the visible transcript"),
             ("/status", "model, mode, effort, context and cost at a glance"),
@@ -856,9 +1119,15 @@ impl App {
         self.question = None;
     }
 
+    /// Appends an entry and stamps it with the current local time.
+    fn push_entry(&mut self, entry: Entry) {
+        self.entries.push(entry);
+        self.entry_times.push(chrono::Local::now().format("%H:%M").to_string());
+    }
+
     /// Records a local message in the transcript.
     pub fn note(&mut self, text: impl Into<String>) {
-        self.entries.push(Entry::Assistant(text.into()));
+        self.push_entry(Entry::Assistant(text.into()));
         self.scroll = 0;
     }
 
@@ -888,8 +1157,11 @@ This project's commands:
   /undo      revert the last change true-code made
   /compact   summarise the conversation to free up context
   /handoff   write a summary of this session to a file
-  /model     show the current model; /model <id> switches, keeping the conversation
-  /effort    show reasoning effort; /effort <off|low|medium|high|ultra> changes and saves it
+  /model     pick a model from suggestions; /model <id> switches, keeping the conversation
+  /effort    reasoning effort: off, low, medium, high or ultra
+  /chats     find and resume an earlier conversation
+  /spent     spend totals, last 14 days and cost by model
+  /limit     show or set session, daily and monthly spend limits
   /new       start a fresh conversation in this window
   /clear     empty the visible transcript
   /status    model, mode, effort, context and cost at a glance
@@ -898,12 +1170,11 @@ This project's commands:
   /sessions  list saved sessions for this project
   /logs      show the most recent recorded errors
   /about     about true-code, the developer, licenses and updates
-  /settings  themes, colours, typography and the boot intro
-  /theme     show the theme; /theme <name> switches
+  /settings  themes, colours, fonts, chat and spend settings
   /quit      leave true-code
   /help      this list
 
-         Keys: Enter send · Esc abort the running turn · Ctrl+C quit.
+         Keys: Enter send · Esc abort the running turn · Ctrl+C quit · Ctrl+T detail level.
          Edit: ←/→ move · Ctrl+←/→ by word · Shift+←/→ select · Home/End line ends
                Ctrl+A select all · Ctrl+K/U cut to end/start · Ctrl+W delete word · Delete
          History: ↑/↓ recall earlier prompts.
@@ -1165,6 +1436,7 @@ This project's commands:
     /// Empties the visible transcript. The session log keeps everything.
     pub fn clear_transcript(&mut self) {
         self.entries.clear();
+        self.entry_times.clear();
         self.scroll = 0;
     }
 
@@ -1250,7 +1522,94 @@ fn cycle_style(theme: &mut ThemeConfig, selected: usize) {
         "logo_style" => {
             theme.logo_style = next(&theme.logo_style, &tc_config::theme::LOGO_STYLES);
         }
+        "font" => {
+            theme.font = next(&theme.font, &tc_config::theme::FONT_STYLES);
+        }
         _ => {}
+    }
+}
+
+/// Advances one row of the Chat tab to its next value.
+fn cycle_chat(ui: &mut UiConfig, selected: usize) {
+    let next = |current: &str, options: &[&str]| -> String {
+        let index = options.iter().position(|option| *option == current).unwrap_or(0);
+        options[(index + 1) % options.len()].to_owned()
+    };
+    match CHAT_FIELDS[selected.min(CHAT_FIELDS.len() - 1)] {
+        "detail" => {
+            ui.transcript_detail = next(ui.detail(), &tc_config::TRANSCRIPT_DETAILS);
+        }
+        "loader" => ui.loader = !ui.loader,
+        "loader_style" => {
+            ui.loader_style = next(ui.loader(), &tc_config::LOADER_STYLES);
+        }
+        "timestamps" => ui.timestamps = !ui.timestamps,
+        "tool_args" => ui.tool_args = !ui.tool_args,
+        _ => {}
+    }
+}
+
+/// Applies a typed value to a Chat tab row, when the field accepts text.
+fn commit_chat_field(ui: &mut UiConfig, selected: usize, buffer: &str) {
+    let value = buffer.trim();
+    match CHAT_FIELDS[selected.min(CHAT_FIELDS.len() - 1)] {
+        "detail" if tc_config::TRANSCRIPT_DETAILS.contains(&value) => {
+            value.clone_into(&mut ui.transcript_detail);
+        }
+        "loader_style" if tc_config::LOADER_STYLES.contains(&value) => {
+            value.clone_into(&mut ui.loader_style);
+        }
+        _ => {}
+    }
+}
+
+/// Current value of one Spend tab row, for the editor.
+fn current_spend_field(state: &SettingsState, field: &str) -> String {
+    match field {
+        "session_limit" => format!("{:.2}", state.budget.session_limit_usd),
+        "daily_limit" => format!("{:.2}", state.limits.daily_limit_usd),
+        "monthly_limit" => format!("{:.2}", state.limits.monthly_limit_usd),
+        "warn_percent" => state.budget.warn_at_percent.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Applies a typed value to a Spend tab row.
+fn commit_spend_field(state: &mut SettingsState, field: &str, buffer: &str) {
+    let value = buffer.trim();
+    match field {
+        "session_limit" => {
+            if let Ok(usd) = value.parse::<f64>() {
+                state.budget.session_limit_usd = usd.clamp(0.0, 1_000_000.0);
+            }
+        }
+        "daily_limit" => {
+            if let Ok(usd) = value.parse::<f64>() {
+                state.limits.daily_limit_usd = usd.clamp(0.0, 1_000_000.0);
+            }
+        }
+        "monthly_limit" => {
+            if let Ok(usd) = value.parse::<f64>() {
+                state.limits.monthly_limit_usd = usd.clamp(0.0, 1_000_000.0);
+            }
+        }
+        "warn_percent" => {
+            if let Ok(percent) = value.parse::<u8>() {
+                state.budget.warn_at_percent = percent.min(100);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// One-line hint for an effort level, used in completions.
+const fn effort_hint(level: tc_config::Effort) -> &'static str {
+    match level {
+        tc_config::Effort::Off => "no reasoning parameter is sent",
+        tc_config::Effort::Low => "quick check before answering",
+        tc_config::Effort::Medium => "balanced reasoning",
+        tc_config::Effort::High => "hard problems and plan-heavy work",
+        tc_config::Effort::Ultra => "deepest setting, with gradient and effects",
     }
 }
 
@@ -1687,7 +2046,7 @@ mod tests {
         // Enter commits the previewed theme and asks to persist it.
         assert!(app.settings_activate());
         let persisted = app.take_settings_persist().expect("persist requested");
-        assert_eq!(persisted.0.name, second);
+        assert_eq!(persisted.theme.name, second);
         assert_eq!(app.theme_config.name, second);
     }
 
@@ -1735,10 +2094,93 @@ mod tests {
     }
 
     #[test]
-    fn the_help_text_lists_settings_and_theme() {
-        for command in ["/settings", "/theme"] {
+    fn the_help_text_lists_the_core_commands_without_the_theme_command() {
+        for command in ["/settings", "/spent", "/limit", "/chats", "/model", "/effort"] {
             assert!(App::help_text().contains(command), "`{command}` is undocumented");
         }
+        assert!(!App::help_text().contains("/theme"), "/theme must not be advertised");
+    }
+
+    #[test]
+    fn chat_and_spend_settings_cycle_and_persist() {
+        let mut app = test_app();
+        app.open_settings();
+        app.settings_tab(4); // Chat
+        app.settings_activate();
+        assert!(app.take_settings_persist().is_some());
+        assert_ne!(app.ui.transcript_detail, "normal");
+
+        app.open_settings();
+        app.settings_tab(5); // Spend
+        let before = app.budget.session_limit_usd;
+        app.settings_activate();
+        let state = app.settings.as_mut().expect("open");
+        state.editing = Some("2.50".to_owned());
+        app.settings_activate();
+        assert!(app.take_settings_persist().is_some());
+        assert!((app.budget.session_limit_usd - 2.5).abs() < 1e-9);
+        assert!((before - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn model_completions_suggest_catalogue_ids_and_tab_completes() {
+        let mut app = test_app();
+        app.provider = "openrouter".to_owned();
+        app.input = "/model auto".to_owned();
+        let found = app.completions();
+        assert!(!found.is_empty());
+        assert!(found.iter().any(|(name, _)| name.contains("openrouter/auto")));
+        app.cursor = app.input.len();
+        assert!(app.complete_slash());
+        assert!(app.input.starts_with("/model "));
+    }
+
+    #[test]
+    fn effort_and_limit_commands_suggest_their_arguments() {
+        let mut app = test_app();
+        app.input = "/effort ul".to_owned();
+        assert_eq!(app.completions()[0].0, "/effort ultra");
+        app.input = "/limit d".to_owned();
+        assert_eq!(app.completions()[0].0, "/limit daily");
+    }
+
+    #[test]
+    fn the_spend_editor_replaces_the_prefilled_value_on_first_key() {
+        let mut app = test_app();
+        app.open_settings();
+        app.settings_tab(5);
+        app.settings_activate();
+        assert!(app.settings.as_ref().expect("open").edit_replace);
+        app.settings_edit_char('2');
+        assert_eq!(app.settings.as_ref().expect("open").editing.as_deref(), Some("2"));
+        app.settings_edit_char('.');
+        app.settings_edit_char('5');
+        app.settings_activate();
+        assert!(app.take_settings_persist().is_some());
+        assert!((app.budget.session_limit_usd - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_exhausted_budget_still_accepts_local_commands() {
+        let mut app = test_app();
+        app.status = Status::BudgetExhausted;
+        app.input = "another prompt".to_owned();
+        assert!(app.submit().is_none());
+        app.input = "/limit off".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Limit(Some("off".to_owned()))));
+    }
+
+    #[test]
+    fn new_spend_and_chat_commands_are_recognised() {
+        let mut app = test_app();
+        app.input = "/spent".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Spent(None)));
+        app.input = "/limit daily 10".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Limit(Some("daily 10".to_owned()))));
+        app.input = "/chats".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Chats(None)));
+        app.input = "/chats abc".to_owned();
+        assert_eq!(app.submit(), Some(Submission::Chats(Some("abc".to_owned()))));
     }
 
     #[test]

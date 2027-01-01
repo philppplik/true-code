@@ -25,6 +25,26 @@ pub const BORDER_STYLES: [&str; 4] = ["rounded", "plain", "double", "thick"];
 pub const GLYPH_SETS: [&str; 2] = ["unicode", "ascii"];
 /// Logo mark styles the TUI knows.
 pub const LOGO_STYLES: [&str; 3] = ["gradient", "solid", "minimal"];
+/// Brand heading fonts the TUI knows: gradient brand lettering, plain mono, or
+/// ASCII block letters for `true-code`.
+pub const FONT_STYLES: [&str; 3] = ["brand", "mono", "block"];
+
+/// Mesh gradient colours sampled from the true-code logo, shared with the site.
+pub const MESH_AMBER: &str = "#ffd166";
+/// Mesh jade — the main brand accent.
+pub const MESH_JADE: &str = "#05d6a1";
+/// Mesh azure — the cool end of the brand gradient.
+pub const MESH_AZURE: &str = "#128ab3";
+/// Mesh coral — the hot end of the ultra gradient.
+pub const MESH_CORAL: &str = "#ff6b6b";
+/// Mesh violet, used by the desktop and site mesh.
+pub const MESH_VIOLET: &str = "#b34d99";
+/// Mesh teal, used by the desktop and site mesh.
+pub const MESH_TEAL: &str = "#59a6a6";
+/// Brand gradient stops: amber -> jade -> azure.
+pub const BRAND_GRADIENT: [&str; 3] = [MESH_AMBER, MESH_JADE, MESH_AZURE];
+/// Higher-energy gradient used for ultra effort: coral -> amber -> jade -> azure.
+pub const ULTRA_GRADIENT: [&str; 4] = [MESH_CORAL, MESH_AMBER, MESH_JADE, MESH_AZURE];
 
 /// An sRGB colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -307,6 +327,22 @@ pub static BUILTIN_THEMES: &[BuiltinTheme] = &[
         logo: "#f4f4f5",
         background: None,
     },
+    BuiltinTheme {
+        name: "brand",
+        description: "Mesh gradient: amber, jade and azure on ink",
+        accent: "#05d6a1",
+        accent_alt: "#128ab3",
+        mint: "#05d6a1",
+        warn: "#ffd166",
+        danger: "#ff6b6b",
+        text: "#edf3f1",
+        muted: "#7f9299",
+        border: "#26383d",
+        surface: "#10191d",
+        on_accent: "#04110f",
+        logo: "#ffd166",
+        background: Some("#080c0e"),
+    },
 ];
 
 /// Looks up a built-in theme by name.
@@ -361,6 +397,8 @@ pub struct ThemeConfig {
     pub italic: bool,
     /// `gradient`, `solid` or `minimal`.
     pub logo_style: String,
+    /// Brand heading font: `brand` (gradient), `mono` (plain) or `block` (ASCII block letters).
+    pub font: String,
 }
 
 impl Default for ThemeConfig {
@@ -385,6 +423,7 @@ impl Default for ThemeConfig {
             bold: true,
             italic: false,
             logo_style: "gradient".to_owned(),
+            font: "brand".to_owned(),
         }
     }
 }
@@ -469,6 +508,11 @@ impl ThemeConfig {
             } else {
                 base.logo_style
             },
+            font: if self.font != defaults.font && FONT_STYLES.contains(&self.font.as_str()) {
+                self.font.clone()
+            } else {
+                base.font
+            },
         }
     }
 
@@ -547,6 +591,8 @@ pub struct ResolvedTheme {
     pub italic: bool,
     /// Logo mark style.
     pub logo_style: String,
+    /// Brand heading font: `brand`, `mono` or `block`.
+    pub font: String,
 }
 
 impl ResolvedTheme {
@@ -573,6 +619,7 @@ impl ResolvedTheme {
             bold: true,
             italic: false,
             logo_style: "gradient".to_owned(),
+            font: "brand".to_owned(),
         }
     }
 }

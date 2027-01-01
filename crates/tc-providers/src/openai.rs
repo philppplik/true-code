@@ -54,7 +54,7 @@ impl Provider for OpenAi {
 
     async fn stream(&self, request: Request) -> Result<DeltaStream, ProviderError> {
         let provider = self.info.vendor.id;
-        let body = build_body(&self.info.api_model, &request, self.info.vendor.id == "openai");
+        let body = build_body(&self.info, &request);
 
         let mut http_request =
             self.http.post(endpoint(&self.info.base_url, "/chat/completions")).json(&body);
@@ -62,6 +62,13 @@ impl Provider for OpenAi {
         // an empty `Authorization: Bearer ` header is rejected by several of them.
         if !self.api_key.trim().is_empty() {
             http_request = http_request.bearer_auth(&self.api_key);
+        }
+        // OpenRouter attributes traffic by these headers and uses them in its
+        // dashboard and rankings. They carry no user data.
+        if self.info.vendor.id == "openrouter" {
+            http_request = http_request
+                .header("HTTP-Referer", "https://github.com/philppplik/true-code")
+                .header("X-Title", "true-code");
         }
         let response = http_request
             .send()
@@ -117,11 +124,7 @@ fn endpoint(base: &str, path: &str) -> String {
 /// `max_completion_tokens` is OpenAI's current field; most compatible servers
 /// still expect `max_tokens` and reject the newer spelling, so the field is
 /// chosen by vendor.
-fn build_body(
-    api_model: &str,
-    request: &Request,
-    max_completion_tokens: bool,
-) -> serde_json::Value {
+fn build_body(info: &ModelInfo, request: &Request) -> serde_json::Value {
     let mut messages: Vec<serde_json::Value> = Vec::with_capacity(request.messages.len() + 1);
 
     if let Some(system) = &request.system {
@@ -132,19 +135,39 @@ fn build_body(
     }
 
     let mut body = serde_json::json!({
-        "model": api_model,
+        "model": info.api_model,
         "stream": true,
         // Without this, no usage is streamed and the cost display reads zero.
         "stream_options": { "include_usage": true },
         "messages": messages,
     });
-    let token_field = if max_completion_tokens { "max_completion_tokens" } else { "max_tokens" };
+    let token_field =
+        if info.vendor.id == "openai" { "max_completion_tokens" } else { "max_tokens" };
     body[token_field] = serde_json::json!(request.max_tokens);
 
     // Only OpenAI itself is sent `reasoning_effort`: compatible servers reject
     // fields they do not know, and a broken request is worse than a default.
-    if max_completion_tokens && let Some(level) = request.effort.openai_level() {
+    if info.vendor.id == "openai"
+        && let Some(level) = request.effort.openai_level()
+    {
         body["reasoning_effort"] = serde_json::json!(level);
+    }
+
+    // OpenRouter takes a structured `reasoning` object instead. Ultra raises the
+    // ceiling as well as the effort level, which is what makes it visibly deeper.
+    if info.vendor.id == "openrouter"
+        && let Some(level) = request.effort.openai_level()
+    {
+        let mut reasoning = serde_json::json!({ "effort": level });
+        if request.effort == tc_config::Effort::Ultra {
+            reasoning["max_tokens"] = serde_json::json!(request.effort.thinking_budget());
+        }
+        body["reasoning"] = reasoning;
+    }
+
+    // Image, video and audio models need the requested modalities spelled out.
+    if let Some(modalities) = info.request_modalities() {
+        body["modalities"] = serde_json::json!(modalities);
     }
 
     if !request.tools.is_empty() {
@@ -394,6 +417,11 @@ mod tests {
     use crate::ToolSchema;
     use tc_core::{Message, ToolResult};
 
+    fn info(vendor_id: &str, model: &str) -> ModelInfo {
+        let vendor = tc_config::vendor(vendor_id).expect("known vendor");
+        tc_config::catalog::lookup_for(vendor, model).expect("known model")
+    }
+
     #[test]
     fn the_first_chunk_announces_the_model_once() {
         let mut state = StreamState::default();
@@ -539,15 +567,15 @@ mod tests {
     #[test]
     fn usage_streaming_is_requested_explicitly() {
         let request = Request::new(None, vec![Message::user("hi")]);
-        let body = build_body("gpt-4.1-mini", &request, true);
+        let body = build_body(&info("openai", "gpt-4.1-mini"), &request);
         assert_eq!(body["stream_options"]["include_usage"], true);
     }
 
     #[test]
     fn compatible_servers_get_the_older_token_limit_field() {
         let request = Request::new(None, vec![Message::user("hi")]);
-        let openai = build_body("gpt-4.1-mini", &request, true);
-        let ollama = build_body("llama3.2", &request, false);
+        let openai = build_body(&info("openai", "gpt-4.1-mini"), &request);
+        let ollama = build_body(&info("ollama", "llama3.2"), &request);
 
         assert_eq!(openai["max_completion_tokens"], 4_096);
         assert!(openai.get("max_tokens").is_none());
@@ -574,7 +602,7 @@ mod tests {
     #[test]
     fn the_system_prompt_is_sent_as_the_first_message() {
         let request = Request::new(Some("be terse".to_owned()), vec![Message::user("hi")]);
-        let body = build_body("gpt-4.1-mini", &request, true);
+        let body = build_body(&info("openai", "gpt-4.1-mini"), &request);
 
         let messages = body["messages"].as_array().expect("messages is an array");
         assert_eq!(messages[0]["role"], "system");
@@ -590,7 +618,7 @@ mod tests {
             input_schema: serde_json::json!({ "type": "object" }),
         }]);
 
-        let body = build_body("gpt-4.1-mini", &request, true);
+        let body = build_body(&info("openai", "gpt-4.1-mini"), &request);
 
         assert_eq!(body["tools"][0]["type"], "function");
         assert_eq!(body["tools"][0]["function"]["name"], "read_file");
@@ -607,7 +635,7 @@ mod tests {
                 is_error: false,
             }])],
         );
-        let body = build_body("gpt-4.1-mini", &request, true);
+        let body = build_body(&info("openai", "gpt-4.1-mini"), &request);
 
         assert_eq!(body["messages"][0]["role"], "tool");
         assert_eq!(body["messages"][0]["tool_call_id"], "call_1");
@@ -624,11 +652,43 @@ mod tests {
             })],
         };
         let request = Request::new(None, vec![message]);
-        let body = build_body("gpt-4.1-mini", &request, true);
+        let body = build_body(&info("openai", "gpt-4.1-mini"), &request);
 
         let arguments = body["messages"][0]["tool_calls"][0]["function"]["arguments"]
             .as_str()
             .expect("arguments are a JSON string, not an object");
         assert!(arguments.contains("\"path\""), "unexpected arguments: {arguments}");
+    }
+
+    #[test]
+    fn openrouter_gets_a_structured_reasoning_object() {
+        let request =
+            Request::new(None, vec![Message::user("hi")]).with_effort(tc_config::Effort::Medium);
+        let body = build_body(&info("openrouter", "anthropic/claude-sonnet-4.6"), &request);
+        assert_eq!(body["reasoning"]["effort"], "medium");
+        assert!(body.get("reasoning_effort").is_none());
+
+        let ultra =
+            Request::new(None, vec![Message::user("hi")]).with_effort(tc_config::Effort::Ultra);
+        let body = build_body(&info("openrouter", "anthropic/claude-sonnet-4.6"), &ultra);
+        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(body["reasoning"]["max_tokens"], 16_384);
+    }
+
+    #[test]
+    fn off_effort_sends_no_reasoning_field_at_all() {
+        let request = Request::new(None, vec![Message::user("hi")]);
+        let body = build_body(&info("openrouter", "anthropic/claude-sonnet-4.6"), &request);
+        assert!(body.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn media_models_request_their_output_modalities() {
+        let request = Request::new(None, vec![Message::user("hi")]);
+        let image = build_body(&info("openrouter", "google/gemini-3-pro-image"), &request);
+        assert_eq!(image["modalities"], serde_json::json!(["text", "image"]));
+
+        let chat = build_body(&info("openrouter", "anthropic/claude-sonnet-4.6"), &request);
+        assert!(chat.get("modalities").is_none(), "a text model needs no modalities field");
     }
 }

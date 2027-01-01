@@ -178,9 +178,9 @@ somewhere else.
 | `truecode config` | Resolved configuration and where each part came from |
 
 Inside a session: `Enter` sends · `Esc` aborts · `/` lists commands · `Tab`
-completes · `PgUp`/`PgDn` scroll · `Ctrl+C` quits. Commands: `/undo`,
-`/compact`, `/handoff`, `/model`, `/theme`, `/settings`, `/about`, `/help` plus
-your own commands.
+completes · `PgUp`/`PgDn` scroll · `Ctrl+T` cycles transcript detail · `Ctrl+C`
+quits. Commands: `/undo`, `/compact`, `/handoff`, `/model`, `/chats`, `/spent`,
+`/limit`, `/effort`, `/settings`, `/about`, `/help` plus your own commands.
 
 ### The About screen
 
@@ -197,7 +197,7 @@ licence text and the crate list.
 
 ### Themes, settings and the boot intro
 
-`/settings` opens a full-screen editor with four tabs (`←`/`→` or `1`–`4` to
+`/settings` opens a full-screen editor with six tabs (`←`/`→` or `1`–`6` to
 switch, `Esc` closes):
 
 - **Theme** — twelve built-in themes (midnight, aurora, sunset, forest, ocean,
@@ -207,15 +207,19 @@ switch, `Esc` closes):
   surface, on_accent, logo and background. `Enter` opens the hex editor for the
   selected colour; `default` as background keeps the terminal's own.
 - **Style** — border style (rounded, plain, double, thick), glyphs (unicode or
-  ASCII), bold, italic and logo style (gradient, solid, minimal).
+  ASCII), bold, italic, logo style (gradient, solid, minimal) and true-code
+  font (brand, mono, block ASCII letters).
 - **Boot** — the start-up intro: on/off, animation (logo, wordmark, none),
   duration in milliseconds and skip-on-key.
+- **Chat** — transcript detail (compact, normal, expanded), loader style
+  (ascii, braille, pulse), timestamps and tool arguments.
+- **Spend** — session, daily and monthly spend limits in USD, `0` = unlimited,
+  with totals and a 14-day sparkline.
 
 Every change applies live and is saved to your **user** config
 (`~/.config/true-code/config.toml` on Unix,
 `%APPDATA%\true-code\config\config.toml` on Windows) — never to the repository.
-`/theme <name>` switches themes without opening settings; `truecode themes`
-lists what is available.
+`truecode themes` lists what is available.
 
 Custom themes are TOML files in `.truecode/themes/<name>.toml` (project) or the
 user config `themes/` folder. `name` names the built-in theme the file starts
@@ -407,9 +411,10 @@ Windows GNU toolchain builds need the external manifest written by
   budget meters. Approvals show the diff, command or URL; `Y` approves once,
   `A` allows the tool for the session, `N` denies, `Esc` aborts. Enter never
   approves. `Esc` also stops a running turn.
-- **Slash commands** in the composer (`/help`, `/compact`, `/model`, `/theme`,
-  `/undo`, `/handoff`, `/settings`, `/about`, and project commands) with a
-  completion palette; `Ctrl/Cmd+K` opens the command palette.
+- **Slash commands** in the composer (`/help`, `/compact`, `/model`, `/chats`,
+  `/spent`, `/limit`, `/effort`, `/undo`, `/handoff`, `/settings`, `/about`,
+  and project commands) with a completion palette; `Ctrl/Cmd+K` opens the
+  command palette.
 - **Providers & Models** with keyring storage, key removal, custom endpoints
   (`openai`, `anthropic`, `google` styles) and live model lists. Choosing a
   model keeps it for this session unless **Save to project** is ticked;

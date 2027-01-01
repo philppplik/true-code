@@ -18,13 +18,14 @@ pub mod catalog;
 pub mod errorlog;
 pub mod instructions;
 pub mod secrets;
+pub mod spend;
 pub mod theme;
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use catalog::{ModelInfo, ProviderKind, Vendor, catalog, lookup, vendor};
+pub use catalog::{ModelInfo, ModelRole, ProviderKind, Vendor, catalog, lookup, vendor};
 pub use secrets::{SecretError, Source};
 pub use theme::{ResolvedTheme, ThemeConfig};
 
@@ -131,6 +132,93 @@ impl Budget {
     #[must_use]
     pub fn is_exhausted(&self, spent_usd: f64) -> bool {
         self.session_limit_usd > 0.0 && spent_usd >= self.session_limit_usd
+    }
+}
+
+/// Levels of transcript detail offered in `/settings`.
+pub const TRANSCRIPT_DETAILS: [&str; 3] = ["compact", "normal", "expanded"];
+
+/// Loader animations offered in `/settings`.
+pub const LOADER_STYLES: [&str; 3] = ["ascii", "braille", "pulse"];
+
+/// Chat-window preferences stored in the user config under `[ui]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiConfig {
+    /// How detailed the transcript renders: `compact`, `normal` or `expanded`.
+    pub transcript_detail: String,
+    /// Whether the animated loader is shown under the last user message.
+    pub loader: bool,
+    /// Loader animation style: `ascii`, `braille` or `pulse`.
+    pub loader_style: String,
+    /// Whether transcript entries carry a timestamp.
+    pub timestamps: bool,
+    /// Whether tool entries show their arguments.
+    pub tool_args: bool,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            transcript_detail: "normal".to_owned(),
+            loader: true,
+            loader_style: "ascii".to_owned(),
+            timestamps: false,
+            tool_args: true,
+        }
+    }
+}
+
+impl UiConfig {
+    /// The normalised detail level.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        match self.transcript_detail.as_str() {
+            "compact" | "expanded" => self.transcript_detail.as_str(),
+            _ => "normal",
+        }
+    }
+
+    /// The normalised loader style.
+    #[must_use]
+    pub fn loader(&self) -> &str {
+        match self.loader_style.as_str() {
+            "braille" | "pulse" => self.loader_style.as_str(),
+            _ => "ascii",
+        }
+    }
+}
+
+/// Spending limits that span sessions, stored in the user config under `[limits]`.
+///
+/// The per-session limit lives in [`Budget::session_limit_usd`]; these are the
+/// softer guards over the local spend ledger. A value of `0` means unlimited.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    /// Hard stop for one UTC day across all sessions, in USD. `0` is unlimited.
+    pub daily_limit_usd: f64,
+    /// Hard stop for one calendar month, in USD. `0` is unlimited.
+    pub monthly_limit_usd: f64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { daily_limit_usd: 0.0, monthly_limit_usd: 0.0 }
+    }
+}
+
+impl Limits {
+    /// Whether today's spend has reached the daily limit.
+    #[must_use]
+    pub fn daily_exhausted(&self, today_usd: f64) -> bool {
+        self.daily_limit_usd > 0.0 && today_usd >= self.daily_limit_usd
+    }
+
+    /// Whether this month's spend has reached the monthly limit.
+    #[must_use]
+    pub fn monthly_exhausted(&self, month_usd: f64) -> bool {
+        self.monthly_limit_usd > 0.0 && month_usd >= self.monthly_limit_usd
     }
 }
 
@@ -279,6 +367,10 @@ pub struct Config {
     pub boot: BootConfig,
     /// Reasoning / effort level sent to the model. Persisted by `/effort`.
     pub effort: Effort,
+    /// Chat-window preferences. Persisted by `/settings`.
+    pub ui: UiConfig,
+    /// Daily and monthly spending limits. Persisted by `/limit` and `/settings`.
+    pub limits: Limits,
 }
 
 impl Default for Config {
@@ -294,6 +386,8 @@ impl Default for Config {
             theme: ThemeConfig::default(),
             boot: BootConfig::default(),
             effort: Effort::default(),
+            ui: UiConfig::default(),
+            limits: Limits::default(),
         }
     }
 }
@@ -410,6 +504,32 @@ impl Config {
         write_user_key("effort", toml::Value::String(self.effort.label().to_owned()))
     }
 
+    /// Writes the `[ui]` table to the user config file, keeping every other key.
+    pub fn save_ui(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("ui", &self.ui)
+    }
+
+    /// Writes the `[budget]` table to the user config file, keeping every other key.
+    pub fn save_budget(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("budget", &self.budget)
+    }
+
+    /// Writes the `[limits]` table to the user config file, keeping every other key.
+    pub fn save_limits(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("limits", &self.limits)
+    }
+
+    /// Writes the chosen provider and model to the user config file.
+    ///
+    /// Restored on the next start: a model picked with `/model` should survive a
+    /// restart rather than resetting to the default.
+    pub fn save_model(&self) -> Result<PathBuf, ConfigError> {
+        write_user_keys(&[
+            ("provider", toml::Value::String(self.provider.clone())),
+            ("model", toml::Value::String(self.model.clone())),
+        ])
+    }
+
     /// The theme after overrides and custom theme files are resolved.
     #[must_use]
     pub fn resolved_theme(&self, cwd: &Path) -> ResolvedTheme {
@@ -428,6 +548,11 @@ fn write_user_section<T: Serialize>(section: &str, value: &T) -> Result<PathBuf,
 
 /// Inserts one top-level key into the user config file without touching the rest.
 fn write_user_key(key: &str, value: toml::Value) -> Result<PathBuf, ConfigError> {
+    write_user_keys(&[(key, value)])
+}
+
+/// Inserts top-level keys into the user config file without touching the rest.
+fn write_user_keys(keys: &[(&str, toml::Value)]) -> Result<PathBuf, ConfigError> {
     let path = user_config_path().ok_or_else(|| ConfigError::Write {
         path: PathBuf::from("config.toml"),
         source: std::io::Error::new(std::io::ErrorKind::NotFound, "no home directory found"),
@@ -445,7 +570,9 @@ fn write_user_key(key: &str, value: toml::Value) -> Result<PathBuf, ConfigError>
         return Err(invalid("user config is not a table".to_owned()));
     };
 
-    table.insert(key.to_owned(), value);
+    for (key, value) in keys {
+        table.insert((*key).to_owned(), value.clone());
+    }
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -521,6 +648,8 @@ fn merge(base: Config, path: &Path) -> Result<Config, ConfigError> {
         theme: layer.theme.unwrap_or(base.theme),
         boot: layer.boot.unwrap_or(base.boot),
         effort: layer.effort.unwrap_or(base.effort),
+        ui: layer.ui.unwrap_or(base.ui),
+        limits: layer.limits.unwrap_or(base.limits),
     })
 }
 
@@ -539,6 +668,8 @@ struct ConfigLayer {
     theme: Option<ThemeConfig>,
     boot: Option<BootConfig>,
     effort: Option<Effort>,
+    ui: Option<UiConfig>,
+    limits: Option<Limits>,
 }
 
 #[cfg(test)]
@@ -686,6 +817,39 @@ mod tests {
         assert_eq!(Effort::Medium.openai_level(), Some("medium"));
         assert_eq!(Effort::Ultra.openai_level(), Some("high"));
         assert!(Effort::Ultra.thinking_budget() > Effort::High.thinking_budget());
+    }
+
+    #[test]
+    fn ui_and_limits_are_config_layer_keys() {
+        let layer: ConfigLayer = toml::from_str(
+            "[ui]\ntranscript_detail = \"compact\"\nloader = false\n\n[limits]\ndaily_limit_usd = 2.5\n",
+        )
+        .expect("layer parses");
+        let ui = layer.ui.expect("ui parsed");
+        assert_eq!(ui.detail(), "compact");
+        assert!(!ui.loader);
+        assert!((layer.limits.expect("limits parsed").daily_limit_usd - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_bad_detail_or_loader_name_falls_back_instead_of_breaking() {
+        let ui = UiConfig {
+            transcript_detail: "huge".to_owned(),
+            loader_style: "sparkles".to_owned(),
+            ..UiConfig::default()
+        };
+        assert_eq!(ui.detail(), "normal");
+        assert_eq!(ui.loader(), "ascii");
+    }
+
+    #[test]
+    fn spend_limits_stop_at_zero_meaning_unlimited() {
+        let unlimited = Limits::default();
+        assert!(!unlimited.daily_exhausted(1_000.0));
+        assert!(!unlimited.monthly_exhausted(1_000.0));
+        let tight = Limits { daily_limit_usd: 2.0, monthly_limit_usd: 20.0 };
+        assert!(tight.daily_exhausted(2.0));
+        assert!(!tight.monthly_exhausted(19.99));
     }
 
     #[test]
