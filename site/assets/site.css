@@ -495,16 +495,11 @@ kbd {
 .hero-masthead {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: clamp(132px, 16vw, 210px);
-  margin-bottom: clamp(30px, 4.6vw, 54px);
-  border: 1px solid color-mix(in srgb, var(--tc-border) 72%, transparent);
-  border-radius: var(--tc-radius-xl);
-  background: #0a0b0f;
-  box-shadow: var(--tc-shadow-md), 0 0 90px rgb(18 138 179 / 0.14);
+  min-height: clamp(120px, 15vw, 200px);
+  margin-bottom: clamp(24px, 4vw, 48px);
 }
 
 .masthead-mesh {
@@ -524,6 +519,8 @@ kbd {
   filter: blur(26px) saturate(1.2);
   opacity: 0.82;
   pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse 70% 86% at 50% 50%, #000 46%, transparent 100%);
+  mask-image: radial-gradient(ellipse 70% 86% at 50% 50%, #000 46%, transparent 100%);
   animation: mesh-drift 22s ease-in-out infinite alternate;
 }
 
@@ -537,15 +534,6 @@ kbd {
   backdrop-filter: blur(14px);
   -webkit-mask-image: radial-gradient(ellipse 46% 72% at 100% 0%, #000 0%, rgb(0 0 0 / 0.6) 38%, transparent 72%);
   mask-image: radial-gradient(ellipse 46% 72% at 100% 0%, #000 0%, rgb(0 0 0 / 0.6) 38%, transparent 72%);
-}
-
-.hero-masthead::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 46%;
-  background: linear-gradient(to top, color-mix(in srgb, var(--tc-bg) 55%, transparent), transparent);
-  pointer-events: none;
 }
 
 .masthead-brand {
@@ -613,6 +601,8 @@ kbd {
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
   filter: drop-shadow(0 0 26px rgb(5 214 161 / 0.18));
 }
 
@@ -1022,33 +1012,10 @@ html.js .tui-shell.is-live .diff-line {
   scroll-margin-top: 92px;
 }
 
-.install-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px 32px;
-  padding: clamp(20px, 3vw, 30px) clamp(20px, 3vw, 32px) 0;
-}
-
-.install-head h2 {
-  font-size: clamp(1.5rem, 2.4vw, 2.05rem);
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-}
-
-.install-head p {
-  max-width: 44ch;
-  font-size: 0.93rem;
-  color: var(--tc-muted);
-}
-
 .install-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr);
   gap: 1px;
-  margin-top: clamp(18px, 2.5vw, 26px);
-  border-top: 1px solid var(--tc-border-subtle);
   background: var(--tc-border-subtle);
 }
 
@@ -1340,6 +1307,8 @@ html.js .tui-shell.is-live .diff-line {
 
 .truth-head h2 .grad-word {
   font-family: var(--tc-font-display);
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
 }
 
 .truth-head p {
@@ -1408,11 +1377,12 @@ html.js .tui-shell.is-live .diff-line {
 
 .truth-card h3 .truth-word {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
+  padding-bottom: 0.12em;
   font-family: var(--tc-font-display);
   font-size: clamp(1.9rem, 2.9vw, 2.5rem);
   letter-spacing: -0.04em;
-  line-height: 1;
+  line-height: 1.08;
   filter: drop-shadow(0 0 18px rgb(5 214 161 / 0.22));
 }
 
@@ -1929,18 +1899,23 @@ html:not(.js) .mode-panel + .mode-panel {
   color: var(--tc-text-strong);
 }
 
-/* ------------------------------------------------------------------ bento */
+/* ------------------------------------------------------------------ bento carousel */
 
-.bento {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: clamp(20px, 3vw, 32px);
+.bento-block {
+  margin-top: clamp(40px, 6vw, 72px);
 }
 
 .bento-head {
-  margin-top: clamp(40px, 6vw, 72px);
-  padding-top: clamp(34px, 5vw, 52px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 32px;
+  margin-bottom: clamp(20px, 3vw, 30px);
+}
+
+.bento-head-copy {
+  max-width: 640px;
 }
 
 .bento-head h3 {
@@ -1957,8 +1932,88 @@ html:not(.js) .mode-panel + .mode-panel {
   color: color-mix(in srgb, var(--tc-text) 74%, var(--tc-muted));
 }
 
+.carousel-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding-bottom: 2px;
+}
+
+.carousel-controls[hidden] {
+  display: none;
+}
+
+.carousel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--tc-border);
+  border-radius: 10px;
+  background: var(--tc-surface);
+  color: var(--tc-text-strong);
+  cursor: pointer;
+  transition: border-color 0.15s var(--tc-ease), background 0.15s var(--tc-ease), opacity 0.15s var(--tc-ease);
+}
+
+.carousel-btn:hover:not(:disabled) {
+  border-color: var(--tc-border-accent);
+  background: var(--tc-surface-hover);
+}
+
+.carousel-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.carousel-btn .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.carousel-btn[data-carousel-prev] .icon {
+  transform: rotate(180deg);
+}
+
+.carousel-count {
+  min-width: 54px;
+  font-family: var(--tc-font-mono);
+  font-size: 0.74rem;
+  color: var(--tc-muted);
+  text-align: center;
+}
+
+.bento {
+  display: flex;
+  gap: 14px;
+  margin-top: 0;
+  padding: 4px 2px 14px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tc-border) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.bento::-webkit-scrollbar {
+  height: 8px;
+}
+
+.bento::-webkit-scrollbar-thumb {
+  background: var(--tc-border);
+  border-radius: 999px;
+}
+
+.bento::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 .bento-tile {
-  grid-column: span 2;
+  flex: 0 0 calc((100% - 28px) / 3);
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   gap: 11px;
@@ -1967,17 +2022,12 @@ html:not(.js) .mode-panel + .mode-panel {
   border: 1px solid var(--tc-border);
   border-radius: var(--tc-radius-lg);
   background: color-mix(in srgb, var(--tc-panel) 72%, transparent);
-  transition: border-color 0.2s var(--tc-ease), transform 0.2s var(--tc-ease), box-shadow 0.2s var(--tc-ease);
+  transition: border-color 0.2s var(--tc-ease), box-shadow 0.2s var(--tc-ease);
 }
 
 .bento-tile:hover {
   border-color: var(--tc-border-accent);
-  transform: translateY(-2px);
   box-shadow: var(--tc-shadow-md);
-}
-
-.bento-tile--wide {
-  grid-column: span 3;
 }
 
 .bento-tile h3 {
@@ -2245,79 +2295,6 @@ html:not(.js) .mode-panel + .mode-panel {
   color: color-mix(in srgb, var(--tc-text) 76%, var(--tc-muted));
 }
 
-.repo-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px;
-  border: 1px solid var(--tc-border);
-  border-radius: var(--tc-radius-lg);
-  background: var(--tc-panel);
-}
-
-.repo-card-top {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 0.92rem;
-  font-weight: 600;
-  color: var(--tc-text-strong);
-}
-
-.repo-card-top .icon {
-  width: 18px;
-  height: 18px;
-  color: var(--tc-muted);
-}
-
-.repo-card-top span {
-  color: var(--tc-muted);
-  font-weight: 400;
-}
-
-.repo-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.repo-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border: 1px solid var(--tc-border-subtle);
-  border-radius: 999px;
-  background: var(--tc-surface);
-  font-family: var(--tc-font-mono);
-  font-size: 0.68rem;
-  color: var(--tc-muted);
-}
-
-.repo-pill .icon {
-  width: 11px;
-  height: 11px;
-  color: var(--tc-success);
-}
-
-.repo-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  font-size: 0.83rem;
-}
-
-.repo-links a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.repo-links .icon {
-  width: 13px;
-  height: 13px;
-}
-
 .trust-side {
   display: flex;
   flex-direction: column;
@@ -2375,48 +2352,6 @@ html:not(.js) .mode-panel + .mode-panel {
   font-size: 0.89rem;
   line-height: 1.65;
   color: var(--tc-muted);
-}
-
-.limits {
-  padding: 20px 22px;
-  border: 1px solid color-mix(in srgb, var(--tc-warning) 34%, var(--tc-border));
-  border-radius: var(--tc-radius-lg);
-  background: color-mix(in srgb, var(--tc-warning) 5%, var(--tc-panel));
-}
-
-.limits h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  font-size: 0.95rem;
-  font-weight: 600;
-}
-
-.limits h3 .icon {
-  width: 17px;
-  height: 17px;
-  color: var(--tc-warning);
-}
-
-.limits ul {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin: 0;
-  padding: 0 0 0 18px;
-  font-size: 0.87rem;
-  line-height: 1.62;
-  color: color-mix(in srgb, var(--tc-text) 80%, var(--tc-muted));
-}
-
-.limits li::marker {
-  color: var(--tc-warning);
-}
-
-.limits li b {
-  color: var(--tc-text-strong);
-  font-weight: 600;
 }
 
 /* ------------------------------------------------------------------ compare */
@@ -3037,6 +2972,8 @@ html:not(.js) .mode-panel + .mode-panel {
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
 }
 
 .footer-cta p {
@@ -3173,21 +3110,6 @@ html.js .reveal.is-visible {
   transform: none;
 }
 
-/* Bento cards are scroll-guided: each card rises on its own as it enters the viewport. */
-html.js .bento-tile {
-  opacity: 0;
-  translate: 0 28px;
-  scale: 0.985;
-  transition: opacity 0.62s var(--tc-ease-out), translate 0.62s var(--tc-ease-out), scale 0.62s var(--tc-ease-out);
-  transition-delay: var(--d, 0ms);
-}
-
-html.js .bento-tile.is-visible {
-  opacity: 1;
-  translate: 0 0;
-  scale: 1;
-}
-
 /* ------------------------------------------------------------------ responsive */
 
 @media (max-width: 1060px) {
@@ -3214,16 +3136,8 @@ html.js .bento-tile.is-visible {
     grid-template-columns: 1fr;
   }
 
-  .bento {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
   .bento-tile {
-    grid-column: span 2;
-  }
-
-  .bento-tile--wide {
-    grid-column: span 4;
+    flex-basis: calc((100% - 14px) / 2);
   }
 
   .faq-layout {
@@ -3319,13 +3233,8 @@ html.js .bento-tile.is-visible {
     display: none;
   }
 
-  .bento {
-    grid-template-columns: 1fr;
-  }
-
-  .bento-tile,
-  .bento-tile--wide {
-    grid-column: 1 / -1;
+  .bento-tile {
+    flex-basis: 82%;
   }
 
   .sec-acc-body {
@@ -3438,15 +3347,6 @@ html.js .bento-tile.is-visible {
     animation: none;
   }
 
-  html.js .bento-tile,
-  html.js .bento-tile.is-visible {
-    opacity: 1;
-    translate: none;
-    scale: none;
-    transition: none;
-  }
-
-  .bento-tile:hover,
   .dl-btn:hover,
   .security-link:hover {
     transform: none;

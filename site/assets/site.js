@@ -143,31 +143,53 @@
     });
   }
 
-  /* ---------------------------------------------------------------- bento scroll guide */
+  /* ---------------------------------------------------------------- bento carousel */
 
-  var bentoTiles = $$('.bento-tile');
+  $$('[data-carousel]').forEach(function (carousel) {
+    var track = $('[data-carousel-track]', carousel);
+    if (!track) return;
+    var tiles = $$('.bento-tile', track);
+    if (!tiles.length) return;
+    var controls = $('.carousel-controls', carousel);
+    var prev = $('[data-carousel-prev]', carousel);
+    var next = $('[data-carousel-next]', carousel);
+    var count = $('[data-carousel-count]', carousel);
 
-  if (bentoTiles.length && 'IntersectionObserver' in window && !reduceMotion) {
-    var bentoObserver = new IntersectionObserver(
-      function (entries) {
-        entries.forEach(function (entry) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-visible');
-            bentoObserver.unobserve(entry.target);
-          }
-        });
-      },
-      { rootMargin: '0px 0px -10% 0px', threshold: 0.12 }
-    );
-    bentoTiles.forEach(function (tile, i) {
-      tile.style.setProperty('--d', ((i % 3) * 70) + 'ms');
-      bentoObserver.observe(tile);
-    });
-  } else {
-    bentoTiles.forEach(function (tile) {
-      tile.classList.add('is-visible');
-    });
-  }
+    function stepSize() {
+      var gap = parseFloat(getComputedStyle(track).columnGap) || 14;
+      return tiles[0].getBoundingClientRect().width + gap;
+    }
+
+    function update() {
+      var max = track.scrollWidth - track.clientWidth;
+      var hasOverflow = max > 2;
+      if (controls) controls.hidden = !hasOverflow;
+      if (!hasOverflow) return;
+      var index = Math.min(tiles.length, Math.max(1, Math.round(track.scrollLeft / stepSize()) + 1));
+      if (count) count.textContent = index + ' / ' + tiles.length;
+      if (prev) prev.disabled = track.scrollLeft <= 1;
+      if (next) next.disabled = track.scrollLeft >= max - 1;
+    }
+
+    function scrollByTile(direction) {
+      track.scrollBy({ left: direction * stepSize(), behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+
+    if (prev) prev.addEventListener('click', function () { scrollByTile(-1); });
+    if (next) next.addEventListener('click', function () { scrollByTile(1); });
+
+    var queued = false;
+    track.addEventListener('scroll', function () {
+      if (queued) return;
+      queued = true;
+      window.requestAnimationFrame(function () {
+        queued = false;
+        update();
+      });
+    }, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  });
 
   /* ---------------------------------------------------------------- live hero + cost mock */
 

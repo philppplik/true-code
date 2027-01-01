@@ -113,6 +113,19 @@ desktop sidebar built around recent chats. What works today:
 > it knows nothing about edits you made by hand in between, and restoring a
 > checkpoint will overwrite them. Commit your work.
 
+## What it does not do
+
+- **It is not version control.** Undo restores checkpoints from the session log; it
+  knows nothing about edits you made by hand afterwards and restoring one will
+  overwrite them. Commit your work.
+- **It is not a container sandbox.** File tools are bounded to the project root,
+  but shell in full mode runs with your privileges.
+- **`--yes` is as dangerous as it sounds.** It approves everything in headless
+  runs. It still refuses a change that breaks a project rule
+  (`.truecode/constraints.toml`), but nothing else asks.
+- **The desktop builds are young.** Not code-signed on Windows, not notarized on
+  macOS, and there is no winget, Homebrew or Microsoft Store package yet.
+
 ## 📦 Install
 
 ### One line
