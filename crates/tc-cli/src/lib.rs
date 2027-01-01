@@ -1284,13 +1284,15 @@ fn help_text(cwd: &Path) -> String {
          \x20 mcp        start the configured MCP servers and list their tools\n\
          \x20 hooks      show the shell hooks this project runs\n\n\
          SLASH COMMANDS (inside a session)\n\
-         \x20 /help  /model  /effort  /theme  /settings  /about  /undo  /compact  /handoff\n\
-         \x20 /new  /clear  /status  /export  /init  /sessions  /logs  /quit\n\
+         \x20 /help  /model  /effort  /chats  /spent  /limit  /settings  /about\n\
+         \x20 /undo  /compact  /handoff  /new  /clear  /status  /export  /init\n\
+         \x20 /sessions  /logs  /quit\n\
          \x20 Project commands live in .truecode/commands/<name>.md and show up in /help.\n\n\
          KEYS\n\
          \x20 Enter  send     Shift+Enter  new line     Tab  complete a slash command\n\
          \x20 ←/→ move     Ctrl+←/→ by word     Shift+←/→ select     Home/End line ends\n\
          \x20 Ctrl+A select all   Ctrl+K/U cut to end/start   Ctrl+W delete word   Delete\n\
+         \x20 Ctrl+T  cycle transcript detail (compact · normal · expanded)\n\
          \x20 ↑/↓  recall earlier prompts     PgUp/PgDn, Shift+↑/↓ or wheel  scroll\n\
          \x20 y / n / a  approve, deny, or allow this tool for the session\n\
          \x20 Esc  stop a run or close a dialog     Ctrl+C  quit\n\n\
@@ -1378,8 +1380,9 @@ fn help_topic(topic: &str) -> Option<&'static str> {
         "config" => {
             "truecode config\n\n\
              Values come from .truecode/config.toml in the project and the user config file.\n\
-             `truecode config` prints the resolved view. Provider and model can be set per\n\
-             project; themes, the boot intro and effort are saved in the user config.\n"
+             `truecode config` prints the resolved view. Provider and model are remembered\n\
+             when switched with /model; themes, fonts, chat settings, the boot intro,\n\
+             effort and spend limits are saved in the user config.\n"
         }
         "logs" | "errors" => {
             "truecode logs\n\n\

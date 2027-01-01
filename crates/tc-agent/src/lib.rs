@@ -438,6 +438,23 @@ impl Agent {
         self.effort = effort;
     }
 
+    /// Changes the session budget. Takes effect on the next request.
+    pub fn set_budget(&mut self, budget: tc_config::Budget) {
+        self.budget = budget;
+    }
+
+    /// Replaces the conversation history, e.g. when a saved chat is resumed.
+    pub fn restore_history(&mut self, history: Vec<Message>) {
+        self.history = history;
+        self.proof = Proof::default();
+    }
+
+    /// Identifier of the session log this agent is writing.
+    #[must_use]
+    pub const fn session_id(&self) -> tc_core::SessionId {
+        self.log.id()
+    }
+
     /// Clears the conversation so the next prompt starts a new session.
     ///
     /// The append-only log stays: past sessions are history, not scratch space.

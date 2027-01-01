@@ -92,6 +92,8 @@ pub struct Theme {
     pub italic: bool,
     /// `gradient`, `solid` or `minimal`.
     pub logo_style: String,
+    /// Brand heading font: `brand`, `mono` or `block`.
+    pub font: String,
 }
 
 impl Default for Theme {
@@ -123,6 +125,7 @@ impl Theme {
             bold: resolved.bold,
             italic: resolved.italic,
             logo_style: resolved.logo_style.clone(),
+            font: resolved.font.clone(),
         }
     }
 
@@ -348,6 +351,49 @@ pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
+}
+
+/// Brand heading font of the active theme: `brand`, `mono` or `block`.
+#[must_use]
+pub fn font() -> String {
+    active().font
+}
+
+/// Colour along the mesh brand gradient (amber -> jade -> azure), the same
+/// gradient the website uses for its wordmark.
+#[must_use]
+pub fn brand_colour(index: usize, width: usize) -> Color {
+    gradient_stops(&tc_config::theme::BRAND_GRADIENT, index, width)
+}
+
+/// Animated gradient for ultra effort: cycles coral -> amber -> jade -> azure.
+#[must_use]
+pub fn ultra_colour(index: usize, width: usize, tick: u64) -> Color {
+    let shifted = usize::try_from(tick / 3).unwrap_or(0);
+    let stop = (index + shifted) % width.max(1);
+    gradient_stops(&tc_config::theme::ULTRA_GRADIENT, stop, width.max(1))
+}
+
+/// Interpolates through a list of hex stops from `index` in `0..width`.
+#[must_use]
+pub fn gradient_stops(stops: &[&str], index: usize, width: usize) -> Color {
+    let parsed: Vec<Rgb> =
+        stops.iter().filter_map(|stop| tc_config::theme::parse_hex(stop)).collect();
+    if parsed.is_empty() {
+        return accent();
+    }
+    if parsed.len() == 1 || width <= 1 {
+        return colour(parsed[0]);
+    }
+    let position = index.min(width - 1);
+    let segments = parsed.len() - 1;
+    let scaled = position * segments * 255 / (width - 1);
+    let segment = (scaled / 255).min(segments - 1);
+    let step = scaled - segment * 255;
+    let from = parsed[segment];
+    let to = parsed[segment + 1];
+    let t = u8::try_from(step).unwrap_or(0);
+    Color::Rgb(mix(from.r, to.r, t), mix(from.g, to.g, t), mix(from.b, to.b, t))
 }
 
 /// Interpolates between two colours along a run of `width` items.

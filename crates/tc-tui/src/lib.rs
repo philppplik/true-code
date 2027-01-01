@@ -11,6 +11,9 @@
 //!    entered, on purpose.
 
 pub mod app;
+pub mod chats;
+pub mod components;
+pub mod models;
 pub mod setup;
 pub mod theme;
 mod ui;
@@ -104,7 +107,21 @@ pub async fn run(
     app.theme_config = config.theme.clone();
     app.boot_config = config.boot.clone();
     app.effort = config.effort;
+    app.ui = config.ui.clone();
+    app.limits = config.limits;
+    app.provider = config.provider.clone();
     let _ = theme::apply(&app.theme_config, &app.cwd);
+
+    // Keep the model picker current for OpenRouter. The built-in catalogue works
+    // offline; this only refreshes the cached live list in the background.
+    if config.provider == "openrouter" {
+        let key = config.api_key().unwrap_or_default();
+        tokio::spawn(async move {
+            if let Err(err) = crate::models::refresh_openrouter(&key).await {
+                tracing::debug!(error = %err, "OpenRouter model list not refreshed");
+            }
+        });
+    }
 
     let agent = Arc::new(Mutex::new(agent));
     let mut terminal = TerminalGuard::enter()?;
@@ -129,13 +146,24 @@ pub async fn run(
         }
 
         tokio::select! {
-            _ = frames.tick() => {}
+            _ = frames.tick() => {
+                app.tick_frame();
+                if app.status == Status::Working || app.effort == tc_config::Effort::Ultra {
+                    dirty = true;
+                }
+            }
 
             Some(event) = rx.recv() => {
                 let ends_run = matches!(
                     event,
                     AgentEvent::Finished { .. } | AgentEvent::Failed { .. }
                 );
+                if let AgentEvent::TurnCompleted { usage, cost } = &event {
+                    let tokens = usage.total_input().saturating_add(usage.output_tokens);
+                    if let Err(err) = tc_config::spend::record(&app.model, tokens, cost.usd) {
+                        tracing::debug!(error = %err, "spend ledger not updated");
+                    }
+                }
                 app.apply(event);
                 if ends_run {
                     run = None;
@@ -154,8 +182,16 @@ pub async fn run(
                     // While a change is on screen it owns the keyboard. Typing a
                     // prompt into a confirmation is how people approve things
                     // they never read.
+                    Event::Key(key)
+                        if key.kind == KeyEventKind::Press && app.model_picker.is_some() =>
+                    {
+                        handle_model_picker_key(key, &mut app, config, &agent, &tx);
+                    }
+                    Event::Key(key) if key.kind == KeyEventKind::Press && app.chats.is_some() => {
+                        handle_chat_picker_key(key, &mut app, config, &agent, &tx);
+                    }
                     Event::Key(key) if key.kind == KeyEventKind::Press && app.settings.is_some() => {
-                        handle_settings_key(key, &mut app);
+                        handle_settings_key(key, &mut app, &agent);
                     }
                     Event::Key(key) if key.kind == KeyEventKind::Press && app.about.is_some() => {
                         handle_about_key(key, &mut app);
@@ -191,7 +227,11 @@ pub async fn run(
                                     app.scroll_pending_up(WHEEL);
                                 } else if app.about.is_some() {
                                     app.about_scroll_up(WHEEL);
-                                } else if app.settings.is_none() && app.question.is_none() {
+                                } else if app.settings.is_none()
+                                    && app.question.is_none()
+                                    && app.chats.is_none()
+                                    && app.model_picker.is_none()
+                                {
                                     app.scroll_up(WHEEL);
                                 }
                             }
@@ -200,7 +240,11 @@ pub async fn run(
                                     app.scroll_pending_down(WHEEL);
                                 } else if app.about.is_some() {
                                     app.about_scroll_down(WHEEL);
-                                } else if app.settings.is_none() && app.question.is_none() {
+                                } else if app.settings.is_none()
+                                    && app.question.is_none()
+                                    && app.chats.is_none()
+                                    && app.model_picker.is_none()
+                                {
                                     app.scroll_down(WHEEL);
                                 }
                             }
@@ -257,7 +301,7 @@ async fn run_boot(terminal: &mut TerminalGuard, config: &Config) {
 /// The preview is applied on every key; committed changes are written to the
 /// user config, never to the repository, so switching a colour never dirties a
 /// working tree.
-fn handle_settings_key(key: KeyEvent, app: &mut App) {
+fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
         app.should_quit = true;
@@ -275,7 +319,11 @@ fn handle_settings_key(key: KeyEvent, app: &mut App) {
                 app.settings_activate();
             }
             KeyCode::Backspace => app.settings_backspace(),
-            KeyCode::Char(ch) if ch.is_ascii_hexdigit() || ch == '#' => app.settings_edit_char(ch),
+            KeyCode::Char(ch)
+                if ch.is_ascii_alphanumeric() || matches!(ch, '#' | '.' | '-' | '_') =>
+            {
+                app.settings_edit_char(ch);
+            }
             _ => {}
         }
     } else {
@@ -291,7 +339,7 @@ fn handle_settings_key(key: KeyEvent, app: &mut App) {
             KeyCode::Down | KeyCode::Char('j') => {
                 app.settings_move(1);
             }
-            KeyCode::Char(ch @ '1'..='4') => {
+            KeyCode::Char(ch @ '1'..='6') => {
                 if let Some(digit) = ch.to_digit(10) {
                     app.settings_tab(digit as usize - 1);
                 }
@@ -308,13 +356,92 @@ fn handle_settings_key(key: KeyEvent, app: &mut App) {
 
     let preview = app.settings_preview();
     let _ = theme::apply(&preview, &app.cwd);
-    if let Some((theme_config, boot_config)) = app.take_settings_persist() {
-        let saved = Config { theme: theme_config, boot: boot_config, ..Config::default() };
-        let theme_result = saved.save_theme();
-        let boot_result = saved.save_boot();
-        if let Err(err) = theme_result.and(boot_result) {
+    if let Some(persist) = app.take_settings_persist() {
+        let saved = Config {
+            theme: persist.theme,
+            boot: persist.boot,
+            ui: persist.ui,
+            budget: persist.budget,
+            limits: persist.limits,
+            ..Config::default()
+        };
+        let result = saved
+            .save_theme()
+            .and(saved.save_boot())
+            .and(saved.save_ui())
+            .and(saved.save_budget())
+            .and(saved.save_limits());
+        if let Err(err) = result {
             app.note(format!("Settings applied, but could not be saved: {err}"));
         }
+        if app.status == Status::BudgetExhausted && limit_block(app).is_none() {
+            app.status = Status::Idle;
+        }
+        let agent = agent.clone();
+        let budget = app.budget;
+        tokio::spawn(async move {
+            agent.lock().await.set_budget(budget);
+        });
+    }
+}
+
+/// Keys while the `/model` picker is open.
+fn handle_model_picker_key(
+    key: KeyEvent,
+    app: &mut App,
+    config: &Config,
+    agent: &Arc<Mutex<Agent>>,
+    tx: &mpsc::Sender<AgentEvent>,
+) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
+        app.should_quit = true;
+        return;
+    }
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') => app.close_model_picker(),
+        KeyCode::Up | KeyCode::Char('k') => app.model_picker_move(-1),
+        KeyCode::Down | KeyCode::Char('j') => app.model_picker_move(1),
+        KeyCode::PageUp => app.model_picker_move(-5),
+        KeyCode::PageDown => app.model_picker_move(5),
+        KeyCode::Enter => {
+            let chosen = app.selected_model().map(|choice| choice.id.clone());
+            app.close_model_picker();
+            if let Some(id) = chosen {
+                switch_model(Some(&id), app, config, agent, tx);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Keys while the `/chats` picker is open.
+fn handle_chat_picker_key(
+    key: KeyEvent,
+    app: &mut App,
+    config: &Config,
+    agent: &Arc<Mutex<Agent>>,
+    tx: &mpsc::Sender<AgentEvent>,
+) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
+        app.should_quit = true;
+        return;
+    }
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') => app.close_chat_picker(),
+        KeyCode::Up | KeyCode::Char('k') => app.chat_picker_move(-1),
+        KeyCode::Down | KeyCode::Char('j') => app.chat_picker_move(1),
+        KeyCode::PageUp => app.chat_picker_move(-5),
+        KeyCode::PageDown => app.chat_picker_move(5),
+        KeyCode::Enter => {
+            let chosen = app.selected_chat().map(|chat| chat.id.clone());
+            app.close_chat_picker();
+            if let Some(id) = chosen {
+                load_chat(&id, app, config, agent, tx);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -449,8 +576,13 @@ fn handle_key(
 
         KeyCode::Enter => match app.submit() {
             Some(Submission::Prompt(prompt)) => {
-                *run = Some(spawn_run(agent.clone(), prompt, tx.clone()));
-                app.status = Status::Working;
+                if let Some(reason) = limit_block(app) {
+                    app.status = Status::BudgetExhausted;
+                    app.note(reason);
+                } else {
+                    *run = Some(spawn_run(agent.clone(), prompt, tx.clone()));
+                    app.status = Status::Working;
+                }
             }
             // Undo touches only the filesystem, but the agent is behind a lock,
             // so it runs as a task like any other and reports over the same channel.
@@ -461,9 +593,10 @@ fn handle_key(
                 tokio::spawn(handoff(agent.clone(), tx.clone()));
             }
             Some(Submission::Help) => app.note(app.help()),
-            Some(Submission::Model(request)) => {
-                switch_model(request.as_deref(), app, config, agent, tx);
-            }
+            Some(Submission::Model(request)) => match request {
+                Some(id) => switch_model(Some(&id), app, config, agent, tx),
+                None => open_model_picker(app),
+            },
             Some(Submission::Compact) => {
                 app.status = Status::Working;
                 tokio::spawn(compact(agent.clone(), tx.clone()));
@@ -487,6 +620,14 @@ fn handle_key(
             Some(Submission::Export) => app.note(export_transcript(app)),
             Some(Submission::Init) => app.note(write_starter_rules(&app.cwd)),
             Some(Submission::Sessions) => app.note(list_sessions(&app.cwd)),
+            Some(Submission::Spent(request)) => app.note(spent_text(app, request.as_deref())),
+            Some(Submission::Limit(request)) => {
+                handle_limit(request.as_deref(), app, config, agent);
+            }
+            Some(Submission::Chats(request)) => match request {
+                Some(id) => load_chat(&id, app, config, agent, tx),
+                None => open_chat_picker(app),
+            },
             Some(Submission::Logs) => app.note(recent_errors()),
             Some(Submission::Quit) => app.should_quit = true,
             None => {}
@@ -516,6 +657,10 @@ fn handle_key(
         KeyCode::Char('w') if ctrl => app.delete_word_back(),
         KeyCode::Tab => {
             app.complete_slash();
+        }
+        KeyCode::Char('t') if ctrl => {
+            let level = app.cycle_detail().to_owned();
+            app.note(format!("Transcript detail: {level}."));
         }
         KeyCode::Backspace => app.backspace(),
         KeyCode::PageUp => app.scroll_up(PAGE_SCROLL),
@@ -765,19 +910,274 @@ Switch with `/model <id>` — the conversation is kept.
 
     // The status bar carries the context window and price, and both change with
     // the model. Leaving them stale would make the budget display quietly wrong.
+    let vendor_id = info.vendor.id.to_owned();
+    let api_model = info.api_model.clone();
+    let role = info.role;
+    let modality = info.modality_label();
+    let multimodal = info.is_multimodal_output();
     app.model.clone_from(&info.id);
+    app.provider.clone_from(&vendor_id);
     app.context_window = info.context_window;
     let provider: Arc<dyn tc_providers::Provider> =
         Arc::from(tc_providers::provider_for(info, key));
     app.price = provider.price();
 
+    // Remember the choice so a restart keeps the model rather than falling back
+    // to the default. The user config is the preference; the project config keeps
+    // the setup screen in sync with it.
+    let saved = Config { provider: vendor_id.clone(), model: api_model.clone(), ..config.clone() };
+    let _ = saved.save_model();
+    let _ = tc_config::remember_provider(&app.cwd, &vendor_id, &api_model);
+
     let agent = agent.clone();
     let tx = tx.clone();
     let id = app.model.clone();
+    let note = if role != tc_config::catalog::ModelRole::Chat || multimodal {
+        format!("Now using {id} [{} · {modality}].", role.label())
+    } else {
+        format!("Now using {id}.")
+    };
     tokio::spawn(async move {
         agent.lock().await.set_provider(provider);
-        let _ = tx.send(AgentEvent::Notice { text: format!("Now using {id}.") }).await;
+        let _ = tx.send(AgentEvent::Notice { text: note }).await;
     });
+}
+
+/// Opens the `/model` picker with the choices for the active provider.
+fn open_model_picker(app: &mut App) {
+    let choices = crate::models::choices(&app.provider, "");
+    if choices.is_empty() {
+        app.note(format!(
+            "No catalogue entries for `{}`. Type `/model <id>` with a model id from that provider.",
+            app.provider
+        ));
+        return;
+    }
+    app.open_model_picker(app.provider.clone(), choices);
+}
+
+/// Opens the saved-chat picker, or explains that there is nothing to resume yet.
+fn open_chat_picker(app: &mut App) {
+    let chats = crate::chats::list(&app.cwd);
+    if chats.is_empty() {
+        app.note("No saved chats yet for this project. Chats are saved as you go.");
+        return;
+    }
+    app.open_chat_picker(chats);
+}
+
+/// Loads a saved chat into the transcript and the agent's history.
+fn load_chat(
+    id: &str,
+    app: &mut App,
+    config: &Config,
+    agent: &Arc<Mutex<Agent>>,
+    tx: &mpsc::Sender<AgentEvent>,
+) {
+    let Some(loaded) = crate::chats::load(&app.cwd, id) else {
+        app.note(format!("Could not load chat `{id}`."));
+        return;
+    };
+    let previous_model = app.model.clone();
+    let saved_model = loaded.summary.model.clone();
+    app.entry_times = vec![String::new(); loaded.entries.len()];
+    app.entries = loaded.entries;
+    app.cost = loaded.cost;
+    app.usage = loaded.usage;
+    app.scroll = 0;
+    app.note(format!(
+        "Resumed chat \"{}\" from {} ({} prompt(s), {}).",
+        loaded.summary.title,
+        loaded.summary.modified,
+        loaded.summary.prompts,
+        loaded.cost.display()
+    ));
+
+    let agent_handle = agent.clone();
+    let history = loaded.history;
+    tokio::spawn(async move {
+        agent_handle.lock().await.restore_history(history);
+    });
+
+    if !saved_model.is_empty() && saved_model != previous_model && saved_model != "unknown model" {
+        switch_model(Some(&saved_model), app, config, agent, tx);
+    }
+}
+
+/// Renders `/spent`: session, today, month and all-time totals, a sparkline and
+/// the most expensive models.
+fn spent_text(app: &App, request: Option<&str>) -> String {
+    if let Some(arg) = request {
+        if matches!(arg.trim().to_ascii_lowercase().as_str(), "reset" | "clear") {
+            return match tc_config::spend::clear() {
+                Ok(()) => "Spend ledger cleared.".to_owned(),
+                Err(err) => format!("Could not clear the spend ledger: {err}"),
+            };
+        }
+        return "Usage: /spent (show totals) or /spent reset (clear the local ledger).".to_owned();
+    }
+
+    let summary = tc_config::spend::summary();
+    let days: Vec<f64> = summary.days.iter().map(|(_, usd)| *usd).collect();
+    let daily_limit = if app.limits.daily_limit_usd > 0.0 {
+        format!(" / ${:.2}", app.limits.daily_limit_usd)
+    } else {
+        " / unlimited".to_owned()
+    };
+    let monthly_limit = if app.limits.monthly_limit_usd > 0.0 {
+        format!(" / ${:.2}", app.limits.monthly_limit_usd)
+    } else {
+        " / unlimited".to_owned()
+    };
+    let session_limit = if app.budget.session_limit_usd > 0.0 {
+        format!(" / ${:.2}", app.budget.session_limit_usd)
+    } else {
+        " / unlimited".to_owned()
+    };
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Spend — all time ${:.2} across {} billed turns",
+        summary.total_usd, summary.turns
+    );
+    let _ = writeln!(out, "  today    ${:.2}{daily_limit}", summary.today_usd);
+    let _ = writeln!(out, "  month    ${:.2}{monthly_limit}", summary.month_usd);
+    let _ = writeln!(out, "  session  {}{session_limit}", app.cost.display());
+    let _ = writeln!(out);
+    let _ = writeln!(out, "  last 14 days  {}", crate::components::sparkline(&days));
+    if !summary.models.is_empty() {
+        let _ = writeln!(out, "\n  by model:");
+        for (model, usd, turns) in summary.models.iter().take(6) {
+            let _ = writeln!(out, "    {model:<40} ${usd:.2}  ({turns} turn(s))");
+        }
+    }
+    out.push_str(
+        "\nSet limits with `/limit session <usd>`, `/limit daily <usd>`, `/limit monthly <usd>`.",
+    );
+    out
+}
+
+/// Handles `/limit`: shows limits, or changes one and saves it.
+fn handle_limit(request: Option<&str>, app: &mut App, config: &Config, agent: &Arc<Mutex<Agent>>) {
+    let Some(raw) = request.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        let summary = tc_config::spend::summary();
+        let show = |limit: f64| {
+            if limit > 0.0 { format!("${limit:.2}") } else { "unlimited".to_owned() }
+        };
+        app.note(format!(
+            "Spending limits\n  session  {}  (spent {})\n  daily    {}  (today ${:.2})\n  monthly  {}  (this month ${:.2})\n  warn at  {}% of the session limit\n\nChange with `/limit session <usd>`, `/limit daily <usd>`, `/limit monthly <usd>`, `/limit warn <percent>` or `/limit off`.",
+            show(app.budget.session_limit_usd),
+            app.cost.display(),
+            show(app.limits.daily_limit_usd),
+            summary.today_usd,
+            show(app.limits.monthly_limit_usd),
+            summary.month_usd,
+            app.budget.warn_at_percent
+        ));
+        return;
+    };
+
+    let lower = raw.to_ascii_lowercase();
+    if matches!(lower.as_str(), "off" | "reset" | "none") {
+        app.budget.session_limit_usd = 0.0;
+        app.limits.daily_limit_usd = 0.0;
+        app.limits.monthly_limit_usd = 0.0;
+    } else {
+        let (key, value) = raw
+            .split_once(char::is_whitespace)
+            .map_or(("session", raw), |(key, value)| (key, value.trim()));
+        match key.to_ascii_lowercase().as_str() {
+            "session" | "s" => {
+                if let Some(usd) = parse_usd(value) {
+                    app.budget.session_limit_usd = usd;
+                } else {
+                    app.note(format!(
+                        "`{value}` is not a USD amount. Example: `/limit session 5`."
+                    ));
+                    return;
+                }
+            }
+            "daily" | "d" => {
+                if let Some(usd) = parse_usd(value) {
+                    app.limits.daily_limit_usd = usd;
+                } else {
+                    app.note(format!("`{value}` is not a USD amount. Example: `/limit daily 10`."));
+                    return;
+                }
+            }
+            "monthly" | "m" => {
+                if let Some(usd) = parse_usd(value) {
+                    app.limits.monthly_limit_usd = usd;
+                } else {
+                    app.note(format!(
+                        "`{value}` is not a USD amount. Example: `/limit monthly 50`."
+                    ));
+                    return;
+                }
+            }
+            "warn" | "w" => match value.parse::<u8>() {
+                Ok(percent) if percent <= 100 => app.budget.warn_at_percent = percent,
+                _ => {
+                    app.note(
+                        "Warning threshold must be a whole number between 0 and 100.".to_owned(),
+                    );
+                    return;
+                }
+            },
+            _ => {
+                app.note("Usage: `/limit [session|daily|monthly] <usd>`, `/limit warn <percent>` or `/limit off`.".to_owned());
+                return;
+            }
+        }
+    }
+
+    let saved = Config { budget: app.budget, limits: app.limits, ..config.clone() };
+    let result = saved.save_budget().and(saved.save_limits());
+    let notice = match result {
+        Ok(_) => "Spending limits saved.".to_owned(),
+        Err(err) => format!("Limits applied for this session (could not save: {err})."),
+    };
+    app.note(notice);
+    if app.status == Status::BudgetExhausted && limit_block(app).is_none() {
+        app.status = Status::Idle;
+    }
+    let agent = agent.clone();
+    let budget = app.budget;
+    tokio::spawn(async move {
+        agent.lock().await.set_budget(budget);
+    });
+}
+
+/// Parses a non-negative USD amount, clamped to a sane maximum.
+fn parse_usd(text: &str) -> Option<f64> {
+    let value = text.trim().trim_start_matches('$').parse::<f64>().ok()?;
+    if value.is_finite() && (0.0..=1_000_000.0).contains(&value) { Some(value) } else { None }
+}
+
+/// Returns why a new prompt may not start, when a spending limit is exhausted.
+fn limit_block(app: &App) -> Option<String> {
+    let summary = tc_config::spend::summary();
+    if app.limits.daily_exhausted(summary.today_usd) {
+        return Some(format!(
+            "Stopped: the daily spend limit (${:.2}) is reached — today so far ${:.2}. Raise it with `/limit daily <usd>` or `/limit off`.",
+            app.limits.daily_limit_usd, summary.today_usd
+        ));
+    }
+    if app.limits.monthly_exhausted(summary.month_usd) {
+        return Some(format!(
+            "Stopped: the monthly spend limit (${:.2}) is reached — this month so far ${:.2}. Raise it with `/limit monthly <usd>` or `/limit off`.",
+            app.limits.monthly_limit_usd, summary.month_usd
+        ));
+    }
+    if app.budget.is_exhausted(app.cost.usd) {
+        return Some(format!(
+            "Stopped: the session spend limit (${:.2}) is reached — this session so far {}. Raise it with `/limit session <usd>` or `/limit off`.",
+            app.budget.session_limit_usd,
+            app.cost.display()
+        ));
+    }
+    None
 }
 
 /// Compacts the conversation and reports the outcome.

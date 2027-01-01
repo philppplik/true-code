@@ -7,12 +7,21 @@
 //!
 //! # Known models and unknown ones
 //!
-//! The built-in table covers the models most people reach for, with their prices.
-//! But gateways and local servers host catalogues far larger than this build can
-//! track. So every provider that proxies other models (OpenRouter, DeepSeek, xAI,
-//! Google, Ollama, llama.cpp, LM Studio, a custom endpoint) accepts any model id;
-//! one whose price we do not know says **so** rather than guessing — an invented
-//! price is worse than an absent one, because it looks like information.
+//! The built-in table covers the models most people reach for, with their prices,
+//! context windows and modalities. But gateways and local servers host catalogues
+//! far larger than this build can track. So every provider that proxies other
+//! models (OpenRouter, DeepSeek, xAI, Google, Ollama, llama.cpp, LM Studio, a custom
+//! endpoint) accepts any model id; one whose price we do not know says **so**
+//! rather than guessing — an invented price is worse than an absent one, because
+//! it looks like information.
+//!
+//! # Modalities
+//!
+//! A model is not only a text endpoint. OpenRouter also serves router models
+//! (`openrouter/auto`, `openrouter/auto-code`), image generators, video models,
+//! audio models and decision models. Each entry records what goes in and what
+//! comes out, so the model picker can label it and the request builder can send
+//! the right `modalities` field.
 //!
 //! # Prices
 //!
@@ -63,6 +72,60 @@ impl ProviderKind {
             Self::Anthropic => "Anthropic Messages",
             Self::OpenAi => "OpenAI Chat Completions",
             Self::Google => "Google Gemini",
+        }
+    }
+}
+
+/// What a model is for, derived from its output modality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelRole {
+    /// Chat model that produces text for the coding loop.
+    Chat,
+    /// Router that picks an underlying model per request.
+    Router,
+    /// Decision model that returns typed judgements.
+    Decision,
+    /// Image generation or editing model.
+    Image,
+    /// Video generation model.
+    Video,
+    /// Audio, speech or music model.
+    Audio,
+    /// Embedding or reranking model.
+    Embedding,
+}
+
+impl ModelRole {
+    /// Short badge shown in the model picker.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Router => "router",
+            Self::Decision => "decision",
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Embedding => "embed",
+        }
+    }
+
+    /// Derives a role from the output modalities a gateway reports.
+    #[must_use]
+    pub fn from_output(output: &[String]) -> Self {
+        let has = |want: &str| output.iter().any(|item| item.eq_ignore_ascii_case(want));
+        if has("decisions") {
+            Self::Decision
+        } else if has("video") {
+            Self::Video
+        } else if has("image") {
+            Self::Image
+        } else if has("audio") || has("speech") {
+            Self::Audio
+        } else if has("embeddings") || has("rerank") {
+            Self::Embedding
+        } else {
+            Self::Chat
         }
     }
 }
@@ -246,6 +309,12 @@ pub struct ModelInfo {
     /// `None` is honest rather than unhelpful: a made-up number would be
     /// indistinguishable from a real one in the cost display.
     pub price: Option<Price>,
+    /// What kind of model this is: chat, router, image, video, audio, decision.
+    pub role: ModelRole,
+    /// Input modalities the model accepts: text, image, audio, video, file.
+    pub input_modalities: Vec<String>,
+    /// Output modalities the model produces: text, image, audio, video, decisions.
+    pub output_modalities: Vec<String>,
 }
 
 impl ModelInfo {
@@ -263,7 +332,46 @@ impl ModelInfo {
     pub const fn api_key_env(&self) -> &'static str {
         self.vendor.api_key_env
     }
+
+    /// Whether the model is listed as free.
+    #[must_use]
+    pub fn is_free(&self) -> bool {
+        self.price.is_some_and(|price| price.input_per_mtok == 0.0 && price.output_per_mtok == 0.0)
+    }
+
+    /// Compact modality summary, e.g. `text+image→text`.
+    #[must_use]
+    pub fn modality_label(&self) -> String {
+        let arrow = "→";
+        format!("{}{arrow}{}", self.input_modalities.join("+"), self.output_modalities.join("+"))
+    }
+
+    /// Whether this model produces anything besides text.
+    #[must_use]
+    pub fn is_multimodal_output(&self) -> bool {
+        self.output_modalities.iter().any(|modality| modality != "text")
+    }
+
+    /// The output modalities to send in an OpenRouter request, when the model
+    /// produces both text and media.
+    #[must_use]
+    pub fn request_modalities(&self) -> Option<Vec<String>> {
+        if self.is_multimodal_output() { Some(self.output_modalities.clone()) } else { None }
+    }
 }
+
+/// Modality shorthands used by the catalogue table.
+const TEXT: &[&str] = &["text"];
+const TEXT_IMAGE: &[&str] = &["text", "image"];
+const TEXT_IMAGE_FILE: &[&str] = &["text", "image", "file"];
+const TEXT_AUDIO: &[&str] = &["text", "audio"];
+const TEXT_IMAGE_VIDEO: &[&str] = &["text", "image", "video"];
+const ALL_INPUTS: &[&str] = &["text", "image", "audio", "video", "file"];
+const IMAGE_TEXT: &[&str] = &["image", "text"];
+const TEXT_IMAGE_OUT: &[&str] = &["text", "image"];
+const TEXT_VIDEO_OUT: &[&str] = &["text", "video"];
+const TEXT_AUDIO_OUT: &[&str] = &["text", "audio"];
+const DECISIONS_OUT: &[&str] = &["decisions"];
 
 /// One entry of the built-in table.
 struct Known {
@@ -271,143 +379,463 @@ struct Known {
     api_model: &'static str,
     vendor: &'static str,
     context_window: u32,
-    price: Price,
+    price: Option<Price>,
+    role: ModelRole,
+    input: &'static [&'static str],
+    output: &'static [&'static str],
 }
 
-/// Models true-code ships with a price for.
+/// Helper for a text chat entry with a known price.
+const fn chat(
+    id: &'static str,
+    api_model: &'static str,
+    vendor: &'static str,
+    context_window: u32,
+    input: &'static [&'static str],
+    input_per_mtok: f64,
+    output_per_mtok: f64,
+) -> Known {
+    Known {
+        id,
+        api_model,
+        vendor,
+        context_window,
+        price: Some(Price {
+            input_per_mtok,
+            output_per_mtok,
+            cached_input_per_mtok: input_per_mtok * 0.1,
+            cache_write_per_mtok: 0.0,
+        }),
+        role: ModelRole::Chat,
+        input,
+        output: TEXT,
+    }
+}
+
+/// Helper for a router or multimodal entry whose price is decided per request.
+///
+/// Eight `const` fields keep the table above readable; a builder struct would
+/// add ceremony for no gain in a compile-time table.
+#[allow(clippy::too_many_arguments)]
+const fn special(
+    id: &'static str,
+    api_model: &'static str,
+    vendor: &'static str,
+    context_window: u32,
+    price: Option<Price>,
+    role: ModelRole,
+    input: &'static [&'static str],
+    output: &'static [&'static str],
+) -> Known {
+    Known { id, api_model, vendor, context_window, price, role, input, output }
+}
+
+/// Models true-code ships with a price and modality for.
 static KNOWN: &[Known] = &[
-    Known {
-        id: "anthropic/claude-sonnet-4-5",
-        api_model: "claude-sonnet-4-5",
-        vendor: "anthropic",
-        context_window: 200_000,
-        price: Price {
-            input_per_mtok: 3.0,
-            output_per_mtok: 15.0,
-            cached_input_per_mtok: 0.30,
-            cache_write_per_mtok: 3.75,
-        },
-    },
-    Known {
-        id: "anthropic/claude-haiku-4-5",
-        api_model: "claude-haiku-4-5",
-        vendor: "anthropic",
-        context_window: 200_000,
-        price: Price {
-            input_per_mtok: 1.0,
-            output_per_mtok: 5.0,
-            cached_input_per_mtok: 0.10,
-            cache_write_per_mtok: 1.25,
-        },
-    },
-    Known {
-        id: "openai/gpt-4.1",
-        api_model: "gpt-4.1",
-        vendor: "openai",
-        context_window: 1_000_000,
-        price: Price {
-            input_per_mtok: 2.00,
-            output_per_mtok: 8.00,
-            cached_input_per_mtok: 0.50,
+    chat(
+        "anthropic/claude-sonnet-4-5",
+        "claude-sonnet-4-5",
+        "anthropic",
+        200_000,
+        TEXT_IMAGE_FILE,
+        3.0,
+        15.0,
+    ),
+    chat(
+        "anthropic/claude-haiku-4-5",
+        "claude-haiku-4-5",
+        "anthropic",
+        200_000,
+        TEXT_IMAGE_FILE,
+        1.0,
+        5.0,
+    ),
+    chat("openai/gpt-4.1", "gpt-4.1", "openai", 1_000_000, TEXT_IMAGE_FILE, 2.00, 8.00),
+    chat("openai/gpt-4.1-mini", "gpt-4.1-mini", "openai", 1_000_000, TEXT_IMAGE_FILE, 0.40, 1.60),
+    chat(
+        "google/gemini-2.5-pro",
+        "gemini-2.5-pro",
+        "google",
+        1_048_576,
+        TEXT_IMAGE_VIDEO,
+        1.25,
+        10.00,
+    ),
+    chat(
+        "google/gemini-2.5-flash",
+        "gemini-2.5-flash",
+        "google",
+        1_048_576,
+        TEXT_IMAGE_VIDEO,
+        0.30,
+        2.50,
+    ),
+    chat("deepseek/deepseek-chat", "deepseek-chat", "deepseek", 128_000, TEXT, 0.28, 0.42),
+    chat("deepseek/deepseek-reasoner", "deepseek-reasoner", "deepseek", 128_000, TEXT, 0.28, 0.42),
+    chat("grok/grok-4", "grok-4", "grok", 256_000, TEXT_IMAGE_FILE, 3.00, 15.00),
+    // OpenRouter: the same models reached through one gateway, plus the routers
+    // and media models only the gateway exposes.
+    chat(
+        "openrouter/anthropic/claude-sonnet-4.5",
+        "anthropic/claude-sonnet-4.5",
+        "openrouter",
+        1_000_000,
+        TEXT_IMAGE_FILE,
+        3.0,
+        15.0,
+    ),
+    chat(
+        "openrouter/openai/gpt-4.1-mini",
+        "openai/gpt-4.1-mini",
+        "openrouter",
+        1_000_000,
+        TEXT_IMAGE_FILE,
+        0.40,
+        1.60,
+    ),
+    chat(
+        "openrouter/anthropic/claude-sonnet-4.6",
+        "anthropic/claude-sonnet-4.6",
+        "openrouter",
+        1_000_000,
+        TEXT_IMAGE_FILE,
+        3.0,
+        15.0,
+    ),
+    chat(
+        "openrouter/anthropic/claude-opus-4.5",
+        "anthropic/claude-opus-4.5",
+        "openrouter",
+        200_000,
+        TEXT_IMAGE_FILE,
+        5.0,
+        25.0,
+    ),
+    chat(
+        "openrouter/anthropic/claude-haiku-4.5",
+        "anthropic/claude-haiku-4.5",
+        "openrouter",
+        200_000,
+        TEXT_IMAGE_FILE,
+        1.0,
+        5.0,
+    ),
+    chat(
+        "openrouter/openai/gpt-5",
+        "openai/gpt-5",
+        "openrouter",
+        400_000,
+        TEXT_IMAGE_FILE,
+        1.25,
+        10.0,
+    ),
+    chat(
+        "openrouter/openai/gpt-5-mini",
+        "openai/gpt-5-mini",
+        "openrouter",
+        400_000,
+        TEXT_IMAGE_FILE,
+        0.25,
+        2.0,
+    ),
+    chat(
+        "openrouter/openai/gpt-5.1",
+        "openai/gpt-5.1",
+        "openrouter",
+        400_000,
+        TEXT_IMAGE_FILE,
+        1.25,
+        10.0,
+    ),
+    chat(
+        "openrouter/openai/gpt-5.1-codex-max",
+        "openai/gpt-5.1-codex-max",
+        "openrouter",
+        400_000,
+        TEXT_IMAGE,
+        1.25,
+        10.0,
+    ),
+    chat(
+        "openrouter/google/gemini-2.5-pro",
+        "google/gemini-2.5-pro",
+        "openrouter",
+        1_048_576,
+        TEXT_IMAGE_VIDEO,
+        1.25,
+        10.0,
+    ),
+    chat(
+        "openrouter/google/gemini-2.5-flash",
+        "google/gemini-2.5-flash",
+        "openrouter",
+        1_048_576,
+        TEXT_IMAGE_VIDEO,
+        0.30,
+        2.50,
+    ),
+    chat(
+        "openrouter/google/gemini-3.1-pro-preview",
+        "google/gemini-3.1-pro-preview",
+        "openrouter",
+        1_048_576,
+        ALL_INPUTS,
+        2.0,
+        12.0,
+    ),
+    chat(
+        "openrouter/google/gemini-3.1-flash-lite",
+        "google/gemini-3.1-flash-lite",
+        "openrouter",
+        1_048_576,
+        ALL_INPUTS,
+        0.25,
+        1.5,
+    ),
+    chat(
+        "openrouter/google/gemini-helium",
+        "google/gemini-helium",
+        "openrouter",
+        1_048_576,
+        ALL_INPUTS,
+        1.5,
+        7.5,
+    ),
+    chat(
+        "openrouter/deepseek/deepseek-chat",
+        "deepseek/deepseek-chat",
+        "openrouter",
+        163_840,
+        TEXT,
+        0.2574,
+        1.0287,
+    ),
+    chat(
+        "openrouter/meta-llama/llama-4-maverick",
+        "meta-llama/llama-4-maverick",
+        "openrouter",
+        524_288,
+        TEXT_IMAGE,
+        0.35,
+        1.0,
+    ),
+    chat(
+        "openrouter/qwen/qwen4-max",
+        "qwen/qwen4-max",
+        "openrouter",
+        1_000_000,
+        TEXT_IMAGE_VIDEO,
+        1.425,
+        4.275,
+    ),
+    chat(
+        "openrouter/qwen/qwen3-coder-next",
+        "qwen/qwen3-coder-next",
+        "openrouter",
+        262_144,
+        TEXT,
+        0.12,
+        0.8,
+    ),
+    chat(
+        "openrouter/mistralai/mistral-large-2512",
+        "mistralai/mistral-large-2512",
+        "openrouter",
+        262_144,
+        TEXT_IMAGE_FILE,
+        0.5,
+        1.5,
+    ),
+    chat(
+        "openrouter/x-ai/grok-4.7",
+        "x-ai/grok-4.7",
+        "openrouter",
+        500_000,
+        TEXT_IMAGE_FILE,
+        2.0,
+        6.0,
+    ),
+    chat(
+        "openrouter/x-ai/grok-4.20",
+        "x-ai/grok-4.20",
+        "openrouter",
+        2_000_000,
+        TEXT_IMAGE_FILE,
+        1.25,
+        2.5,
+    ),
+    // Routers: the gateway picks the model per request.
+    special(
+        "openrouter/openrouter/auto",
+        "openrouter/auto",
+        "openrouter",
+        2_000_000,
+        None,
+        ModelRole::Router,
+        ALL_INPUTS,
+        TEXT_IMAGE_OUT,
+    ),
+    special(
+        "openrouter/openrouter/auto-code",
+        "openrouter/auto-code",
+        "openrouter",
+        2_000_000,
+        None,
+        ModelRole::Router,
+        ALL_INPUTS,
+        TEXT_IMAGE_OUT,
+    ),
+    special(
+        "openrouter/openrouter/auto-beta",
+        "openrouter/auto-beta",
+        "openrouter",
+        2_000_000,
+        None,
+        ModelRole::Router,
+        ALL_INPUTS,
+        TEXT_IMAGE_OUT,
+    ),
+    special(
+        "openrouter/openrouter/free",
+        "openrouter/free",
+        "openrouter",
+        200_000,
+        Some(Price::FREE),
+        ModelRole::Router,
+        TEXT_IMAGE,
+        TEXT,
+    ),
+    special(
+        "openrouter/openrouter/fusion",
+        "openrouter/fusion",
+        "openrouter",
+        1_000_000,
+        None,
+        ModelRole::Router,
+        TEXT,
+        TEXT,
+    ),
+    special(
+        "openrouter/openrouter/bodybuilder",
+        "openrouter/bodybuilder",
+        "openrouter",
+        128_000,
+        None,
+        ModelRole::Router,
+        TEXT,
+        TEXT,
+    ),
+    // Image, video, audio and decision models.
+    special(
+        "openrouter/google/gemini-3-pro-image",
+        "google/gemini-3-pro-image",
+        "openrouter",
+        131_072,
+        Some(Price {
+            input_per_mtok: 2.0,
+            output_per_mtok: 12.0,
+            cached_input_per_mtok: 0.0,
             cache_write_per_mtok: 0.0,
-        },
-    },
-    Known {
-        id: "openai/gpt-4.1-mini",
-        api_model: "gpt-4.1-mini",
-        vendor: "openai",
-        context_window: 1_000_000,
-        price: Price {
-            input_per_mtok: 0.40,
-            output_per_mtok: 1.60,
-            cached_input_per_mtok: 0.10,
+        }),
+        ModelRole::Image,
+        IMAGE_TEXT,
+        TEXT_IMAGE_OUT,
+    ),
+    special(
+        "openrouter/google/gemini-nano-banana-3",
+        "google/gemini-nano-banana-3",
+        "openrouter",
+        131_072,
+        Some(Price {
+            input_per_mtok: 1.5,
+            output_per_mtok: 7.5,
+            cached_input_per_mtok: 0.0,
             cache_write_per_mtok: 0.0,
-        },
-    },
-    Known {
-        id: "google/gemini-2.5-pro",
-        api_model: "gemini-2.5-pro",
-        vendor: "google",
-        context_window: 1_048_576,
-        price: Price {
-            input_per_mtok: 1.25,
-            output_per_mtok: 10.00,
-            cached_input_per_mtok: 0.31,
+        }),
+        ModelRole::Image,
+        IMAGE_TEXT,
+        TEXT_IMAGE_OUT,
+    ),
+    special(
+        "openrouter/google/gemini-omni-1.2-flash",
+        "google/gemini-omni-1.2-flash",
+        "openrouter",
+        131_072,
+        Some(Price {
+            input_per_mtok: 1.5,
+            output_per_mtok: 9.0,
+            cached_input_per_mtok: 0.0,
             cache_write_per_mtok: 0.0,
-        },
-    },
-    Known {
-        id: "google/gemini-2.5-flash",
-        api_model: "gemini-2.5-flash",
-        vendor: "google",
-        context_window: 1_048_576,
-        price: Price {
-            input_per_mtok: 0.30,
-            output_per_mtok: 2.50,
-            cached_input_per_mtok: 0.075,
+        }),
+        ModelRole::Video,
+        TEXT_IMAGE_VIDEO,
+        TEXT_VIDEO_OUT,
+    ),
+    special(
+        "openrouter/openai/gpt-audio",
+        "openai/gpt-audio",
+        "openrouter",
+        128_000,
+        Some(Price {
+            input_per_mtok: 2.5,
+            output_per_mtok: 10.0,
+            cached_input_per_mtok: 0.0,
             cache_write_per_mtok: 0.0,
-        },
-    },
-    Known {
-        id: "deepseek/deepseek-chat",
-        api_model: "deepseek-chat",
-        vendor: "deepseek",
-        context_window: 128_000,
-        price: Price {
-            input_per_mtok: 0.28,
-            output_per_mtok: 0.42,
-            cached_input_per_mtok: 0.028,
+        }),
+        ModelRole::Audio,
+        TEXT_AUDIO,
+        TEXT_AUDIO_OUT,
+    ),
+    special(
+        "openrouter/openai/gpt-audio-mini",
+        "openai/gpt-audio-mini",
+        "openrouter",
+        128_000,
+        Some(Price {
+            input_per_mtok: 0.6,
+            output_per_mtok: 2.4,
+            cached_input_per_mtok: 0.0,
             cache_write_per_mtok: 0.0,
-        },
-    },
-    Known {
-        id: "deepseek/deepseek-reasoner",
-        api_model: "deepseek-reasoner",
-        vendor: "deepseek",
-        context_window: 128_000,
-        price: Price {
-            input_per_mtok: 0.28,
-            output_per_mtok: 0.42,
-            cached_input_per_mtok: 0.028,
+        }),
+        ModelRole::Audio,
+        TEXT_AUDIO,
+        TEXT_AUDIO_OUT,
+    ),
+    special(
+        "openrouter/google/lyria-4",
+        "google/lyria-4",
+        "openrouter",
+        1_048_576,
+        Some(Price::FREE),
+        ModelRole::Audio,
+        TEXT_AUDIO,
+        TEXT_AUDIO_OUT,
+    ),
+    special(
+        "openrouter/baseten/groundhog-1",
+        "baseten/groundhog-1",
+        "openrouter",
+        16_384,
+        Some(Price {
+            input_per_mtok: 0.035,
+            output_per_mtok: 0.0,
+            cached_input_per_mtok: 0.0,
             cache_write_per_mtok: 0.0,
-        },
-    },
-    Known {
-        id: "grok/grok-4",
-        api_model: "grok-4",
-        vendor: "grok",
-        context_window: 256_000,
-        price: Price {
-            input_per_mtok: 3.00,
-            output_per_mtok: 15.00,
-            cached_input_per_mtok: 0.75,
-            cache_write_per_mtok: 0.0,
-        },
-    },
-    Known {
-        id: "openrouter/anthropic/claude-sonnet-4.5",
-        api_model: "anthropic/claude-sonnet-4.5",
-        vendor: "openrouter",
-        context_window: 200_000,
-        price: Price {
-            input_per_mtok: 3.0,
-            output_per_mtok: 15.0,
-            cached_input_per_mtok: 0.30,
-            cache_write_per_mtok: 3.75,
-        },
-    },
-    Known {
-        id: "openrouter/openai/gpt-4.1-mini",
-        api_model: "openai/gpt-4.1-mini",
-        vendor: "openrouter",
-        context_window: 1_000_000,
-        price: Price {
-            input_per_mtok: 0.40,
-            output_per_mtok: 1.60,
-            cached_input_per_mtok: 0.10,
-            cache_write_per_mtok: 0.0,
-        },
-    },
+        }),
+        ModelRole::Decision,
+        TEXT_IMAGE,
+        DECISIONS_OUT,
+    ),
+    special(
+        "openrouter/baseten/bison-1",
+        "baseten/bison-1",
+        "openrouter",
+        32_768,
+        None,
+        ModelRole::Decision,
+        TEXT_IMAGE,
+        DECISIONS_OUT,
+    ),
 ];
 
 /// Context window assumed for a model we have never heard of.
@@ -421,6 +849,12 @@ const UNKNOWN_CONTEXT_WINDOW: u32 = 128_000;
 #[must_use]
 pub fn catalog() -> Vec<ModelInfo> {
     KNOWN.iter().map(build).collect()
+}
+
+/// Every catalogued model for one provider, in table order.
+#[must_use]
+pub fn catalog_for(provider: &str) -> Vec<ModelInfo> {
+    KNOWN.iter().filter(|known| known.vendor == provider).map(build).collect()
 }
 
 /// Resolves a model identifier against a chosen provider.
@@ -439,10 +873,13 @@ pub fn catalog() -> Vec<ModelInfo> {
 pub fn lookup_for(provider: &'static Vendor, id: &str) -> Option<ModelInfo> {
     let bare = id.strip_prefix(&format!("{}/", provider.id)).unwrap_or(id);
 
-    // The table wins when it knows the model, because it knows the price.
-    let catalogued = KNOWN
-        .iter()
-        .find(|known| known.vendor == provider.id && (known.id == id || known.api_model == bare));
+    // The table wins when it knows the model, because it knows the price and
+    // the modalities. Router ids such as `openrouter/auto` carry a slash of their
+    // own, so the unprefixed spelling is checked too.
+    let catalogued = KNOWN.iter().find(|known| {
+        known.vendor == provider.id
+            && (known.id == id || known.api_model == bare || known.api_model == id)
+    });
     if let Some(known) = catalogued {
         return Some(build(known));
     }
@@ -451,6 +888,9 @@ pub fn lookup_for(provider: &'static Vendor, id: &str) -> Option<ModelInfo> {
         return None;
     }
 
+    // `:free` variants are free by OpenRouter's own convention.
+    let price = if bare.ends_with(":free") { Some(Price::FREE) } else { None };
+
     Some(ModelInfo {
         id: format!("{}/{bare}", provider.id),
         api_model: bare.to_owned(),
@@ -458,7 +898,10 @@ pub fn lookup_for(provider: &'static Vendor, id: &str) -> Option<ModelInfo> {
         base_url: provider.base_url.to_owned(),
         protocol: provider.kind,
         context_window: UNKNOWN_CONTEXT_WINDOW,
-        price: None,
+        price,
+        role: ModelRole::Chat,
+        input_modalities: vec!["text".to_owned()],
+        output_modalities: vec!["text".to_owned()],
     })
 }
 
@@ -485,7 +928,10 @@ fn build(known: &Known) -> ModelInfo {
         base_url: vendor.base_url.to_owned(),
         protocol: vendor.kind,
         context_window: known.context_window,
-        price: Some(known.price),
+        price: known.price,
+        role: known.role,
+        input_modalities: known.input.iter().map(|item| (*item).to_owned()).collect(),
+        output_modalities: known.output.iter().map(|item| (*item).to_owned()).collect(),
     }
 }
 
@@ -509,18 +955,24 @@ mod tests {
     }
 
     #[test]
-    fn every_entry_names_a_known_vendor_and_is_priced() {
+    fn every_entry_names_a_known_vendor_and_has_modalities() {
         for info in catalog() {
             assert!(info.context_window > 0, "{} has no context window", info.id);
-            assert!(info.price.is_some(), "{} is catalogued without a price", info.id);
             assert!(!info.api_key_env().is_empty());
+            assert!(!info.input_modalities.is_empty(), "{} has no input modalities", info.id);
+            assert!(!info.output_modalities.is_empty(), "{} has no output modalities", info.id);
+            if info.role == ModelRole::Chat {
+                assert!(info.price.is_some(), "{} is a chat model without a price", info.id);
+            }
         }
     }
 
     #[test]
     fn cached_input_is_never_more_expensive_than_fresh_input() {
         for info in catalog() {
-            let price = info.price.expect("catalogued models are priced");
+            let Some(price) = info.price else {
+                continue;
+            };
             assert!(
                 price.cached_input_per_mtok <= price.input_per_mtok,
                 "{} prices cache reads above fresh input — likely a typo",
@@ -564,6 +1016,7 @@ mod tests {
 
         assert_eq!(info.api_model, "inclusionai/ling-3.0-flash-vl:free");
         assert_eq!(info.vendor.id, "openrouter");
+        assert!(info.is_free(), "a :free variant is free by convention");
     }
 
     #[test]
@@ -636,6 +1089,45 @@ mod tests {
 
         assert!(info.price.is_some(), "the table wins over the passthrough");
         assert_eq!(info.api_model, "anthropic/claude-sonnet-4.5");
+    }
+
+    #[test]
+    fn router_models_resolve_with_their_own_slash() {
+        let openrouter = vendor("openrouter").expect("known");
+        for spelling in ["openrouter/auto", "openrouter/openrouter/auto"] {
+            let info = lookup_for(openrouter, spelling).expect("router resolves");
+            assert_eq!(info.api_model, "openrouter/auto");
+            assert_eq!(info.role, ModelRole::Router);
+        }
+        let code = lookup_for(openrouter, "openrouter/auto-code").expect("code router resolves");
+        assert_eq!(code.role, ModelRole::Router);
+    }
+
+    #[test]
+    fn media_and_decision_models_carry_their_modalities() {
+        let openrouter = vendor("openrouter").expect("known");
+
+        let image = lookup_for(openrouter, "google/gemini-3-pro-image").expect("resolves");
+        assert_eq!(image.role, ModelRole::Image);
+        assert_eq!(image.output_modalities, vec!["text", "image"]);
+        assert_eq!(image.request_modalities(), Some(vec!["text".to_owned(), "image".to_owned()]));
+
+        let video = lookup_for(openrouter, "google/gemini-omni-1.2-flash").expect("resolves");
+        assert_eq!(video.role, ModelRole::Video);
+
+        let audio = lookup_for(openrouter, "openai/gpt-audio").expect("resolves");
+        assert_eq!(audio.role, ModelRole::Audio);
+
+        let decision = lookup_for(openrouter, "baseten/groundhog-1").expect("resolves");
+        assert_eq!(decision.role, ModelRole::Decision);
+        assert_eq!(decision.output_modalities, vec!["decisions"]);
+    }
+
+    #[test]
+    fn a_chat_model_asks_for_no_special_modalities() {
+        let info = lookup("openrouter/anthropic/claude-sonnet-4.6").expect("resolves");
+        assert_eq!(info.request_modalities(), None);
+        assert!(info.modality_label().contains("→text"));
     }
 
     #[test]
