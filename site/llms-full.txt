@@ -1,0 +1,120 @@
+# true-code — full LLM-readable summary
+
+Source: https://trc.philipp-paulik.de/
+Repository: https://github.com/philppplik/true-code
+License: MIT
+Version: 0.4.0
+
+## Definition
+
+true-code is an open-source AI coding agent and code harness written in Rust. It connects an AI model to your real project files and runs in three interfaces that share one engine and one `.truecode/` config: a terminal UI (TUI), a headless CLI for scripts and CI, and a native desktop app built with Tauri 2. It is model-agnostic and has no telemetry and no account.
+
+## The three guarantees
+
+1. **Right — proof instead of claims.** Every run ends with a proof block built from what the harness observed: files changed, commands run, exit codes. If nothing checked the change, it says UNVERIFIED in red. `truecode verify` detects the project's build, test and lint commands without configuration.
+2. **Reliable — rules that hold.** Diffs before writes, a hard budget that halts the run, guard rails that stop with a reason (budget, turn limit, loop), and project rules in `.truecode/constraints.toml` that are checked mechanically before a change applies.
+3. **Knowledge — grounded in your files.** The agent reads the real project, restates project instructions on every request (`TRUECODE.md`, `AGENTS.md`, `CLAUDE.md`), and loads skills from `.truecode/skills/<name>/SKILL.md` only when the task matches.
+
+## Cost and safety
+
+- Every turn shows tokens, cache hits and dollars in the transcript.
+- Session, daily and monthly budget limits live in config and `/settings`; reaching the limit blocks further prompts with a reason while local commands stay available.
+- Default permission mode is read-only. `write` adds file edits with diff confirmation; `full` adds shell commands, each shown before it runs.
+- Enter never approves. Catastrophic commands are refused outright; headless runs refuse changes unless `--yes` is given.
+- URL fetches reject local and private addresses. File tools stay inside the project root. Results are capped at 32 kB with a visible truncation marker.
+- MCP server tools are namespaced `mcp__<server>__<tool>` and every call waits for a human; a server's read-only hint is ignored.
+- Keys come from the environment or the OS keyring; they are never written into a config file.
+- `unsafe` Rust is forbidden workspace-wide. CI runs CodeQL, dependency review, RustSec advisories and secret scanning.
+
+## Interfaces
+
+- `truecode` — interactive TUI with transcript, sidebar (model, mode, spend, cache hit rate, context gauge, plan, proof verdict), slash-command palette, diff approvals, themes, settings and boot intro.
+- `truecode -p "prompt"` — headless mode; prints the answer to stdout. Read-only unless `--yes` is passed.
+- `true-code desktop` — native Tauri 2 app with chat, overview, providers and models, doctor, verify, learn, sessions, tools, rules, skills and commands, hooks, MCP servers, settings and about.
+- `truecode verify`, `truecode doctor`, `truecode undo`, `truecode constraints`, `truecode learn`, `truecode models`, `truecode themes`, `truecode hooks`, `truecode mcp`, `truecode logs`, `truecode auth`, `truecode update`, `truecode about`.
+
+## Providers
+
+Anthropic, OpenAI, Google Gemini (native API), DeepSeek, OpenRouter, Grok (xAI), Ollama, llama.cpp, LM Studio, and any custom endpoint speaking the OpenAI, Anthropic or Google protocol (with or without `/v1`). OpenRouter models include chat, router, decision, image, video, audio and embedding roles; `truecode models [filter]` lists live models and prices.
+
+## Install
+
+Windows (PowerShell):
+```
+irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex
+```
+
+macOS / Linux:
+```
+curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh
+```
+
+From source (Rust 1.88+):
+```
+cargo install --git https://github.com/philppplik/true-code --locked
+```
+
+First run:
+```
+truecode auth login openrouter   # or anthropic, openai, google, deepseek, grok
+truecode doctor
+truecode
+```
+
+Desktop downloads: GitHub releases carry `truecode-desktop-windows-x64-setup.exe` (plus portable exe), `truecode-desktop-macos-arm64.dmg` / `x64.dmg`, and `truecode-desktop-linux-x64.AppImage` / `.deb`. Update checks verify `SHA256SUMS.txt`.
+
+## Configuration locations
+
+- `.truecode/` in the project: sessions, checkpoints and undo backups, constraints, hooks, MCP config, skills, commands and custom themes.
+- User config directory (`~/.config/true-code/config.toml` on Unix, `%APPDATA%\true-code\config\config.toml` on Windows): theme, colours, boot intro, UI preferences, spend ledger and limits.
+
+## Honest limits
+
+- Undo restores checkpoints from the session log; it is not version control and will overwrite hand edits made after a checkpoint.
+- Shell commands in full mode run with your user privileges; true-code is not a container sandbox.
+- `--yes` approves everything in headless runs except project-rule violations.
+- Desktop builds are not yet code-signed on Windows or notarized on macOS; there is no winget, Homebrew or Microsoft Store package yet.
+
+## FAQ
+
+**What is true-code in one sentence?**
+true-code is an open-source AI coding agent and code harness written in Rust. It runs as a terminal UI, a headless CLI and a native desktop app, connects to hosted or local models, and shows what it changed, what it cost and whether the change was verified.
+
+**Is true-code free?**
+Yes. It is MIT-licensed and free to use, read and modify. You pay your model provider for tokens, or nothing with a local model.
+
+**Does it send my code anywhere?**
+Only to the provider endpoint you configure. No telemetry, no account; the website has no cookies, trackers or external fonts.
+
+**Can I use it with local models?**
+Yes. Ollama, llama.cpp and LM Studio are first-class providers and need no key. Custom OpenAI/Anthropic/Google endpoints work too.
+
+**Do I need an API key?**
+Only for hosted providers. Local servers work keyless. Store hosted keys in the OS keyring with `truecode auth login <provider>`.
+
+**Which systems?**
+Windows, macOS and Linux; CLI builds for x64 and ARM64; desktop via Tauri 2 (WebView2, WebKitGTK 4.1, WKWebView).
+
+**Do I need the desktop app?**
+No. CLI and TUI are the full harness. The desktop app is a second interface over the same engine.
+
+**How is it different from opencode, Claude Code or Codex CLI?**
+All connect a model to your repo. true-code is MIT-licensed, Rust, and adds proof blocks from observed exit codes, live cost per turn with a hard budget cap, and a comprehension check. If you want a huge provider catalogue or plugin ecosystem, opencode is a good choice; if you want bill and evidence in one place, true-code is built for that.
+
+**How do I undo a change?**
+`truecode undo` in a shell or `/undo` in the TUI; works after the session ended; run again to step further back.
+
+**What does `--learn` do?**
+Asks one question about the change, explains the answer, keeps no scores or streaks. `truecode learn` lists what to revisit.
+
+**Where does it keep files?**
+Project data in `.truecode/`; user-wide settings in the OS config directory, never in the repository.
+
+## Links
+
+- Website: https://trc.philipp-paulik.de/
+- Repository: https://github.com/philppplik/true-code
+- Releases: https://github.com/philppplik/true-code/releases/latest
+- Install guide: https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md
+- Security policy: https://github.com/philppplik/true-code/blob/main/SECURITY.md
+- Developer: https://trc.philipp-paulik.de/entwickler/philipp-paulik/

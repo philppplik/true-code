@@ -1,9 +1,11 @@
 <svg width="138" height="138" viewBox="0 0 138 138" fill="none" xmlns="http://www.w3.org/2000/svg">
-<defs>
-  <linearGradient id="tc-brand" x1="0" y1="0" x2="138" y2="138" gradientUnits="userSpaceOnUse">
-    <stop stop-color="#38bdf8"/>
-    <stop offset="1" stop-color="#a78bfa"/>
-  </linearGradient>
-</defs>
-<path d="M0 53H41L0 85V138L94 106H41V53H138V0H0V53Z" fill="url(#tc-brand)"/>
+  <defs>
+    <linearGradient id="tc-mesh" x1="0" y1="0" x2="138" y2="138" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff6b6b"/>
+      <stop offset="0.18" stop-color="#ffd166"/>
+      <stop offset="0.56" stop-color="#05d6a1"/>
+      <stop offset="1" stop-color="#128ab3"/>
+    </linearGradient>
+  </defs>
+  <path d="M0 53H41L0 85V138L94 106H41V53H138V0H0V53Z" fill="url(#tc-mesh)"/>
 </svg>

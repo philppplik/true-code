@@ -1,8 +1,56 @@
 # true-code
 
-> Open-source agentic coding harness in Rust (MIT) for the terminal and the desktop. Shows what the agent did and what it cost: live cost per turn, a hard session budget, diff preview before every write, and evidence blocks with exit codes instead of self-reported success. Interfaces: headless CLI, TUI and a native Tauri 2 desktop app for Windows, macOS and Linux — all sharing one engine and one .truecode/ config. Providers: Anthropic, OpenAI, Google Gemini, DeepSeek, OpenRouter, Grok, Ollama, llama.cpp, LM Studio and custom endpoints; keys in the OS keyring or environment, local servers need none. No telemetry, no account.
+> true-code is an open-source AI coding agent and code harness written in Rust (MIT) for the terminal and the desktop. It runs as a terminal TUI, a headless CLI for scripts and CI, and a native Tauri 2 desktop app on Windows, macOS and Linux. It is built around three guarantees: verified results from observed exit codes, live cost per turn with a hard session budget, and knowledge grounded in your project files. No telemetry, no account.
+
+## What is true-code?
+
+true-code is an agentic coding harness — also called an AI coding agent or AI pair programmer — that connects a hosted or local model to your repository. The model can read files, search the project, edit with a diff preview, run commands when allowed, and use MCP tools. The harness, not the model, decides what was verified and reports what each turn cost.
+
+- Category: AI coding agent / code harness / terminal coding agent
+- Alternatives people compare: Claude Code, opencode, Codex CLI, Aider, Cursor
+- Language: Rust (MSRV 1.88), no unsafe code
+- License: MIT
+- Version: 0.4.0
+- Platforms: Windows, macOS, Linux (x64 and ARM64)
+- Interfaces: terminal TUI (`truecode`), headless CLI (`truecode -p`), desktop app (`true-code desktop`)
+
+## Core features
+
+- **Verified proof blocks.** Every run ends with what the harness observed: files changed, commands run, exit codes. Changed code that nothing checked is reported as UNVERIFIED.
+- **Live cost and budgets.** Token and cost accounting for every provider, including cache reads. A session, daily and monthly budget cap halts the run with a reason.
+- **Approval before writes.** Every edit is a diff, every shell command and URL fetch is shown before it runs. Enter never approves. Three permission modes: read-only (default), write and full.
+- **Project rules that get checked.** `.truecode/constraints.toml` rules are restated to the model and verified mechanically against each change.
+- **Undo and an auditable log.** Every write is checkpointed; `/undo` or `truecode undo` restores it. Sessions are append-only JSONL under `.truecode/sessions/`.
+- **Learn mode.** `--learn` asks one comprehension question about the change, with an explanation and no scores or streaks.
+- **Extensible.** MCP servers, shell hooks, skills (`SKILL.md`), custom slash commands, project instructions (`TRUECODE.md`, `AGENTS.md`, `CLAUDE.md`), custom themes.
+- **Themes and TUI.** Thirteen built-in themes including the Mesh brand palette, six settings tabs, transcript detail levels, timestamps, loader styles, ASCII/block wordmark and OpenRouter model picker with role and modality tags.
+
+## Providers and models
+
+Anthropic, OpenAI, Google Gemini (native API), DeepSeek, OpenRouter, Grok (xAI), Ollama, llama.cpp, LM Studio and any custom OpenAI-, Anthropic- or Google-compatible endpoint. Keys are read from the environment or the OS keyring, never from a config file true-code writes. Local servers need no key. OpenRouter covers chat, router, decision, image, video, audio and embedding models.
+
+## How true-code compares
+
+- **opencode:** broad provider catalogue, plugin ecosystem, client/server architecture and multi-session. Choose opencode for breadth; choose true-code for proof blocks, cost transparency and a single Rust binary with no runtime.
+- **Claude Code:** proprietary and tied to Anthropic models. true-code is MIT-licensed and model-agnostic.
+- **Codex CLI:** Apache-2.0 terminal agent. true-code adds a hard budget cap, proof blocks with exit codes and a comprehension mode.
+- **Aider:** strong git-native pair programmer. true-code adds a native desktop app, MCP, hooks and cost guard rails.
+- **Cursor:** a complete IDE. true-code is a harness for the terminal, scripts and a native window, not an editor.
+
+## Install in short
+
+Windows (PowerShell):
+`irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex`
+
+macOS / Linux:
+`curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh`
+
+Then: `truecode auth login openrouter` (or anthropic, openai, google, deepseek, grok), `truecode doctor`, `truecode`.
+
+## Key links
 
 - Website: https://trc.philipp-paulik.de/
+- Full LLM-readable text: https://trc.philipp-paulik.de/llms-full.txt
 - Repository: https://github.com/philppplik/true-code
 - Releases (CLI binaries and desktop installers): https://github.com/philppplik/true-code/releases/latest
 - Install guide: https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md
