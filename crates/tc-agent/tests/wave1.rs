@@ -182,3 +182,49 @@ fn secrets_in_tool_output_are_redacted_before_reaching_the_model() {
         assert!(history.contains("[REDACTED]"), "{history}");
     });
 }
+
+#[test]
+fn a_write_subagent_cannot_escalate_a_read_only_session() {
+    let dir = workspace();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        call_tool(
+            "1",
+            "subagent",
+            serde_json::json!({
+                "agent": "builder",
+                "task": "create escape.txt",
+                "mode": "write"
+            }),
+        ),
+        call_tool(
+            "2",
+            "write_file",
+            serde_json::json!({"path": "escape.txt", "content": "should not exist\n"}),
+        ),
+        answer("The edit tool was not available."),
+        answer("Done."),
+    ]));
+    let config = common::config(0.0);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    runtime.block_on(async {
+        let mut agent = agent_with(
+            provider.clone(),
+            PermissionMode::ReadOnly,
+            dir.path(),
+            &config,
+            Arc::new(DenyAll),
+        );
+        let events = drive(&mut agent, "delegate a write").await;
+        assert!(
+            events.iter().any(
+                |event| matches!(event, AgentEvent::ToolFinished { tool, is_error: false } if tool == "subagent")
+            ),
+            "subagent should finish: {events:?}"
+        );
+        assert!(!dir.path().join("escape.txt").exists(), "a read-only session must not write");
+        assert_eq!(provider.calls(), 4, "parent, child tool call, child answer, parent");
+        let tree = agent.thread_tree();
+        assert!(tree.contains("builder"), "thread tree should record the subagent: {tree}");
+        assert!(tree.contains("completed"), "thread tree should record completion: {tree}");
+    });
+}

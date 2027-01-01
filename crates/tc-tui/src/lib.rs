@@ -551,7 +551,7 @@ fn decide(key: KeyEvent, app: &mut App) -> Option<Decision> {
 }
 
 /// Applies one key press.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::if_not_else)]
 fn handle_key(
     key: KeyEvent,
     app: &mut App,
@@ -631,6 +631,84 @@ fn handle_key(
             },
             Some(Submission::Logs) => app.note(recent_errors()),
             Some(Submission::Agents) => app.note(tc_agent::subagents::describe(&app.cwd)),
+            Some(Submission::Threads) => {
+                let agent = agent.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let text = agent.lock().await.thread_tree();
+                    let _ = tx.send(AgentEvent::Notice { text }).await;
+                });
+            }
+            Some(Submission::Labs) => {
+                app.note(format!(
+                    "{}\n\nLabs features are experimental and may be unstable or unsuitable for \
+                     production-critical work. They are off by default; opt in per project with \
+                     `truecode labs enable <id>` (or [labs] in .truecode/config.toml).",
+                    tc_config::labs::describe_catalogue()
+                ));
+            }
+            Some(Submission::Deploy(provider)) => {
+                let plan = tc_tools::deploy::detect(&app.cwd);
+                let mut text = String::new();
+                if let Some(provider) = provider.as_deref().filter(|value| !value.is_empty()) {
+                    if plan.providers.iter().any(|entry| entry.provider == provider) {
+                        let _ = writeln!(text, "Selected provider: {provider}\n");
+                    } else {
+                        let names: Vec<&str> =
+                            plan.providers.iter().map(|entry| entry.provider.as_str()).collect();
+                        let _ = writeln!(
+                            text,
+                            "Provider `{provider}` was not detected — detected: {}\n",
+                            if names.is_empty() { "none".to_owned() } else { names.join(", ") }
+                        );
+                    }
+                }
+                text.push_str(&tc_tools::deploy::render_plan(&plan));
+                app.note(text);
+            }
+            Some(Submission::Hooks) => app.note(hooks_text(&app.cwd)),
+            Some(Submission::Mcp) => app.note(mcp_text(&app.cwd)),
+            Some(Submission::Skills) => app.note(skills_text(&app.cwd)),
+            Some(Submission::Plugins) => app.note(tc_agent::plugins::describe(&app.cwd)),
+            Some(Submission::Git(request)) => {
+                let action = request
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("status");
+                let read_only = [
+                    "status",
+                    "diff",
+                    "log",
+                    "show",
+                    "branch_list",
+                    "remote_list",
+                    "stash_list",
+                    "worktree_list",
+                ];
+                if !read_only.contains(&action) {
+                    app.note(format!(
+                        "`/git {action}` is not a read-only action. Use `/git status`, `diff`, `log`, \
+                         `show`, `branch_list`, `remote_list`, `stash_list` or `worktree_list`, or ask \
+                         the agent to run the mutating git action so it is confirmed first."
+                    ));
+                } else {
+                    let cwd = app.cwd.clone();
+                    let tx = tx.clone();
+                    let action = action.to_owned();
+                    tokio::spawn(async move {
+                        use tc_tools::Tool as _;
+                        let tool = tc_tools::Git;
+                        let ctx = tc_tools::ToolContext::new(&cwd);
+                        let text =
+                            match tool.run(serde_json::json!({ "action": action }), &ctx).await {
+                                Ok(output) => output,
+                                Err(err) => format!("git: {err}"),
+                            };
+                        let _ = tx.send(AgentEvent::Notice { text }).await;
+                    });
+                }
+            }
             Some(Submission::Lsp) => app.note(tc_tools::lsp::describe_servers(&app.cwd)),
             Some(Submission::Permissions(request)) => {
                 app.note(permissions_text(&app.cwd, request.as_deref()));
@@ -722,6 +800,75 @@ fn handle_key(
 }
 
 /// Renders `/permissions [ACTION RESOURCE]`.
+fn hooks_text(cwd: &std::path::Path) -> String {
+    match tc_agent::HookSet::load(cwd) {
+        Ok(hooks) => {
+            if hooks.is_empty() {
+                "No hooks configured. Add them with `truecode hooks add <name> --event PreToolUse \
+                 --command 'cargo fmt --check'` or in .truecode/hooks.toml."
+                    .to_owned()
+            } else {
+                let mut out = String::from("Configured hooks:\n");
+                for hook in hooks.iter() {
+                    let scope = hook.matches.as_deref().map_or_else(
+                        || "all tools".to_owned(),
+                        |pattern| format!("tools matching /{pattern}/"),
+                    );
+                    let _ =
+                        writeln!(out, "  {}  {scope}\n    $ {}", hook.event.label(), hook.command);
+                }
+                out.trim_end().to_owned()
+            }
+        }
+        Err(err) => format!("Could not load hooks: {err}"),
+    }
+}
+
+fn mcp_text(cwd: &std::path::Path) -> String {
+    match tc_mcp::McpConfig::load(cwd) {
+        Ok(mut config) => {
+            for (name, server) in tc_agent::plugins::collect_mcp_servers(cwd) {
+                config
+                    .servers
+                    .entry(name)
+                    .or_insert_with(|| tc_mcp::ServerConfig::from_settings(&server));
+            }
+            if config.servers.is_empty() {
+                "No MCP servers configured. Use `truecode mcp install <preset>` or add them to \
+                 .truecode/mcp.toml, settings.json, .mcp.json or a plugin."
+                    .to_owned()
+            } else {
+                let mut out = String::from("Configured MCP servers:\n");
+                for (name, server) in &config.servers {
+                    let _ = writeln!(
+                        out,
+                        "  {:<20} {:<9} {} {}",
+                        name,
+                        if server.enabled { "enabled" } else { "disabled" },
+                        server.command,
+                        server.args.join(" ")
+                    );
+                }
+                out.trim_end().to_owned()
+            }
+        }
+        Err(err) => format!("Could not load MCP configuration: {err}"),
+    }
+}
+
+fn skills_text(cwd: &std::path::Path) -> String {
+    let skills = tc_tools::skills::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd));
+    if skills.is_empty() {
+        return "No skills found. Add .truecode/skills/<name>/SKILL.md, .claude/skills or a plugin."
+            .to_owned();
+    }
+    let mut out = String::from("Available skills:\n");
+    for skill in &skills {
+        let _ = writeln!(out, "  {:<24} {}", skill.name, skill.description);
+    }
+    out.trim_end().to_owned()
+}
+
 fn permissions_text(cwd: &std::path::Path, request: Option<&str>) -> String {
     let policy = match tc_tools::Policy::load(cwd) {
         Ok(policy) => policy,

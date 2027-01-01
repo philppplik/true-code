@@ -21,10 +21,13 @@
 /// Project metadata directory shared by all true-code configuration files.
 pub const PROJECT_DIR: &str = ".truecode";
 
+pub mod blood;
 pub mod constraints;
+pub mod deploy;
 pub mod diff;
 pub mod edit;
 pub mod fs;
+pub mod git;
 pub mod lsp;
 pub mod path;
 pub mod permissions;
@@ -38,8 +41,11 @@ pub mod web;
 
 use std::path::{Path, PathBuf};
 
+pub use blood::BloodTool;
 pub use constraints::{Constraint, ConstraintError, Ledger, Violation};
+pub use deploy::Deploy;
 pub use diff::{ChangeKind, FileDiff};
+pub use git::Git;
 pub use lsp::{FileDiagnostics, LspDiagnostic, LspSeverity};
 pub use path::PathError;
 pub use permissions::{PermissionAction, Policy, Rule, RuleEffect};
@@ -379,6 +385,11 @@ impl ToolSet {
             tools.push(Box::new(edit::WriteFile));
             tools.push(Box::new(edit::Patch));
             tools.push(Box::new(edit::MultiEdit));
+            // Git and deploy expose read-only inspection as well as mutating
+            // actions. The agent checks the previewed Effect against the mode, so
+            // write mode can inspect and plan, while execution needs full mode.
+            tools.push(Box::new(git::Git));
+            tools.push(Box::new(deploy::Deploy));
         }
         if mode == PermissionMode::Full {
             tools.push(Box::new(shell::Shell));
