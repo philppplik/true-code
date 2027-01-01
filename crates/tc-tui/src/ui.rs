@@ -1108,6 +1108,22 @@ fn proof_lines(proof: &Proof, detail: &str) -> Vec<Line<'static>> {
         )));
     }
 
+    for diagnostics in &proof.diagnostics {
+        let mark = if diagnostics.errors() > 0 { "FAIL" } else { "ok  " };
+        let style = if diagnostics.errors() > 0 {
+            Style::new().fg(theme::danger())
+        } else {
+            theme::muted()
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("          lsp {mark} "), style),
+            Span::styled(
+                format!("{} ({})", diagnostics.path, diagnostics.counts()),
+                theme::muted(),
+            ),
+        ]));
+    }
+
     lines.push(Line::raw(""));
     lines
 }

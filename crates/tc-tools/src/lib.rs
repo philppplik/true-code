@@ -18,11 +18,17 @@
 //! 3. **Failure is a value, not a panic.** Tool errors go back to the model as
 //!    text; that feedback loop is how an agent recovers.
 
+/// Project metadata directory shared by all true-code configuration files.
+pub const PROJECT_DIR: &str = ".truecode";
+
 pub mod constraints;
 pub mod diff;
 pub mod edit;
 pub mod fs;
+pub mod lsp;
 pub mod path;
+pub mod permissions;
+pub mod repomap;
 pub mod search;
 pub mod shell;
 pub mod skills;
@@ -34,7 +40,10 @@ use std::path::{Path, PathBuf};
 
 pub use constraints::{Constraint, ConstraintError, Ledger, Violation};
 pub use diff::{ChangeKind, FileDiff};
+pub use lsp::{FileDiagnostics, LspDiagnostic, LspSeverity};
 pub use path::PathError;
+pub use permissions::{PermissionAction, Policy, Rule, RuleEffect};
+pub use repomap::RepoMap;
 pub use skills::{Skill, SkillTool};
 pub use todo::{TodoItem, TodoStatus};
 pub use verify::{Check, CheckKind, Profile};
@@ -342,6 +351,8 @@ impl ToolSet {
             Box::new(search::Grep),
             Box::new(web::WebFetch),
             Box::new(todo::TodoWrite),
+            Box::new(repomap::RepoMapTool),
+            Box::new(lsp::LspDiagnosticsTool),
         ])
     }
 
@@ -360,6 +371,8 @@ impl ToolSet {
             Box::new(search::Grep),
             Box::new(web::WebFetch),
             Box::new(todo::TodoWrite),
+            Box::new(repomap::RepoMapTool),
+            Box::new(lsp::LspDiagnosticsTool),
         ];
 
         if matches!(mode, PermissionMode::Write | PermissionMode::Full) {
@@ -381,6 +394,16 @@ impl ToolSet {
     /// this code needing to know the naming rule.
     pub fn extend(&mut self, tools: Vec<Box<dyn Tool>>) {
         self.tools.extend(tools);
+    }
+
+    /// Keeps only the named tools, preserving their order.
+    ///
+    /// Used to narrow the read-only set for a subagent definition without
+    /// duplicating the list of built-in tools.
+    #[must_use]
+    pub fn retain(mut self, names: &[&str]) -> Self {
+        self.tools.retain(|tool| names.contains(&tool.name()));
+        self
     }
 
     /// Every tool in the set, in the order the model is shown them.

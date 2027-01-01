@@ -59,6 +59,15 @@ const EXAMPLES: &str = "Examples:
   truecode skills                          list project skills (truecode skills <name> shows one)
   truecode plugins                         skills, commands, hooks and MCP servers in one overview
   truecode logs                            errors true-code recorded recently (--clear empties the log)
+  truecode --continue                      resume the latest session (-c; --session <id>, --fork <id>)
+  truecode sessions                        list saved sessions for this project
+  truecode agents                          list subagents available to the model
+  truecode permissions [ACTION RESOURCE]   show or test .truecode/permissions.toml rules
+  truecode lsp [FILE]                      list local language servers or get diagnostics
+  truecode context                         repository map and what the latest session sent
+  truecode report [ID] [--format md|html|json] [--out FILE]   proof report
+  truecode review [BASE]                   read-only review of the current diff
+  truecode fix [--yes] [INSTRUCTION]       run checks, repair failures, retry (bounded)
   truecode --effort high                   more reasoning for this run (off, low, medium, high, ultra)
 
 First run? `truecode setup` or `truecode doctor` tells you what is missing.";
@@ -135,6 +144,7 @@ const CONSTRAINTS_TEMPLATE: &str = r##"# Project rules for true-code.
     // --help and free the subcommand name for it.
     disable_help_subcommand = true,
 )]
+#[allow(clippy::struct_excessive_bools)]
 struct Cli {
     /// Run a single prompt without the TUI and print the answer to stdout.
     #[arg(short = 'p', long = "print", value_name = "PROMPT")]
@@ -152,8 +162,21 @@ struct Cli {
     ///
     /// `write` adds file creation and editing, `full` also allows shell commands.
     /// Every change is shown as a diff and confirmed before it is applied.
-    #[arg(long, value_name = "MODE", default_value = "read-only")]
-    permission_mode: String,
+    /// Defaults to read-only for sessions and full for `truecode fix`.
+    #[arg(long, value_name = "MODE", global = true)]
+    permission_mode: Option<String>,
+
+    /// Resume the most recent session for this project.
+    #[arg(short = 'c', long = "continue", conflicts_with_all = ["session", "fork"])]
+    continue_session: bool,
+
+    /// Resume a saved session by id or unique id prefix.
+    #[arg(long, value_name = "ID", conflicts_with = "fork")]
+    session: Option<String>,
+
+    /// Fork a saved session into a new session that continues from its history.
+    #[arg(long, value_name = "ID")]
+    fork: Option<String>,
 
     /// After a change, ask one question about it.
     ///
@@ -267,6 +290,48 @@ enum Command {
         #[command(subcommand)]
         action: AuthAction,
     },
+    /// List saved sessions for this project (newest first).
+    Sessions,
+    /// List the subagents available to the `subagent` tool.
+    Agents,
+    /// Show the project's ordered permission rules, or test one action/resource.
+    Permissions {
+        /// Action to test: read, edit, shell, fetch or subagent.
+        action: Option<String>,
+        /// Resource to test: a path, command line, URL or agent name.
+        resource: Option<String>,
+    },
+    /// Show local language servers, or get diagnostics for one file.
+    Lsp {
+        /// File to ask the language server about; omit to list servers.
+        path: Option<String>,
+    },
+    /// Show the repository map and what the latest session put into context.
+    Context,
+    /// Render a proof report for a session as Markdown, HTML or JSON.
+    Report {
+        /// Session id or unique prefix; defaults to the newest session.
+        session: Option<String>,
+        /// Output format: md, html or json.
+        #[arg(long, default_value = "md")]
+        format: String,
+        /// Write to this file instead of stdout.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+    /// Review the current diff or a branch against a base without changing files.
+    Review {
+        /// Base ref (e.g. `main`) to review `<base>...HEAD`; omit for uncommitted changes.
+        base: Option<String>,
+    },
+    /// Run project checks, feed failures to the agent and retry the repair.
+    Fix {
+        /// Optional extra instruction for the repair attempts.
+        instruction: Option<String>,
+        /// Approve changes without asking; required for headless repairs.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// Key management.
@@ -302,6 +367,7 @@ pub fn run() -> anyhow::Result<()> {
     result
 }
 
+#[allow(clippy::too_many_lines)]
 fn run_inner() -> anyhow::Result<()> {
     let cli = Cli::parse();
     init_tracing(cli.verbose);
@@ -359,14 +425,40 @@ fn run_inner() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
+        Some(Command::Sessions) => print_sessions(&cwd),
+        Some(Command::Agents) => println!("{}", tc_agent::subagents::describe(&cwd)),
+        Some(Command::Permissions { action, resource }) => {
+            permissions_command(&cwd, action.as_deref(), resource.as_deref())?;
+        }
+        Some(Command::Lsp { path }) => lsp_command(&cwd, path.as_deref())?,
+        Some(Command::Context) => print_context(&config, &cwd),
+        Some(Command::Report { session, format, out }) => {
+            report_command(&cwd, session.as_deref(), &format, out.as_deref())?;
+        }
+        Some(Command::Review { base }) => {
+            let code = review_command(&config, &cwd, base)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
+        Some(Command::Fix { instruction, yes }) => {
+            let raw = cli.permission_mode.as_deref().unwrap_or("full");
+            let mode = PermissionMode::parse(raw).ok_or_else(|| {
+                anyhow::anyhow!("unknown permission mode `{raw}` — use read-only, write or full")
+            })?;
+            let code = fix_command(&config, &cwd, mode, instruction, cli.yes || yes)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         None => {
-            let mode = PermissionMode::parse(&cli.permission_mode).ok_or_else(|| {
+            let raw_mode = cli.permission_mode.as_deref().unwrap_or("read-only");
+            let mode = PermissionMode::parse(raw_mode).ok_or_else(|| {
                 // Never fall back to a default here: guessing a permission level
                 // from a typo is how an agent ends up with more access than the
                 // user asked for.
                 anyhow::anyhow!(
-                    "unknown permission mode `{}` — use read-only, write or full",
-                    cli.permission_mode
+                    "unknown permission mode `{raw_mode}` — use read-only, write or full"
                 )
             })?;
 
@@ -382,7 +474,12 @@ fn run_inner() -> anyhow::Result<()> {
                 anyhow::bail!("--learn needs an interactive session; there is nobody to ask in -p");
             }
 
-            let code = start_session(&config, &cwd, mode, cli.prompt, cli.yes, cli.learn)?;
+            let choice = SessionChoice {
+                continue_session: cli.continue_session,
+                session: cli.session,
+                fork: cli.fork,
+            };
+            let code = start_session(&config, &cwd, mode, cli.prompt, cli.yes, cli.learn, &choice)?;
             if code != 0 {
                 std::process::exit(code);
             }
@@ -391,7 +488,16 @@ fn run_inner() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Which saved session a new run should continue from, if any.
+#[derive(Debug, Clone, Default)]
+struct SessionChoice {
+    continue_session: bool,
+    session: Option<String>,
+    fork: Option<String>,
+}
+
 /// Starts either the headless run or the interactive TUI.
+#[allow(clippy::too_many_lines)]
 fn start_session(
     config: &Config,
     cwd: &Path,
@@ -399,6 +505,7 @@ fn start_session(
     prompt: Option<String>,
     auto_approve: bool,
     teaching: bool,
+    choice: &SessionChoice,
 ) -> anyhow::Result<i32> {
     // The first run should not dead-end on "set an environment variable". In an
     // interactive session we can just ask; headless has nobody to ask, so it
@@ -422,7 +529,44 @@ fn start_session(
         tools.extend(vec![Box::new(skills)]);
     }
     let instructions = tc_config::instructions::load(cwd);
-    let log = SessionLog::create(cwd, SessionId::new());
+
+    // A malformed permission file must stop the session instead of silently
+    // behaving as if no rules existed.
+    let _policy = tc_tools::Policy::load(cwd).map_err(anyhow::Error::msg)?;
+
+    let redact = config.security.redact_secrets;
+    let (log, history) = if let Some(source) = choice.fork.as_deref() {
+        let dir = tc_agent::session_store::resolve(cwd, source).map_err(anyhow::Error::msg)?;
+        let (log, history) =
+            tc_agent::session_store::fork(cwd, &dir, redact).map_err(anyhow::Error::msg)?;
+        eprintln!(
+            "Forked session {} into {} ({} restored message(s)).",
+            dir.file_name().and_then(|name| name.to_str()).unwrap_or("?"),
+            log.id(),
+            history.len()
+        );
+        (log, history)
+    } else if let Some(id) = choice.session.as_deref() {
+        let dir = tc_agent::session_store::resolve(cwd, id).map_err(anyhow::Error::msg)?;
+        let history = tc_agent::session_store::load_history(&dir);
+        eprintln!(
+            "Resuming session {} ({} restored message(s)).",
+            dir.file_name().and_then(|name| name.to_str()).unwrap_or("?"),
+            history.len()
+        );
+        (SessionLog::reopen_with(&dir, redact), history)
+    } else if choice.continue_session {
+        let dir = tc_agent::session_store::latest_dir(cwd).map_err(anyhow::Error::msg)?;
+        let history = tc_agent::session_store::load_history(&dir);
+        eprintln!(
+            "Continuing session {} ({} restored message(s)).",
+            dir.file_name().and_then(|name| name.to_str()).unwrap_or("?"),
+            history.len()
+        );
+        (SessionLog::reopen_with(&dir, redact), history)
+    } else {
+        (SessionLog::create_with(cwd, SessionId::new(), redact), Vec::new())
+    };
 
     // Loaded before anything runs: a rule the user wrote down but that does not
     // compile must stop the session, not be silently skipped.
@@ -471,7 +615,11 @@ fn start_session(
                 profile: tc_agent::Profile::default(),
                 instructions: instructions.text,
             };
-            return headless::run(Agent::new(setup, &config), &prompt).await;
+            let mut agent = Agent::new(setup, &config);
+            if !history.is_empty() {
+                agent.restore_history(history);
+            }
+            return headless::run(agent, &prompt).await;
         }
 
         let (approver, approvals) = tc_tui::approver();
@@ -490,10 +638,246 @@ fn start_session(
             profile: tc_agent::Profile::load(cwd)?,
             instructions: instructions.text,
         };
-        tc_tui::run(Agent::new(setup, &config), &config, mode, approvals, commands, cwd)
-            .await
-            .map(|()| 0)
+        let mut agent = Agent::new(setup, &config);
+        if !history.is_empty() {
+            agent.restore_history(history);
+        }
+        tc_tui::run(agent, &config, mode, approvals, commands, cwd).await.map(|()| 0)
     })
+}
+
+/// Builds an agent for the one-shot subcommands (`review`, `fix`).
+fn simple_agent(
+    config: &Config,
+    cwd: &Path,
+    mode: PermissionMode,
+    auto_approve: bool,
+    history: Vec<tc_core::Message>,
+) -> anyhow::Result<Agent> {
+    let _policy = tc_tools::Policy::load(cwd).map_err(anyhow::Error::msg)?;
+    let info = config.model_info()?;
+    let api_key = config.api_key()?;
+    let provider: Arc<dyn tc_providers::Provider> =
+        Arc::from(tc_providers::provider_for(info, api_key));
+    let mut tools = ToolSet::for_mode(mode);
+    let skills = tc_tools::SkillTool::load(cwd);
+    if !skills.is_empty() {
+        tools.extend(vec![Box::new(skills)]);
+    }
+    let ledger = Ledger::load(cwd)?;
+    let log = SessionLog::create_with(cwd, SessionId::new(), config.security.redact_secrets);
+    let approver: Arc<dyn Approver> =
+        if auto_approve { Arc::new(ApproveAll) } else { Arc::new(DenyAll) };
+    let setup = AgentSetup {
+        provider,
+        hooks: tc_agent::HookSet::load(cwd)?,
+        tools,
+        tool_ctx: ToolContext::new(cwd),
+        ledger,
+        log,
+        approver,
+        mode,
+        teaching: false,
+        profile: tc_agent::Profile::default(),
+        instructions: tc_config::instructions::load(cwd).text,
+    };
+    let mut agent = Agent::new(setup, config);
+    if !history.is_empty() {
+        agent.restore_history(history);
+    }
+    Ok(agent)
+}
+
+/// Shows the permission rules, or evaluates one action/resource pair.
+fn permissions_command(
+    cwd: &Path,
+    action: Option<&str>,
+    resource: Option<&str>,
+) -> anyhow::Result<()> {
+    let policy = tc_tools::Policy::load(cwd).map_err(anyhow::Error::msg)?;
+    match (action, resource) {
+        (None, None) => println!("{}", policy.describe()),
+        (Some(action), Some(resource)) => {
+            let parsed = tc_tools::PermissionAction::parse(action).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "unknown action `{action}` — use read, edit, shell, fetch or subagent"
+                )
+            })?;
+            let decision = policy.evaluate(parsed.label(), resource);
+            println!("{} `{}` → {}", parsed.label(), resource, decision.describe());
+        }
+        _ => anyhow::bail!("usage: truecode permissions [ACTION RESOURCE]"),
+    }
+    Ok(())
+}
+
+/// Lists local language servers, or runs diagnostics for one file.
+fn lsp_command(cwd: &Path, path: Option<&str>) -> anyhow::Result<()> {
+    let Some(relative) = path else {
+        println!("{}", tc_tools::lsp::describe_servers(cwd));
+        return Ok(());
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let result = runtime.block_on(tc_tools::lsp::diagnose_in_workspace(
+        cwd,
+        relative,
+        tc_tools::lsp::DEFAULT_TIMEOUT_MS,
+    ));
+    match result {
+        Ok(Some(diagnostics)) => println!("{}", diagnostics.summary()),
+        Ok(None) => println!(
+            "No installed LSP server handles `{relative}`.\n\n{}",
+            tc_tools::lsp::describe_servers(cwd)
+        ),
+        Err(err) => anyhow::bail!("{err}"),
+    }
+    Ok(())
+}
+
+/// Lists saved sessions for this project.
+fn print_sessions(cwd: &Path) {
+    let sessions = tc_agent::session_store::list(cwd);
+    if sessions.is_empty() {
+        println!(
+            "No saved sessions yet. Sessions are written under .truecode/sessions as you work."
+        );
+        return;
+    }
+    println!("{:<10} {:<16} {:>4} {:>9}  {:<28} TITLE", "ID", "WHEN", "MSGS", "COST", "MODEL");
+    for session in sessions {
+        let when = chrono::DateTime::<chrono::Utc>::from(session.modified)
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        let short: String = session.id.chars().take(8).collect();
+        println!(
+            "{:<10} {:<16} {:>4} {:>9}  {:<28} {}",
+            short,
+            when,
+            session.prompts,
+            format!("${:.4}", session.cost_usd),
+            clip_chars(&session.model, 28),
+            clip_chars(&session.title, 60)
+        );
+    }
+    println!(
+        "\nResume: truecode --session <id>   Fork: truecode --fork <id>   Report: truecode report <id>"
+    );
+}
+
+/// Shows the repository map and what the latest session put into context.
+fn print_context(config: &Config, cwd: &Path) {
+    let map = tc_tools::repomap::load_or_build(cwd, config.context.max_files);
+    println!("Repository map — {} files, {} symbols", map.files.len(), map.symbol_count());
+    println!(
+        "Cache: {} ({} max files configured)",
+        tc_tools::repomap::cache_path(cwd).display(),
+        config.context.max_files
+    );
+    let summary = map.summary(6_000);
+    if !summary.is_empty() {
+        println!("\n{summary}");
+    }
+
+    match tc_agent::session_store::latest_dir(cwd) {
+        Err(_) => println!("\nNo saved session yet: run a prompt first to see its context usage."),
+        Ok(dir) => {
+            let events = tc_agent::session_store::events_for(&dir);
+            let mut model = String::from("unknown");
+            let mut prompts = 0usize;
+            let mut assistant = 0usize;
+            let mut chars = 0usize;
+            let mut tools = 0usize;
+            let mut files: Vec<String> = Vec::new();
+            let mut cost = 0.0_f64;
+            for event in &events {
+                match &event.kind {
+                    tc_core::EventKind::SessionStarted { model: started, .. } => {
+                        model.clone_from(started);
+                    }
+                    tc_core::EventKind::UserMessage { content } => {
+                        prompts += 1;
+                        chars += content.chars().count();
+                    }
+                    tc_core::EventKind::AssistantMessage { content } => {
+                        assistant += 1;
+                        chars += content.chars().count();
+                    }
+                    tc_core::EventKind::ToolCalled { input, .. } => {
+                        tools += 1;
+                        if let Some(path) = input.get("path").and_then(serde_json::Value::as_str)
+                            && !files.iter().any(|known| known == path)
+                        {
+                            files.push(path.to_owned());
+                        }
+                    }
+                    tc_core::EventKind::TurnCompleted { cost: turn, .. } => cost += turn.usd,
+                    _ => {}
+                }
+            }
+            let id = dir.file_name().and_then(|name| name.to_str()).unwrap_or("?");
+            println!("\nLatest session {id}");
+            println!("  model        {model}");
+            println!("  messages     {prompts} user, {assistant} assistant ({tools} tool calls)");
+            println!(
+                "  text         ~{} tokens ({chars} characters; quote only, not exact)\n",
+                chars / 4
+            );
+            println!("  cost         ${cost:.4}");
+            if files.is_empty() {
+                println!("  files        none referenced");
+            } else {
+                println!("  files        {}", files.join(", "));
+            }
+        }
+    }
+}
+
+/// Renders a proof report for a session.
+fn report_command(
+    cwd: &Path,
+    session: Option<&str>,
+    format: &str,
+    out: Option<&Path>,
+) -> anyhow::Result<()> {
+    let format = tc_agent::ReportFormat::parse(format).ok_or_else(|| {
+        anyhow::anyhow!("unknown report format `{format}` — use md, html or json")
+    })?;
+    let rendered = tc_agent::report::render(cwd, session, format).map_err(anyhow::Error::msg)?;
+    if let Some(path) = out {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, &rendered)?;
+        println!("Report written to {}", path.display());
+    } else {
+        print!("{rendered}");
+        if !rendered.ends_with('\n') {
+            println!();
+        }
+    }
+    Ok(())
+}
+
+/// Runs `truecode review`.
+fn review_command(config: &Config, cwd: &Path, base: Option<String>) -> anyhow::Result<i32> {
+    let agent = simple_agent(config, cwd, PermissionMode::ReadOnly, false, Vec::new())?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    runtime.block_on(headless::review(agent, base))
+}
+
+/// Runs `truecode fix`.
+fn fix_command(
+    config: &Config,
+    cwd: &Path,
+    mode: PermissionMode,
+    instruction: Option<String>,
+    auto_approve: bool,
+) -> anyhow::Result<i32> {
+    let agent = simple_agent(config, cwd, mode, auto_approve, Vec::new())?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    runtime.block_on(headless::fix(agent, instruction))
 }
 
 /// Reverts the most recent change recorded in this project.
@@ -843,6 +1227,21 @@ fn doctor(config: &Config, cwd: &Path) -> bool {
             .map_err(|err| err.to_string()),
     );
 
+    check(
+        "permissions",
+        tc_tools::Policy::load(cwd).map(|policy| match policy.rules.len() {
+            0 => "none set (.truecode/permissions.toml)".to_owned(),
+            n => format!("{n} rule(s) in .truecode/permissions.toml"),
+        }),
+    );
+    check(
+        "lsp",
+        tc_tools::lsp::detect_servers(cwd).map(|servers| {
+            let available = servers.iter().filter(|server| server.available).count();
+            format!("{available} of {} server(s) installed — nothing is downloaded", servers.len())
+        }),
+    );
+
     let instructions = tc_config::instructions::load(cwd);
     check(
         "project notes",
@@ -1074,6 +1473,20 @@ fn print_config(config: &Config, cwd: &Path) {
         "system prompt      {}",
         if config.system_prompt.is_some() { "custom" } else { "built-in default" }
     );
+    println!("models (explore)   {}", config.models.explore.as_deref().unwrap_or("(main model)"));
+    println!("models (edit)      {}", config.models.edit.as_deref().unwrap_or("(main model)"));
+    println!("models (compact)   {}", config.models.compact.as_deref().unwrap_or("(main model)"));
+    println!("models (decision)  {}", config.models.decision.as_deref().unwrap_or("(main model)"));
+    println!(
+        "context            repo_map={} max_files={}",
+        config.context.repo_map, config.context.max_files
+    );
+    println!(
+        "lsp                enabled={} timeout_ms={}",
+        config.lsp.enabled, config.lsp.timeout_ms
+    );
+    println!("security           redact_secrets={}", config.security.redact_secrets);
+    println!("repair             attempts={}", config.repair.attempts);
     println!(
         "theme              {} ({} colors overridden)",
         config.theme.name,
@@ -1254,6 +1667,7 @@ fn setup(cwd: &Path) -> anyhow::Result<bool> {
 }
 
 /// The general reference shown by `truecode help`.
+#[allow(clippy::too_many_lines)]
 fn help_text(cwd: &Path) -> String {
     let mut out = String::new();
     out.push_str(
@@ -1277,7 +1691,17 @@ fn help_text(cwd: &Path) -> String {
          \x20 init       write a starter .truecode/constraints.toml\n\
          \x20 update     check for a newer release (--yes downloads and verifies)\n\
          \x20 logs       show recorded errors (--clear, --json, --limit N)\n\
-         \x20 about      about true-code, the developer and licenses (--json)\n\n\
+         \x20 about      about true-code, the developer and licenses (--json)\n\x20\
+         AGENTS & SESSIONS\n\
+         \x20 sessions   list saved sessions (--continue, --session ID, --fork ID)\n\
+         \x20 agents     list subagents available to the model\n\
+         \x20 permissions [ACTION RESOURCE]  show or test .truecode/permissions.toml\n\
+         \x20 lsp [FILE]   list local language servers or get diagnostics for a file\n\
+         \x20 context    repository map and what the latest session sent to the model\n\
+         \x20 report [ID] [--format md|html|json] [--out FILE]   proof report\n\
+         \x20 review [BASE]  read-only review of uncommitted changes or BASE...HEAD\n\
+         \x20 fix [--yes] [INSTRUCTION]  run checks, repair failures, retry (bounded)\n\
+         \x20 --continue   resume the latest session; --session ID resumes; --fork ID forks\n\n\
          EXTENSIONS\n\
          \x20 skills     list project skills; `truecode skills <name>` shows one\n\
          \x20 plugins    skills, commands, hooks and MCP servers in one overview\n\
@@ -1286,7 +1710,8 @@ fn help_text(cwd: &Path) -> String {
          SLASH COMMANDS (inside a session)\n\
          \x20 /help  /model  /effort  /chats  /spent  /limit  /settings  /about\n\
          \x20 /undo  /compact  /handoff  /new  /clear  /status  /export  /init\n\
-         \x20 /sessions  /logs  /quit\n\
+         \x20 /sessions  /logs  /quit  /agents  /context  /permissions  /lsp\n\
+         \x20 /fix  /review  /report\n\
          \x20 Project commands live in .truecode/commands/<name>.md and show up in /help.\n\n\
          KEYS\n\
          \x20 Enter  send     Shift+Enter  new line     Tab  complete a slash command\n\
@@ -1297,7 +1722,8 @@ fn help_text(cwd: &Path) -> String {
          \x20 y / n / a  approve, deny, or allow this tool for the session\n\
          \x20 Esc  stop a run or close a dialog     Ctrl+C  quit\n\n\
          `truecode help <topic>` shows one topic: setup, auth, mcp, skills, plugins, hooks,\n\
-         rules, security, desktop, config, logs, effort.\n\
+         rules, security, desktop, config, logs, effort, agents, permissions, lsp,\n\
+         context, report, review, fix.\n\
          Docs: https://github.com/philppplik/true-code#readme · https://github.com/philppplik/true-code/blob/master/docs/INSTALL.md\n",
     );
     match tc_agent::commands::load(cwd) {
@@ -1313,6 +1739,7 @@ fn help_text(cwd: &Path) -> String {
 }
 
 /// One focused help topic, or `None` when the topic is unknown.
+#[allow(clippy::too_many_lines)]
 fn help_topic(topic: &str) -> Option<&'static str> {
     let text = match topic {
         "setup" => {
@@ -1398,6 +1825,66 @@ fn help_topic(topic: &str) -> Option<&'static str> {
              `truecode --effort high`, `/effort high` in the TUI (saved to the user\n\
              config), or `effort = \"high\"` in config.toml. It is sent on every turn.\n"
         }
+        "agents" | "subagents" => {
+            "truecode agents\n\n\
+             Subagents are read-only helpers the model can call through the `subagent` tool\n\
+             with a fresh context window. Built in: explore and reviewer. Add your own in\n\
+             .truecode/agents/<name>.md with frontmatter `description:` and optional\n\
+             `tools:` (only read_file, list_dir, glob, grep, todo, repo_map and\n\
+             lsp_diagnostics are allowed). Subagents cannot edit files, run shell commands,\n\
+             fetch URLs or start further subagents. In the TUI: `/agents`.\n"
+        }
+        "permissions" => {
+            "truecode permissions\n\n\
+             Rules live in .truecode/permissions.toml as ordered [[rules]] entries with\n\
+             action (read, edit, shell, fetch, subagent), resource (glob matched against a\n\
+             path, command line, URL or agent name) and effect (allow, ask, deny). The last\n\
+             matching rule wins; default is ask. Deny cannot be overridden by --yes or a\n\
+             session approval. Allow still respects constraints.toml. Test one case with\n\
+             `truecode permissions edit docs/guide.md`, or `/permissions` in the TUI.\n"
+        }
+        "lsp" | "diagnostics" => {
+            "truecode lsp\n\n\
+             Local Language Server Protocol diagnostics over stdio. Nothing is downloaded.\n\
+             Auto-detected on PATH: rust-analyzer, gopls, pyright-langserver,\n\
+             typescript-language-server, clangd. Configure your own in .truecode/lsp.toml\n\
+             with [[server]] name, command, args, extensions and optional language_id.\n\
+             After an edit the agent adds diagnostics to the tool result and proof panel.\n\
+             Settings: [lsp] enabled = true, timeout_ms = 6000. In the TUI: `/lsp`.\n"
+        }
+        "context" => {
+            "truecode context\n\n\
+             Shows the repository map and what the latest session put into context. The\n\
+             map is built locally from source files and cached in\n\
+             .truecode/cache/repo-map.json; the model can query it with the `repo_map`\n\
+             tool. Settings: [context] repo_map = true, max_files = 200. In the TUI:\n\
+             `/context` shows live message, tool and file counts for the current session.\n"
+        }
+        "report" => {
+            "truecode report [SESSION]\n\n\
+             Renders a proof report from the append-only session log: changed files,\n\
+             verification commands with observed exit codes, approvals, rule violations,\n\
+             errors, tool calls and cost, plus a verdict. Formats: md (default), html,\n\
+             json via --format; write with --out FILE. Secrets are redacted again in the\n\
+             output. In the TUI: `/report [md|html|json]`.\n"
+        }
+        "review" => {
+            "truecode review [BASE]\n\n\
+             Read-only review of the current diff. Without BASE it reviews uncommitted\n\
+             changes against HEAD; with BASE it reviews BASE...HEAD. The harness collects\n\
+             the diff, redacts secrets and sends it to the model with no tools at all, so\n\
+             a review cannot edit files or run commands. It uses the `decision` role model\n\
+             when [models] decision is configured. In the TUI: `/review [BASE]`.\n"
+        }
+        "fix" | "repair" => {
+            "truecode fix [INSTRUCTION]\n\n\
+             Runs the project's detected build/test/lint checks, feeds failures back to\n\
+             the agent and retries up to [repair] attempts (default 3). From the second\n\
+             attempt it uses the `decision` role model when configured. Headless changes\n\
+             still need `--yes`; default mode is full for fix (use --permission-mode write\n\
+             or full to change it). Final check results go into the proof panel. In the\n\
+             TUI: `/fix [INSTRUCTION]` uses the session's current permission mode.\n"
+        }
         _ => return None,
     };
     Some(text)
@@ -1408,7 +1895,7 @@ fn print_help(topic: Option<&str>, cwd: &Path) -> anyhow::Result<()> {
     if let Some(topic) = topic {
         let Some(text) = help_topic(topic) else {
             anyhow::bail!(
-                "unknown help topic `{topic}` — try one of: setup, auth, mcp, skills, plugins, hooks, rules, security, desktop, config, logs, effort"
+                "unknown help topic `{topic}` — try one of: setup, auth, mcp, skills, plugins, hooks, rules, security, desktop, config, logs, effort, agents, permissions, lsp, context, report, review, fix"
             );
         };
         print!("{text}");
@@ -1734,6 +2221,52 @@ mod tests {
             assert!(help_topic(topic).is_some(), "missing help topic {topic}");
         }
         assert!(help_topic("nonsense").is_none());
+    }
+
+    #[test]
+    fn wave_one_commands_and_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "truecode",
+            "fix",
+            "--yes",
+            "--permission-mode",
+            "write",
+            "fix tests",
+        ])
+        .expect("fix parses");
+        assert!(cli.yes || matches!(cli.command, Some(Command::Fix { yes: true, .. })));
+        assert_eq!(cli.permission_mode.as_deref(), Some("write"));
+        assert!(matches!(cli.command, Some(Command::Fix { .. })));
+
+        let cli = Cli::try_parse_from(["truecode", "--continue"]).expect("continue parses");
+        assert!(cli.continue_session);
+        let cli = Cli::try_parse_from(["truecode", "--session", "abc"]).expect("session parses");
+        assert_eq!(cli.session.as_deref(), Some("abc"));
+        let cli = Cli::try_parse_from(["truecode", "--fork", "abc"]).expect("fork parses");
+        assert_eq!(cli.fork.as_deref(), Some("abc"));
+
+        for args in [
+            vec!["truecode", "sessions"],
+            vec!["truecode", "agents"],
+            vec!["truecode", "permissions"],
+            vec!["truecode", "permissions", "edit", "docs/a.md"],
+            vec!["truecode", "lsp"],
+            vec!["truecode", "lsp", "src/lib.rs"],
+            vec!["truecode", "context"],
+            vec!["truecode", "report"],
+            vec!["truecode", "report", "abc", "--format", "html", "--out", "r.html"],
+            vec!["truecode", "review"],
+            vec!["truecode", "review", "main"],
+        ] {
+            Cli::try_parse_from(args).expect("wave one command parses");
+        }
+    }
+
+    #[test]
+    fn wave_one_help_topics_exist() {
+        for topic in ["agents", "permissions", "lsp", "context", "report", "review", "fix"] {
+            assert!(help_topic(topic).is_some(), "missing help topic {topic}");
+        }
     }
 
     #[test]

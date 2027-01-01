@@ -20,7 +20,7 @@
 
 use std::fmt::Write as _;
 
-use tc_tools::{CheckKind, Violation};
+use tc_tools::{CheckKind, FileDiagnostics, Violation};
 
 /// A verification command the harness watched run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +99,8 @@ pub struct Proof {
     pub checks: Vec<Observed>,
     /// Project rules the run broke.
     pub violations: Vec<Violation>,
+    /// Language-server diagnostics collected for changed files.
+    pub diagnostics: Vec<FileDiagnostics>,
 }
 
 impl Proof {
@@ -131,10 +133,27 @@ impl Proof {
         self.violations.push(violation);
     }
 
+    /// Records language-server diagnostics for a changed file.
+    ///
+    /// The newest result for a path replaces the earlier one: a file checked
+    /// twice should report where it stands now, not its first broken state.
+    pub fn record_diagnostics(&mut self, diagnostics: FileDiagnostics) {
+        if let Some(existing) =
+            self.diagnostics.iter_mut().find(|entry| entry.path == diagnostics.path)
+        {
+            *existing = diagnostics;
+        } else {
+            self.diagnostics.push(diagnostics);
+        }
+    }
+
     /// Whether there is anything worth showing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.changed.is_empty() && self.checks.is_empty() && self.violations.is_empty()
+        self.changed.is_empty()
+            && self.checks.is_empty()
+            && self.violations.is_empty()
+            && self.diagnostics.is_empty()
     }
 
     /// What the evidence adds up to.
@@ -142,7 +161,9 @@ impl Proof {
     pub fn verdict(&self) -> Verdict {
         // A failure outranks everything: a run that changed code and broke the
         // build must not be summarised by what else went well.
-        if self.checks.iter().any(|check| !check.passed()) {
+        if self.checks.iter().any(|check| !check.passed())
+            || self.diagnostics.iter().any(|entry| entry.errors() > 0)
+        {
             return Verdict::Failing;
         }
         if self.checks.iter().any(|check| check.kind == CheckKind::Test) {
@@ -196,6 +217,16 @@ impl Proof {
 
         for violation in &self.violations {
             let _ = writeln!(out, "  rule      broken: {}", violation.summary());
+        }
+
+        for diagnostics in &self.diagnostics {
+            let mark = if diagnostics.errors() > 0 { "FAIL" } else { "ok  " };
+            let _ = writeln!(
+                out,
+                "  {mark}      lsp    {}  ({})",
+                diagnostics.path,
+                diagnostics.counts()
+            );
         }
 
         let verdict = self.verdict();
@@ -332,6 +363,25 @@ mod tests {
         });
 
         assert!(proof.render().contains("rule      broken: No unwrap()"));
+    }
+
+    #[test]
+    fn language_server_errors_are_evidence_of_failure() {
+        let mut proof = changed_only();
+        proof.record_check("cargo test", 0);
+        proof.record_diagnostics(tc_tools::FileDiagnostics {
+            path: "src/lib.rs".to_owned(),
+            server: "rust-analyzer".to_owned(),
+            diagnostics: vec![tc_tools::LspDiagnostic {
+                line: 1,
+                column: 1,
+                severity: tc_tools::LspSeverity::Error,
+                message: "mismatched types".to_owned(),
+                source: None,
+            }],
+        });
+        assert_eq!(proof.verdict(), Verdict::Failing);
+        assert!(proof.render().contains("lsp    src/lib.rs"));
     }
 
     #[test]

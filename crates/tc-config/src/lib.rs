@@ -17,6 +17,7 @@ pub mod about;
 pub mod catalog;
 pub mod errorlog;
 pub mod instructions;
+pub mod redact;
 pub mod secrets;
 pub mod spend;
 pub mod theme;
@@ -332,6 +333,95 @@ impl Effort {
     }
 }
 
+/// Per-role model routing. Each role is an optional model id for the same
+/// provider. Unset roles use the main model.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelsConfig {
+    /// Model used by read-only exploration subagents.
+    pub explore: Option<String>,
+    /// Model used for normal editing turns (overrides `model` when set).
+    pub edit: Option<String>,
+    /// Model used for conversation compaction.
+    pub compact: Option<String>,
+    /// Model used for review, repair and escalation.
+    pub decision: Option<String>,
+}
+
+impl ModelsConfig {
+    /// Returns the configured model for a role name, if any.
+    #[must_use]
+    pub fn role(&self, role: &str) -> Option<&str> {
+        match role {
+            "explore" => self.explore.as_deref(),
+            "edit" => self.edit.as_deref(),
+            "compact" => self.compact.as_deref(),
+            "decision" => self.decision.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Repository-map and context-inspector settings under `[context]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ContextConfig {
+    /// Whether a compact repository map is added to the system prompt.
+    pub repo_map: bool,
+    /// Maximum files included in the map.
+    pub max_files: usize,
+}
+
+impl Default for ContextConfig {
+    fn default() -> Self {
+        Self { repo_map: true, max_files: 200 }
+    }
+}
+
+/// LSP diagnostics settings under `[lsp]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LspConfig {
+    /// Whether diagnostics are collected after edits.
+    pub enabled: bool,
+    /// How long one diagnostics request may take, in milliseconds.
+    pub timeout_ms: u64,
+}
+
+impl Default for LspConfig {
+    fn default() -> Self {
+        Self { enabled: true, timeout_ms: 6_000 }
+    }
+}
+
+/// Privacy settings under `[security]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecurityConfig {
+    /// Whether secrets are redacted from logs, reports and tool output.
+    pub redact_secrets: bool,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self { redact_secrets: true }
+    }
+}
+
+/// Test-driven repair settings under `[repair]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RepairConfig {
+    /// Maximum model attempts in one `/fix` run.
+    pub attempts: usize,
+}
+
+impl Default for RepairConfig {
+    fn default() -> Self {
+        Self { attempts: 3 }
+    }
+}
+
 /// Resolved configuration for a true-code session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -371,6 +461,16 @@ pub struct Config {
     pub ui: UiConfig,
     /// Daily and monthly spending limits. Persisted by `/limit` and `/settings`.
     pub limits: Limits,
+    /// Per-role model routing under `[models]`.
+    pub models: ModelsConfig,
+    /// Repository-map and context settings under `[context]`.
+    pub context: ContextConfig,
+    /// LSP diagnostics settings under `[lsp]`.
+    pub lsp: LspConfig,
+    /// Secret-redaction settings under `[security]`.
+    pub security: SecurityConfig,
+    /// Repair-loop settings under `[repair]`.
+    pub repair: RepairConfig,
 }
 
 impl Default for Config {
@@ -388,6 +488,11 @@ impl Default for Config {
             effort: Effort::default(),
             ui: UiConfig::default(),
             limits: Limits::default(),
+            models: ModelsConfig::default(),
+            context: ContextConfig::default(),
+            lsp: LspConfig::default(),
+            security: SecurityConfig::default(),
+            repair: RepairConfig::default(),
         }
     }
 }
@@ -650,6 +755,11 @@ fn merge(base: Config, path: &Path) -> Result<Config, ConfigError> {
         effort: layer.effort.unwrap_or(base.effort),
         ui: layer.ui.unwrap_or(base.ui),
         limits: layer.limits.unwrap_or(base.limits),
+        models: layer.models.unwrap_or(base.models),
+        context: layer.context.unwrap_or(base.context),
+        lsp: layer.lsp.unwrap_or(base.lsp),
+        security: layer.security.unwrap_or(base.security),
+        repair: layer.repair.unwrap_or(base.repair),
     })
 }
 
@@ -670,6 +780,11 @@ struct ConfigLayer {
     effort: Option<Effort>,
     ui: Option<UiConfig>,
     limits: Option<Limits>,
+    models: Option<ModelsConfig>,
+    context: Option<ContextConfig>,
+    lsp: Option<LspConfig>,
+    security: Option<SecurityConfig>,
+    repair: Option<RepairConfig>,
 }
 
 #[cfg(test)]
@@ -856,5 +971,30 @@ mod tests {
     fn effort_is_a_config_layer_key() {
         let layer: ConfigLayer = toml::from_str("effort = \"high\"\n").expect("layer parses");
         assert_eq!(layer.effort, Some(Effort::High));
+    }
+
+    #[test]
+    fn wave_one_settings_are_config_layer_keys() {
+        let layer: ConfigLayer = toml::from_str(
+            "[models]\nexplore = \"anthropic/claude-haiku-4-5\"\ndecision = \"anthropic/claude-sonnet-4-5\"\n\n[context]\nrepo_map = false\nmax_files = 50\n\n[lsp]\nenabled = false\ntimeout_ms = 1500\n\n[security]\nredact_secrets = false\n\n[repair]\nattempts = 5\n",
+        )
+        .expect("layer parses");
+        assert_eq!(
+            layer.models.expect("models").explore.as_deref(),
+            Some("anthropic/claude-haiku-4-5")
+        );
+        assert!(!layer.context.expect("context").repo_map);
+        assert!(!layer.lsp.expect("lsp").enabled);
+        assert!(!layer.security.expect("security").redact_secrets);
+        assert_eq!(layer.repair.expect("repair").attempts, 5);
+    }
+
+    #[test]
+    fn wave_one_defaults_are_safe_and_enabled() {
+        let config = Config::default();
+        assert!(config.context.repo_map);
+        assert!(config.lsp.enabled);
+        assert!(config.security.redact_secrets);
+        assert_eq!(config.repair.attempts, 3);
     }
 }

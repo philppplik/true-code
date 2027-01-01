@@ -2432,6 +2432,7 @@ name = "tc-cli"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "futures",
  "reqwest",
@@ -2456,6 +2457,7 @@ dependencies = [
  "chrono",
  "directories",
  "keyring",
+ "regex",
  "serde",
  "serde_json",
  "tc-core",

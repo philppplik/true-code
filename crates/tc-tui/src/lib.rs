@@ -551,6 +551,7 @@ fn decide(key: KeyEvent, app: &mut App) -> Option<Decision> {
 }
 
 /// Applies one key press.
+#[allow(clippy::too_many_lines)]
 fn handle_key(
     key: KeyEvent,
     app: &mut App,
@@ -629,6 +630,56 @@ fn handle_key(
                 None => open_chat_picker(app),
             },
             Some(Submission::Logs) => app.note(recent_errors()),
+            Some(Submission::Agents) => app.note(tc_agent::subagents::describe(&app.cwd)),
+            Some(Submission::Lsp) => app.note(tc_tools::lsp::describe_servers(&app.cwd)),
+            Some(Submission::Permissions(request)) => {
+                app.note(permissions_text(&app.cwd, request.as_deref()));
+            }
+            Some(Submission::Context) => {
+                let agent = agent.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let text = agent.lock().await.context_report();
+                    let _ = tx.send(AgentEvent::Notice { text }).await;
+                });
+            }
+            Some(Submission::Review(base)) => {
+                if let Some(reason) = limit_block(app) {
+                    app.status = Status::BudgetExhausted;
+                    app.note(reason);
+                } else {
+                    let agent = agent.clone();
+                    let tx = tx.clone();
+                    *run = Some(tokio::spawn(async move {
+                        let mut guard = agent.lock().await;
+                        let _ = guard.review(base.as_deref(), &tx).await;
+                    }));
+                    app.status = Status::Working;
+                }
+            }
+            Some(Submission::Fix(instruction)) => {
+                if app.mode == PermissionMode::ReadOnly {
+                    app.note(
+                        "`/fix` needs write or full mode so the agent can edit and run checks. \
+                         Restart with --permission-mode full."
+                            .to_owned(),
+                    );
+                } else if let Some(reason) = limit_block(app) {
+                    app.status = Status::BudgetExhausted;
+                    app.note(reason);
+                } else {
+                    let agent = agent.clone();
+                    let tx = tx.clone();
+                    *run = Some(tokio::spawn(async move {
+                        let mut guard = agent.lock().await;
+                        guard.fix(instruction.as_deref(), &tx).await;
+                    }));
+                    app.status = Status::Working;
+                }
+            }
+            Some(Submission::Report(request)) => {
+                write_report(app, request.as_deref(), agent, tx);
+            }
             Some(Submission::Quit) => app.should_quit = true,
             None => {}
         },
@@ -668,6 +719,87 @@ fn handle_key(
         KeyCode::Char(ch) if !ctrl => app.insert_char(ch),
         _ => {}
     }
+}
+
+/// Renders `/permissions [ACTION RESOURCE]`.
+fn permissions_text(cwd: &std::path::Path, request: Option<&str>) -> String {
+    let policy = match tc_tools::Policy::load(cwd) {
+        Ok(policy) => policy,
+        Err(err) => return err,
+    };
+    let Some(request) = request.map(str::trim).filter(|text| !text.is_empty()) else {
+        return policy.describe();
+    };
+    let parts: Vec<&str> = request.split_whitespace().collect();
+    if parts.len() != 2 {
+        return "Usage: /permissions [ACTION RESOURCE], e.g. /permissions edit docs/guide.md"
+            .to_owned();
+    }
+    let Some(action) = tc_tools::PermissionAction::parse(parts[0]) else {
+        return format!("Unknown action `{}`. Use read, edit, shell, fetch or subagent.", parts[0]);
+    };
+    let decision = policy.evaluate(action.label(), parts[1]);
+    format!("{} `{}` → {}", action.label(), parts[1], decision.describe())
+}
+
+/// Writes a proof report for the current session to `.truecode/reports/`.
+fn write_report(
+    app: &mut App,
+    request: Option<&str>,
+    agent: &Arc<Mutex<Agent>>,
+    tx: &mpsc::Sender<AgentEvent>,
+) {
+    let name = request.map(str::trim).filter(|text| !text.is_empty()).unwrap_or("md");
+    let Some(format) = tc_agent::ReportFormat::parse(name) else {
+        app.note(format!("Unknown report format `{name}`. Use md, html or json."));
+        return;
+    };
+    let cwd = app.cwd.clone();
+    let agent = agent.clone();
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        let log_path = agent.lock().await.log().path().map(std::path::Path::to_path_buf);
+        let Some(log_path) = log_path else {
+            let _ = tx
+                .send(AgentEvent::Notice { text: "No session log to report yet.".to_owned() })
+                .await;
+            return;
+        };
+        let Some(dir) = log_path.parent() else {
+            let _ = tx
+                .send(AgentEvent::Notice {
+                    text: "Could not locate the session directory.".to_owned(),
+                })
+                .await;
+            return;
+        };
+        let session_name =
+            dir.file_name().and_then(|name| name.to_str()).unwrap_or("session").to_owned();
+        let rendered = match tc_agent::report::render_dir(dir, format) {
+            Ok(rendered) => rendered,
+            Err(err) => {
+                let _ = tx
+                    .send(AgentEvent::Notice { text: format!("Could not render report: {err}") })
+                    .await;
+                return;
+            }
+        };
+        let reports = cwd.join(tc_config::PROJECT_DIR).join("reports");
+        if let Err(err) = std::fs::create_dir_all(&reports) {
+            let _ = tx
+                .send(AgentEvent::Notice {
+                    text: format!("Could not create {}: {err}", reports.display()),
+                })
+                .await;
+            return;
+        }
+        let path = reports.join(format!("{session_name}.{}", format.extension()));
+        let text = match std::fs::write(&path, rendered) {
+            Ok(()) => format!("Proof report written to {}", path.display()),
+            Err(err) => format!("Could not write {}: {err}", path.display()),
+        };
+        let _ = tx.send(AgentEvent::Notice { text }).await;
+    });
 }
 
 /// One-line summary for `/status`.

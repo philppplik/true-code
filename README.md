@@ -241,8 +241,11 @@ In the TUI: `Enter` sends · `Esc` aborts the running turn · `/` lists commands
 `/handoff` writes a session summary · `/model` picks a model with live
 suggestions · `/chats` resumes an earlier conversation · `/spent` shows spend
 totals with a 14-day sparkline · `/limit` sets session, daily and monthly spend
-caps · `/settings` opens themes, colours, style, boot, chat and spend · `/about`
-opens About · `/help` lists everything.
+caps · `/settings` opens themes, colours, style, boot, chat and spend · `/agents`
+lists subagents · `/context` shows the live context report · `/permissions` shows
+or tests permission rules · `/lsp` lists local language servers · `/fix` runs the
+repair loop · `/review` reviews the current diff read-only · `/report` writes a
+proof report · `/about` opens About · `/help` lists everything.
 
 When the agent proposes a change, a diff appears and waits:
 `y` apply · `n` skip · `a` always allow this tool · `Esc` stop the run.
@@ -260,6 +263,39 @@ Headless runs refuse changes, because there is nobody to ask. `--yes` approves
 everything and is meant for CI — it is exactly as dangerous as it sounds, and it
 still refuses a change that breaks a rule in `.truecode/constraints.toml`.
 
+#### Project permission rules
+
+Ordered rules in `.truecode/permissions.toml` refine the permission mode. The
+**last matching rule wins**; the default is `ask`:
+
+```toml
+# .truecode/permissions.toml
+[[rules]]
+action = "edit"          # read | edit | shell | fetch | subagent
+resource = "**"         # glob: path, command line, URL or agent name
+effect = "ask"          # allow | ask | deny
+
+[[rules]]
+action = "edit"
+resource = "docs/**"
+effect = "allow"
+
+[[rules]]
+action = "shell"
+resource = "git push *"
+effect = "deny"
+```
+
+`deny` is final: neither `--yes` nor a session-wide tool approval overrides it.
+`allow` skips the prompt only when the change breaks no rule in
+`.truecode/constraints.toml`; constraints always keep their say. A malformed
+rule file stops the session instead of being ignored.
+
+```bash
+truecode permissions                      # show the rules in order
+truecode permissions edit docs/guide.md   # test one action/resource pair
+```
+
 ### 🧰 Tools
 
 | Tool | Mode | What it does |
@@ -269,6 +305,9 @@ still refuses a change that breaks a rule in `.truecode/constraints.toml`.
 | `glob` | read | Find files by glob pattern, respecting `.gitignore`. |
 | `grep` | read | Regex search across the project, respecting `.gitignore`. |
 | `todo` | any | Record or update the session plan (`pending`, `in_progress`, `completed`, `cancelled`). The TUI shows it in the sidebar. |
+| `repo_map` | any | Query the local repository map (paths and top-level symbols with line numbers). Built without network access and cached in `.truecode/cache/repo-map.json`. |
+| `lsp_diagnostics` | any | Get diagnostics for one file from a locally installed language server (rust-analyzer, gopls, pyright-langserver, typescript-language-server, clangd or `.truecode/lsp.toml`). Nothing is downloaded. |
+| `subagent` | any | Delegate a read-only investigation to a subagent (`explore`, `reviewer` or `.truecode/agents/<name>.md`) with a fresh context window. |
 | `webfetch` | any | Fetch a public http(s) URL as readable text. Confirmed before every request; local and private addresses are refused. |
 | `skill` | any | Load a project skill's instructions from `.truecode/skills/<name>/SKILL.md`. Only one-line descriptions sit in the schema; the body loads on demand. |
 | `write_file` | write | Create a file or replace its contents; written atomically via a temp file and rename. |
@@ -312,6 +351,149 @@ truecode verify   # run this project's build, tests and lint
 
 It works out the commands from the project's shape, so it needs no configuration.
 In headless mode an alarming verdict exits non-zero.
+
+### Subagents
+
+Subagents are read-only helpers the model can call through the `subagent` tool.
+Each one gets a fresh context window, a capped budget and only read-only tools:
+it cannot edit files, run shell commands, fetch URLs or start other subagents.
+
+Built in: `explore` (locate files, symbols and architecture) and `reviewer`
+(concrete review findings with file and line references). Add your own:
+
+```markdown
+---
+description: Finds where authentication is implemented
+tools: read_file, grep, glob, repo_map
+---
+You are a code explorer. Find the relevant files and report exact paths and line
+numbers. Do not guess.
+```
+
+Allowed tools are `read_file`, `list_dir`, `glob`, `grep`, `todo`, `repo_map`
+and `lsp_diagnostics`; anything else in `tools:` is ignored. Subagent cost is
+added to the session total and shown as a normal turn.
+
+```bash
+truecode agents   # list available subagents and their tools
+```
+
+### LSP diagnostics
+
+true-code talks the Language Server Protocol over stdio to servers already on
+your machine — nothing is downloaded. Auto-detected on `PATH`: `rust-analyzer`,
+`gopls`, `pyright-langserver`, `typescript-language-server` and `clangd`.
+After an edit, diagnostics are added to the tool result and to the proof panel;
+the model sees real compiler errors while it can still fix them. Errors in LSP
+diagnostics make the proof verdict `FAILING`.
+
+```toml
+# .truecode/lsp.toml — replaces auto-detection when present
+[[server]]
+name = "my-server"
+command = "my-lsp"
+args = ["--stdio"]
+extensions = ["rs"]
+language_id = "rust"        # optional
+```
+
+```bash
+truecode lsp                 # list servers and whether they are installed
+truecode lsp src/lib.rs      # get diagnostics for one file
+```
+
+### Repository map and context inspector
+
+At session start a repository map of source paths and top-level symbols (with
+line numbers) is built locally and cached under `.truecode/cache/repo-map.json`.
+It is added to the system prompt once and can be queried with the `repo_map`
+tool. Unchanged files are not re-read. Extraction is heuristic (regular
+expressions, not a parser); the map is for navigation, not exact answers.
+
+```bash
+truecode context   # repository map plus what the latest session put into context
+```
+
+In the TUI `/context` shows the live estimate: system prompt size, message and
+tool-call counts, tools used, files referenced and approximate token share.
+
+### Repair loop
+
+`fix` runs the project's detected checks (build, tests, lint), feeds the failure
+output back to the model and retries, bounded by `[repair] attempts` (default 3)
+and the normal budget and turn guard rails. From the second attempt it switches
+to the `decision` role model when configured. Final check results are recorded in
+the proof panel with real exit codes.
+
+```bash
+truecode fix --yes "fix the failing test"          # headless; --yes allows changes
+truecode fix --permission-mode write "..."         # changes need --yes headless
+```
+
+In the TUI, `/fix [instruction]` uses the current permission mode; it needs
+`write` or `full` mode because it edits files and runs checks.
+
+### Sessions: resume, fork and list
+
+Every session is the append-only log in `.truecode/sessions/<id>/events.jsonl`.
+
+```bash
+truecode sessions               # list saved sessions (id prefix, model, cost, title)
+truecode -c                     # continue the newest session (context restored)
+truecode --session <id>         # resume a specific session (id or unique prefix)
+truecode --fork <id>            # fork into a new session with the same history
+```
+
+`--fork` never appends to the source session. Resumed context is rebuilt from
+the logged user and assistant messages; `/chats` in the TUI restores the full
+transcript as well.
+
+### Review, secret redaction and proof reports
+
+```bash
+truecode review                 # review uncommitted changes against HEAD
+truecode review main            # review main...HEAD
+truecode report [id] --format md|html|json --out report.md
+truecode report --format html --out report.html
+```
+
+`review` is read-only: the harness collects the diff, redacts secrets and sends
+it to the model with no tools at all. In the TUI: `/review [BASE]`.
+
+Secret redaction is on by default (`[security] redact_secrets = true`). It removes
+well-known key shapes (`sk-…`, `sk-or-v1-…`, GitHub and AWS tokens, Slack tokens,
+Google API keys), private-key blocks, bearer tokens and `key = value` secrets
+from session logs before they are written, from tool output before the model sees
+it, from review diffs and from report output. Reports redact again even if the
+log was written with redaction off.
+
+The proof report is derived only from the session log: changed files,
+verification commands with observed exit codes, tool calls, approvals, broken
+rules, errors, tokens, cost and a verdict. In the TUI: `/report [md|html|json]`
+writes `.truecode/reports/<session>.<ext>`.
+
+### Model routing
+
+Optional per-role model ids under `[models]` use the same provider as the main
+session. Unset roles use the main model:
+
+| Role | Used for |
+|---|---|
+| `edit` | Normal editing turns (overrides the main model when set) |
+| `explore` | Read-only subagents |
+| `compact` | Conversation compaction |
+| `decision` | Review, and repair escalation from the second attempt |
+
+```toml
+[models]
+explore = "anthropic/claude-haiku-4-5"
+compact = "anthropic/claude-haiku-4-5"
+decision = "anthropic/claude-sonnet-4-5"
+# edit = "..."
+```
+
+Unavailable or unauthenticated role models are skipped with a log warning; the
+main model stays in use.
 
 ### Understanding what it built
 
@@ -398,10 +580,31 @@ model = "anthropic/claude-haiku-4-5"
 [budget]
 session_limit_usd = 2.0
 warn_at_percent = 70
+
+[models]                 # optional per-role routing; unset roles use the main model
+explore = "anthropic/claude-haiku-4-5"
+# edit = "..."
+compact = "anthropic/claude-haiku-4-5"
+decision = "anthropic/claude-sonnet-4-5"
+
+[context]
+repo_map = true          # add the repository map to the system prompt
+max_files = 200          # maximum files in the map
+
+[lsp]
+enabled = true           # collect diagnostics after edits
+timeout_ms = 6000        # per diagnostics request
+
+[security]
+redact_secrets = true    # redact secrets in logs, tool output, diffs and reports
+
+[repair]
+attempts = 3             # maximum model attempts in one /fix run
 ```
 
 Run `truecode config` to see what actually took effect, which project notes were
-loaded and how many skills were found.
+loaded and how many skills were found. `truecode doctor` also checks permission
+rules and local language servers.
 
 ### Providers
 

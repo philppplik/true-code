@@ -108,6 +108,104 @@ pub fn detect(root: &Path) -> Option<&'static Profile> {
     PROFILES.iter().find(|profile| root.join(profile.marker).exists())
 }
 
+/// The result of running one verification command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutcome {
+    /// What the command proves.
+    pub kind: CheckKind,
+    /// The command line.
+    pub command: String,
+    /// Exit code, or `-1` when the process was terminated by a signal.
+    pub exit_code: i32,
+    /// Whether the command exited with status 0.
+    pub passed: bool,
+    /// Combined stdout and stderr, trimmed to the tail.
+    pub output: String,
+}
+
+impl CommandOutcome {
+    /// Whether the command exited with status 0.
+    #[must_use]
+    pub const fn is_passed(&self) -> bool {
+        self.passed
+    }
+
+    /// A compact rendering for a repair prompt.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        format!(
+            "$ {}\n[exit {}]\n{}",
+            self.command,
+            self.exit_code,
+            if self.output.is_empty() { "(no output)" } else { &self.output }
+        )
+    }
+}
+
+/// Maximum bytes of command output kept per check.
+const MAX_OUTCOME_BYTES: usize = 6_000;
+
+/// Runs one shell command in `root` and captures its exit code and output.
+pub fn run_command(root: &Path, command: &str) -> Result<CommandOutcome, String> {
+    let output = if cfg!(windows) {
+        std::process::Command::new("cmd").arg("/C").arg(command).current_dir(root).output()
+    } else {
+        std::process::Command::new("sh").arg("-c").arg(command).current_dir(root).output()
+    }
+    .map_err(|err| format!("Could not run `{command}`: {err}"))?;
+
+    let exit_code = output.status.code().unwrap_or(-1);
+    let mut combined = String::new();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stdout.trim().is_empty() {
+        combined.push_str(stdout.trim_end());
+    }
+    if !stderr.trim().is_empty() {
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(stderr.trim_end());
+    }
+    if combined.len() > MAX_OUTCOME_BYTES {
+        let mut start = combined.len() - MAX_OUTCOME_BYTES;
+        while start < combined.len() && !combined.is_char_boundary(start) {
+            start += 1;
+        }
+        combined = format!("… {}", &combined[start..]);
+    }
+    Ok(CommandOutcome {
+        kind: classify(command),
+        command: command.to_owned(),
+        exit_code,
+        passed: output.status.success(),
+        output: combined,
+    })
+}
+
+/// Runs every detected verification command for the project, cheapest first.
+///
+/// Stops at the first failure: once the build fails there is no point running
+/// tests, and the repair prompt stays focused on the first real problem.
+pub fn run_checks(root: &Path) -> Result<Vec<CommandOutcome>, String> {
+    let Some(profile) = detect(root) else {
+        return Err(
+            "No known project type detected. Add a Cargo.toml, go.mod, pyproject.toml or package.json."
+                .to_owned(),
+        );
+    };
+    let mut outcomes = Vec::new();
+    for check in profile.checks {
+        let outcome = run_command(root, check.command)?;
+        let failed = !outcome.passed;
+        outcomes.push(outcome);
+        if failed {
+            break;
+        }
+    }
+    Ok(outcomes)
+}
+
 /// Patterns that identify a lint. Checked first: `cargo clippy --tests` contains
 /// "test" but proves nothing about behaviour.
 const LINT_PATTERNS: &[&str] =
