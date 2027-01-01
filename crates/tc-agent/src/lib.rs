@@ -457,6 +457,12 @@ impl Agent {
             let root_id = runtime.root_id();
             (runtime, root_id, 0, "root".to_owned())
         });
+        if config.labs_enabled("thread-budget")
+            && config.budget.session_limit_usd > 0.0
+            && let Err(err) = threads.set_budget(0, config.budget.session_limit_usd)
+        {
+            tracing::warn!(error = %err, "could not apply thread budget");
+        }
         let max_thread_depth = config.agents.max_depth.clamp(1, 8);
 
         let mut schemas: Vec<ToolSchema> = tools
@@ -557,6 +563,11 @@ impl Agent {
             String::new()
         };
 
+        let lab_hints = if config.labs_enabled("tool-hints") {
+            tc_tools::labs::tool_hints_section()
+        } else {
+            ""
+        };
         let mut agent = Self {
             provider,
             hooks,
@@ -571,11 +582,12 @@ impl Agent {
             // built once at session start for the same reason.
             system_prompt: config.system_prompt.clone().unwrap_or_else(|| {
                 format!(
-                    "{SYSTEM_PROMPT}{}{}{}{}",
+                    "{SYSTEM_PROMPT}{}{}{}{}{}",
                     mode_prompt(mode),
                     ledger.prompt_section(),
                     instructions_section(&instructions),
-                    repo_map_section
+                    repo_map_section,
+                    lab_hints
                 )
             }),
             budget: config.budget,
@@ -1353,6 +1365,12 @@ impl Agent {
                 return Err("Subagent not started: the session budget is used up.".to_owned());
             }
         }
+        if self.config.labs_enabled("thread-budget") {
+            let snapshot = self.threads.remaining_budget();
+            if snapshot.remaining_cost_usd == Some(0.0) {
+                return Err("Subagent not started: the thread tree budget is used up.".to_owned());
+            }
+        }
 
         let thread_id = if let Some(existing) = resume {
             self.threads.resume(&existing, task)?;
@@ -1449,10 +1467,22 @@ impl Agent {
             }
             (usage, cost)
         });
-        let prompt = if context.is_empty() {
-            format!("Task: {task}")
+        let mailbox = if self.config.labs_enabled("thread-mailbox") {
+            self.threads.mailbox_digest(&thread_id).unwrap_or_default()
         } else {
-            format!("Context from parent or sibling thread:\n{context}\n\nTask: {task}")
+            String::new()
+        };
+        let prompt = if context.is_empty() {
+            format!(
+                "Task: {task}{}{}",
+                if mailbox.is_empty() { String::new() } else { format!("\n\n{mailbox}") },
+                ""
+            )
+        } else {
+            format!(
+                "Context from parent or sibling thread:\n{context}\n\nTask: {task}{}",
+                if mailbox.is_empty() { String::new() } else { format!("\n\n{mailbox}") }
+            )
         };
         // Boxed: the subagent path calls back into `run`, so the future needs
         // indirection to have a finite size.
@@ -1860,6 +1890,34 @@ impl Agent {
             });
         }
 
+        // Labs tripwire: sensitive files and policy files always need an explicit
+        // confirmation, even when a broad allow rule or session approval exists.
+        // Deny rules below still win over this guard.
+        let tripwire_note = if let Effect::Write(diff) = &effect {
+            if self.config.labs_enabled("tripwire") {
+                if let Some(reason) = tc_tools::labs::sensitive_path(&diff.path) {
+                    Some(format!(
+                        "Sensitive-file tripwire: `{}` needs explicit confirmation ({reason}).",
+                        diff.path
+                    ))
+                } else if tc_tools::labs::policy_path(&diff.path) {
+                    Some(format!(
+                        "Permission-rule tripwire: `{}` changes permissions or settings; explicit confirmation is required.",
+                        diff.path
+                    ))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(note) = &tripwire_note {
+            send(events, AgentEvent::Notice { text: note.clone() }).await;
+        }
+
         // Project permission rules sit between the constraints and the approval
         // prompt. A deny is final: neither --yes nor a session approval can
         // override it. An allow skips the prompt only when no project rule is
@@ -1881,7 +1939,7 @@ impl Agent {
                     effect.summary()
                 ));
             }
-            RuleEffect::Allow if violations.is_empty() => {
+            RuleEffect::Allow if violations.is_empty() && tripwire_note.is_none() => {
                 return Gate::Run { effect, violations, hook_context };
             }
             RuleEffect::Allow | RuleEffect::Ask => {}
@@ -1899,7 +1957,10 @@ impl Agent {
         }
         // A blanket "always allow this tool" does not extend to a change that
         // breaks a stated rule. That is precisely the case worth interrupting for.
-        if self.approved_tools.contains(&call.name) && violations.is_empty() {
+        if self.approved_tools.contains(&call.name)
+            && violations.is_empty()
+            && tripwire_note.is_none()
+        {
             return Gate::Run { effect, violations, hook_context };
         }
 
@@ -2367,6 +2428,25 @@ impl Agent {
             // before size is logged. The provider never needs a real key.
             if self.redact_secrets {
                 output = tc_config::redact::redact_with_marker(&output);
+            }
+
+            if self.config.labs_enabled("net-ledger")
+                && (call.name.starts_with("mcp") || call.name.contains("__"))
+            {
+                tc_tools::labs::record_network(
+                    self.tool_ctx.root(),
+                    "mcp",
+                    &call.name,
+                    output.len(),
+                );
+            }
+            if !is_error
+                && self.config.labs_enabled("prompt-shield")
+                && let Some(warning) = tc_tools::labs::shield_output(&output)
+            {
+                output.push_str("\n\n");
+                output.push_str(&warning);
+                send(events, AgentEvent::Notice { text: warning }).await;
             }
 
             self.log.append(EventKind::ToolCompleted {

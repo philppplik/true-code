@@ -275,6 +275,9 @@ enum Command {
         /// Timeout in seconds.
         #[arg(long)]
         timeout: Option<u64>,
+        /// Install a reviewed hook template: format, secret-gate or notify-stop.
+        #[arg(long)]
+        template: Option<String>,
         /// Write to the per-device settings.json instead of the project.
         #[arg(long)]
         global: bool,
@@ -321,6 +324,9 @@ enum Command {
         /// Override the installed skill name (with --install).
         #[arg(long)]
         name: Option<String>,
+        /// Lint skills (frontmatter, descriptions, includes, prompt preview).
+        #[arg(long)]
+        lint: bool,
         /// Install/remove/init in the per-device skills folder.
         #[arg(long)]
         global: bool,
@@ -338,12 +344,14 @@ enum Command {
         #[arg(long)]
         global: bool,
     },
-    /// Experimental Labs features: list, enable or disable (off by default).
+    /// Experimental Labs features: list, enable/disable, manifest or run.
     Labs {
-        /// list (default), enable or disable.
+        /// list (default), enable, disable, manifest or run.
         action: Option<String>,
-        /// Feature id, e.g. `blood`.
+        /// Feature id, e.g. `blood`, `secret-gate` or `all` for enable/disable.
         id: Option<String>,
+        /// Arguments for `run` / `manifest` (e.g. `run secret-gate staged`).
+        args: Vec<String>,
         /// Read or write the per-device settings.json instead of the project.
         #[arg(long)]
         global: bool,
@@ -496,7 +504,16 @@ fn run_inner() -> anyhow::Result<()> {
         Some(Command::About { json }) => print_about(json)?,
         Some(Command::Themes) => print_themes(&config, &cwd),
         Some(Command::Init) => init_project(&cwd)?,
-        Some(Command::Hooks { action, name, event, shell_command, matcher, timeout, global }) => {
+        Some(Command::Hooks {
+            action,
+            name,
+            event,
+            shell_command,
+            matcher,
+            timeout,
+            template,
+            global,
+        }) => {
             hooks_command(
                 &cwd,
                 action.as_deref(),
@@ -505,6 +522,7 @@ fn run_inner() -> anyhow::Result<()> {
                 shell_command.as_deref(),
                 matcher.as_deref(),
                 timeout,
+                template.as_deref(),
                 global,
             )?;
         }
@@ -527,7 +545,7 @@ fn run_inner() -> anyhow::Result<()> {
             }
         }
         Some(Command::Help { topic }) => print_help(topic.as_deref(), &cwd)?,
-        Some(Command::Skills { show, install, remove, init, name, global }) => {
+        Some(Command::Skills { show, install, remove, init, name, lint, global }) => {
             skills_command(
                 &cwd,
                 show.as_deref(),
@@ -535,14 +553,15 @@ fn run_inner() -> anyhow::Result<()> {
                 remove.as_deref(),
                 init.as_deref(),
                 name.as_deref(),
+                lint,
                 global,
             )?;
         }
         Some(Command::Plugins { action, source, name, global }) => {
             plugins_command(&cwd, action.as_deref(), source.as_deref(), name.as_deref(), global)?;
         }
-        Some(Command::Labs { action, id, global }) => {
-            labs_command(&cwd, action.as_deref(), id.as_deref(), global)?;
+        Some(Command::Labs { action, id, args, global }) => {
+            labs_command(&cwd, action.as_deref(), id.as_deref(), &args, global)?;
         }
         Some(Command::Threads { session, json }) => {
             threads_command(&cwd, session.as_deref(), json)?;
@@ -1743,6 +1762,21 @@ fn load_mcp_config(cwd: &Path) -> anyhow::Result<tc_mcp::McpConfig> {
     Ok(config)
 }
 
+/// Whether a Labs feature is enabled in the resolved configuration.
+fn config_labs_enabled(cwd: &Path, id: &str) -> bool {
+    Config::load(cwd).is_ok_and(|config| config.labs_enabled(id))
+}
+
+/// Rejects a Labs action until the user opts in.
+fn require_lab(cwd: &Path, id: &str) -> anyhow::Result<()> {
+    if config_labs_enabled(cwd, id) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "Labs feature `{id}` is disabled (off by default). Enable it with `truecode labs enable {id}` or `truecode labs enable all`."
+    )
+}
+
 /// Returns the project or per-device settings.json path.
 fn settings_path(cwd: &Path, global: bool) -> anyhow::Result<PathBuf> {
     if global {
@@ -1763,6 +1797,7 @@ fn hooks_command(
     command: Option<&str>,
     matcher: Option<&str>,
     timeout: Option<u64>,
+    template: Option<&str>,
     global: bool,
 ) -> anyhow::Result<()> {
     match action.unwrap_or("list") {
@@ -1789,15 +1824,28 @@ fn hooks_command(
                 println!("No hooks matched {event_name}.");
                 return Ok(());
             }
+            let debug = config_labs_enabled(cwd, "hook-debugger");
             for run in runs {
-                let state = match &run.outcome {
-                    tc_agent::hooks::Outcome::Passed => "passed".to_owned(),
+                let (state, code) = match &run.outcome {
+                    tc_agent::hooks::Outcome::Passed => ("passed".to_owned(), Some(0)),
                     tc_agent::hooks::Outcome::Refused(reason) => {
-                        format!("refused: {reason}")
+                        (format!("refused: {reason}"), Some(2))
                     }
-                    tc_agent::hooks::Outcome::Failed(detail) => format!("failed: {detail}"),
+                    tc_agent::hooks::Outcome::Failed(detail) => {
+                        (format!("failed: {detail}"), Some(1))
+                    }
                 };
                 println!("  {state}");
+                if debug {
+                    println!(
+                        "    {}",
+                        tc_tools::labs::explain_hook_exit(code, parsed.refuses_with_exit_code())
+                    );
+                    match tc_tools::labs::validate_hook_json(&run.output) {
+                        Ok(summary) => println!("    {summary}"),
+                        Err(err) => println!("    protocol error: {err}"),
+                    }
+                }
                 if !run.output.trim().is_empty() {
                     println!("    {}", run.output.trim());
                 }
@@ -1805,19 +1853,37 @@ fn hooks_command(
             Ok(())
         }
         "add" | "install" => {
+            let template = template.map(|id| {
+                tc_tools::labs::hook_template(id)
+                    .ok_or_else(|| anyhow::anyhow!("unknown hook template `{id}` — available: format, secret-gate, notify-stop"))
+            }).transpose()?;
+            if template.is_some() {
+                require_lab(cwd, "hook-templates")?;
+            }
             let name = name
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .or_else(|| template.map(|template| template.name.to_owned()))
                 .ok_or_else(|| anyhow::anyhow!("hooks add needs a name: truecode hooks add <name> --event PreToolUse --command 'cargo fmt --check'"))?;
-            let event_raw =
-                event.ok_or_else(|| anyhow::anyhow!("hooks add needs --event <name>"))?;
+            let event_raw = event
+                .or_else(|| template.map(|template| template.event))
+                .ok_or_else(|| anyhow::anyhow!("hooks add needs --event <name>"))?;
             let Some(parsed) = tc_agent::hooks::Event::parse(event_raw) else {
                 anyhow::bail!("unknown hook event `{event_raw}`");
             };
             let shell = command
                 .map(str::trim)
                 .filter(|command| !command.is_empty())
+                .or_else(|| template.map(|template| template.command))
                 .ok_or_else(|| anyhow::anyhow!("hooks add needs --command '<shell command>'"))?;
+            let matcher = matcher.or_else(|| template.and_then(|template| template.matcher));
+            if let Some(template) = template {
+                println!(
+                    "Template `{}`: event {} · command `{}` · {}",
+                    template.id, template.event, template.command, template.description
+                );
+            }
             let path = settings_path(cwd, global)?;
             let mut root = tc_config::settings::read_json_object(&path)?;
             let hooks = root.entry("hooks".to_owned()).or_insert_with(|| serde_json::json!({}));
@@ -1829,10 +1895,9 @@ fn hooks_command(
             let Some(groups) = groups.as_array_mut() else {
                 anyhow::bail!("`hooks.{key}` in {} must be an array", path.display());
             };
-            if groups
-                .iter()
-                .any(|group| group.get("name").and_then(serde_json::Value::as_str) == Some(name))
-            {
+            if groups.iter().any(|group| {
+                group.get("name").and_then(serde_json::Value::as_str) == Some(name.as_str())
+            }) {
                 anyhow::bail!("hook `{name}` already exists in {key} in {}", path.display());
             }
             let mut hook = serde_json::json!({
@@ -1921,6 +1986,15 @@ fn mcp_command(
             println!("{}", tc_mcp::registry::render_presets());
             Ok(true)
         }
+        "explain" => {
+            require_lab(cwd, "mcp-catalog")?;
+            let preset = name.ok_or_else(|| anyhow::anyhow!("mcp explain needs a preset id"))?;
+            let text = tc_mcp::registry::explain_preset(preset).ok_or_else(|| {
+                anyhow::anyhow!("unknown MCP preset `{preset}` — use `truecode mcp presets`")
+            })?;
+            print!("{text}");
+            Ok(true)
+        }
         "install" => {
             let preset = name.ok_or_else(|| {
                 anyhow::anyhow!("mcp install needs a preset: truecode mcp install filesystem")
@@ -1967,12 +2041,13 @@ fn mcp_command(
             Ok(true)
         }
         other => anyhow::bail!(
-            "unknown mcp action `{other}` — use check, list, presets, install, add, remove, enable or disable"
+            "unknown mcp action `{other}` — use check, list, presets, explain, install, add, remove, enable or disable"
         ),
     }
 }
 
 /// Lists, shows, installs, removes or scaffolds skills.
+#[allow(clippy::too_many_arguments)]
 fn skills_command(
     cwd: &Path,
     show: Option<&str>,
@@ -1980,8 +2055,26 @@ fn skills_command(
     remove: Option<&str>,
     init: Option<&str>,
     name: Option<&str>,
+    lint: bool,
     global: bool,
 ) -> anyhow::Result<()> {
+    if lint {
+        require_lab(cwd, "skill-linter")?;
+        let mut roots = vec![
+            cwd.join(tc_config::PROJECT_DIR).join("skills"),
+            cwd.join(".claude").join("skills"),
+            cwd.join(".agents").join("skills"),
+        ];
+        roots.extend(tc_agent::plugins::skill_dirs(cwd));
+        let mut findings = tc_tools::labs::lint_skill_roots(&roots);
+        if let Some(filter) = show {
+            findings.retain(|finding| {
+                finding.path.to_ascii_lowercase().contains(&filter.to_ascii_lowercase())
+            });
+        }
+        print!("{}", tc_tools::labs::render_skill_findings(&findings));
+        return Ok(());
+    }
     if let Some(source) = install {
         let path =
             tc_tools::skills::install(source, cwd, global, name).map_err(anyhow::Error::msg)?;
@@ -2036,6 +2129,21 @@ fn plugins_command(
             println!("Scaffolded plugin `{name}` at {}", path.display());
             Ok(())
         }
+        "explain" => {
+            require_lab(cwd, "extension-inspector")?;
+            print!("{}", tc_tools::labs::extension_sources(cwd, name.or(source)));
+            Ok(())
+        }
+        "preview" => {
+            require_lab(cwd, "plugin-preview")?;
+            let raw = source
+                .or(name)
+                .ok_or_else(|| anyhow::anyhow!("plugins preview needs a local plugin folder"))?;
+            let path = cwd.join(raw);
+            let path = if path.exists() { path } else { PathBuf::from(raw) };
+            print!("{}", tc_tools::labs::plugin_preview(&path).map_err(anyhow::Error::msg)?);
+            Ok(())
+        }
         "enable" | "disable" => {
             let name = name
                 .or(source)
@@ -2069,16 +2177,18 @@ fn plugins_command(
             Ok(())
         }
         other => anyhow::bail!(
-            "unknown plugins action `{other}` — use list, install, remove, scaffold, enable or disable"
+            "unknown plugins action `{other}` — use list, install, remove, scaffold, explain, preview, enable or disable"
         ),
     }
 }
 
-/// Lists Labs features or toggles one in project or global settings.json.
+/// Lists Labs features, toggles them, prints the manifest or runs one feature.
+#[allow(clippy::too_many_lines)]
 fn labs_command(
     cwd: &Path,
     action: Option<&str>,
     id: Option<&str>,
+    args: &[String],
     global: bool,
 ) -> anyhow::Result<()> {
     match action.unwrap_or("list") {
@@ -2094,22 +2204,28 @@ fn labs_command(
                 println!("Enabled in this project: {}", enabled.join(", "));
             }
             println!(
-                "Enable with `truecode labs enable blood`. Labs features are experimental, \
+                "Enable with `truecode labs enable <id>` or `truecode labs enable all`. \
+                 Run one with `truecode labs run <id> [args]`. Labs features are experimental, \
                  may be unstable and are not for production-critical work."
             );
             Ok(())
         }
         "enable" | "disable" => {
-            let id = id
+            let requested = id
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("labs enable/disable needs a feature id"))?;
-            if tc_config::labs::find(id).is_none() {
+            let enable = action == Some("enable");
+            let targets: Vec<String> = if requested.eq_ignore_ascii_case("all") {
+                tc_config::labs::ids().into_iter().map(str::to_owned).collect()
+            } else if tc_config::labs::find(requested).is_some() {
+                vec![requested.to_owned()]
+            } else {
                 anyhow::bail!(
-                    "unknown Labs feature `{id}` — available: {}",
+                    "unknown Labs feature `{requested}` — available: {}",
                     tc_config::labs::ids().join(", ")
                 );
-            }
+            };
             let path = settings_path(cwd, global)?;
             let mut root = tc_config::settings::read_json_object(&path)?;
             let labs = root.entry("labs".to_owned()).or_insert_with(|| serde_json::json!({}));
@@ -2120,21 +2236,407 @@ fn labs_command(
             let Some(list) = enabled.as_array_mut() else {
                 anyhow::bail!("`labs.enabled` in {} must be an array", path.display());
             };
-            let enable = action == Some("enable");
-            list.retain(|item| item.as_str() != Some(id));
-            if enable {
-                list.push(serde_json::Value::String(id.to_owned()));
+            for target in &targets {
+                list.retain(|item| item.as_str() != Some(target.as_str()));
+                if enable {
+                    list.push(serde_json::Value::String(target.clone()));
+                }
             }
             tc_config::settings::write_json_object(&path, &root)?;
             println!(
-                "{} Labs feature `{id}` in {}. Labs features are experimental; review docs/LABS.md.",
+                "{} Labs feature(s) `{}` in {}. Labs features are experimental; review docs/LABS.md.",
                 if enable { "Enabled" } else { "Disabled" },
+                targets.join(", "),
                 path.display()
             );
             Ok(())
         }
-        other => anyhow::bail!("unknown labs action `{other}` — use list, enable or disable"),
+        "manifest" => {
+            require_lab(cwd, "labs-manifest")?;
+            let manifest = tc_tools::labs::labs_manifest(cwd);
+            let mode = id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .or_else(|| args.first().map(String::as_str));
+            if mode.is_some_and(|mode| mode.eq_ignore_ascii_case("json")) {
+                println!("{}", serde_json::to_string_pretty(&manifest)?);
+            } else {
+                println!("{}", render_labs_manifest(&manifest));
+            }
+            Ok(())
+        }
+        "run" => {
+            let feature = id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("labs run needs a feature id"))?;
+            if tc_config::labs::find(feature).is_none() {
+                anyhow::bail!(
+                    "unknown Labs feature `{feature}` — available: {}",
+                    tc_config::labs::ids().join(", ")
+                );
+            }
+            require_lab(cwd, feature)?;
+            run_lab_feature(cwd, feature, args)
+        }
+        other => anyhow::bail!(
+            "unknown labs action `{other}` — use list, enable, disable, manifest or run"
+        ),
     }
+}
+
+/// Human-readable rendering of the Labs manifest.
+fn render_labs_manifest(manifest: &serde_json::Value) -> String {
+    let mut out = String::from("true-code Labs manifest (experimental, off by default)\n");
+    let enabled: Vec<&str> = manifest["enabled"]
+        .as_array()
+        .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let _ = writeln!(
+        out,
+        "Enabled: {}\n",
+        if enabled.is_empty() { "none".to_owned() } else { enabled.join(", ") }
+    );
+    if let Some(features) = manifest["features"].as_array() {
+        for feature in features {
+            let id = feature["id"].as_str().unwrap_or("-");
+            let on = feature["enabled"].as_bool().unwrap_or(false);
+            let _ = writeln!(
+                out,
+                "  [{}] {:<20} {}  ({})",
+                if on { "on" } else { "off" },
+                id,
+                feature["summary"].as_str().unwrap_or(""),
+                feature["required_mode"].as_str().unwrap_or("read-only")
+            );
+        }
+    }
+    out.push_str("\nNever treat this manifest as permission to bypass approvals.\n");
+    out
+}
+
+/// Runs one enabled Labs feature with positional arguments.
+#[allow(clippy::too_many_lines)]
+fn run_lab_feature(cwd: &Path, feature: &str, args: &[String]) -> anyhow::Result<()> {
+    let arg =
+        |index: usize| args.get(index).map(String::as_str).filter(|value| !value.trim().is_empty());
+    match feature {
+        "secret-gate" => {
+            let staged = arg(0) != Some("worktree");
+            let findings = if staged {
+                tc_tools::labs::secret_gate_diff(cwd, true).map_err(anyhow::Error::msg)?
+            } else {
+                tc_tools::labs::secret_gate_workspace(cwd).map_err(anyhow::Error::msg)?
+            };
+            match tc_tools::labs::render_secret_findings(
+                &findings,
+                if staged { "staged diff" } else { "working tree" },
+            ) {
+                Ok(message) => {
+                    println!("{message}");
+                    Ok(())
+                }
+                Err(message) => anyhow::bail!(message),
+            }
+        }
+        "net-ledger" => {
+            if arg(0) == Some("clear") {
+                tc_tools::labs::clear_network_ledger(cwd).map_err(anyhow::Error::msg)?;
+                println!("Network ledger cleared.");
+            } else {
+                print!(
+                    "{}",
+                    tc_tools::labs::render_network_ledger(&tc_tools::labs::read_network_ledger(
+                        cwd
+                    ))
+                );
+            }
+            Ok(())
+        }
+        "tripwire" => {
+            let Some(path) = arg(0) else {
+                anyhow::bail!("labs run tripwire needs a path: truecode labs run tripwire .env");
+            };
+            if let Some(reason) = tc_tools::labs::sensitive_path(path) {
+                println!("TRIPWIRE {path}: {reason} (explicit confirmation required)");
+            } else if tc_tools::labs::policy_path(path) {
+                println!(
+                    "POLICY TRIPWIRE {path}: permission/settings change needs explicit confirmation"
+                );
+            } else {
+                println!("No tripwire for {path}.");
+            }
+            Ok(())
+        }
+        "prompt-shield" => {
+            let sample = args.join(" ");
+            if sample.trim().is_empty() {
+                println!(
+                    "Prompt shield warns when tool output contains instruction-like text near secrets or URLs. Pass text: truecode labs run prompt-shield '<text>'."
+                );
+            } else if let Some(warning) = tc_tools::labs::shield_output(&sample) {
+                println!("{warning}");
+            } else {
+                println!("No exfiltration-style instruction pattern detected.");
+            }
+            Ok(())
+        }
+        "policy-guard" => {
+            if arg(0) == Some("accept") {
+                println!(
+                    "{}",
+                    tc_tools::labs::policy_guard_accept(cwd).map_err(anyhow::Error::msg)?
+                );
+                return Ok(());
+            }
+            let (report, weakened) = tc_tools::labs::policy_guard_report(cwd);
+            print!("{report}");
+            if weakened {
+                anyhow::bail!(
+                    "Policy guard detected a weakened permission rule. Review the change and run `truecode labs run policy-guard accept` only if intended."
+                );
+            }
+            Ok(())
+        }
+        "deploy-canary" => {
+            print!("{}", tc_tools::labs::deploy_canary_plan(cwd, arg(0)));
+            Ok(())
+        }
+        "release-notes" => {
+            print!("{}", tc_tools::labs::release_notes(cwd, arg(0)).map_err(anyhow::Error::msg)?);
+            Ok(())
+        }
+        "ci-triage" => {
+            let Some(path) = arg(0) else {
+                anyhow::bail!(
+                    "labs run ci-triage needs a log file: truecode labs run ci-triage ci.log"
+                );
+            };
+            let resolved = cwd.join(path);
+            let raw = std::fs::read_to_string(&resolved)
+                .map_err(|err| anyhow::anyhow!("cannot read {}: {err}", resolved.display()))?;
+            print!("{}", tc_tools::labs::ci_triage(&raw));
+            Ok(())
+        }
+        "format-changed" => {
+            let changed = tc_tools::labs::changed_files(cwd).map_err(anyhow::Error::msg)?;
+            let formatters = tc_tools::labs::detect_formatters(cwd, &changed);
+            if formatters.is_empty() {
+                println!("No matching formatter for changed files.");
+                return Ok(());
+            }
+            for formatter in &formatters {
+                println!("{}: {} {}", formatter.name, formatter.command, formatter.files.join(" "));
+            }
+            if arg(0) == Some("apply") {
+                for formatter in &formatters {
+                    match tc_tools::labs::apply_formatter(cwd, formatter) {
+                        Ok(message) => println!("{message}"),
+                        Err(message) => anyhow::bail!(message),
+                    }
+                }
+                println!("Formatters applied only to the listed changed files.");
+            } else {
+                println!(
+                    "Plan only; nothing was executed. Run with `apply` to format these changed files (still needs a clean review)."
+                );
+            }
+            Ok(())
+        }
+        "deps-diff" => {
+            print!("{}", tc_tools::labs::dependency_diff(cwd, arg(0)));
+            Ok(())
+        }
+        "docker-preflight" => {
+            let explicit = arg(0).map(|path| cwd.join(path));
+            print!("{}", tc_tools::labs::docker_preflight(cwd, explicit.as_deref()));
+            Ok(())
+        }
+        "blood-probe" => {
+            print!("{}", tc_tools::labs::blood_probe(cwd));
+            Ok(())
+        }
+        "prompt-compat" => {
+            print!("{}", tc_tools::labs::prompt_compat_report(cwd));
+            Ok(())
+        }
+        "prompt-playground" => {
+            let config = Config::load(cwd)?;
+            print!("{}", prompt_playground(cwd, &config));
+            Ok(())
+        }
+        "diff-summary" => {
+            print!(
+                "{}",
+                tc_tools::labs::diff_summary_for(cwd, arg(0)).map_err(anyhow::Error::msg)?
+            );
+            Ok(())
+        }
+        "extension-inspector" => {
+            print!("{}", tc_tools::labs::extension_sources(cwd, arg(0)));
+            Ok(())
+        }
+        "mcp-catalog" => {
+            if let Some(preset) = arg(0) {
+                let text = tc_mcp::registry::explain_preset(preset).ok_or_else(|| {
+                    anyhow::anyhow!("unknown MCP preset `{preset}` — use `truecode mcp presets`")
+                })?;
+                print!("{text}");
+            } else {
+                println!("{}", tc_mcp::registry::render_presets());
+            }
+            Ok(())
+        }
+        "skill-linter" => {
+            let mut roots = vec![
+                cwd.join(tc_config::PROJECT_DIR).join("skills"),
+                cwd.join(".claude").join("skills"),
+                cwd.join(".agents").join("skills"),
+            ];
+            roots.extend(tc_agent::plugins::skill_dirs(cwd));
+            print!(
+                "{}",
+                tc_tools::labs::render_skill_findings(&tc_tools::labs::lint_skill_roots(&roots))
+            );
+            Ok(())
+        }
+        "hook-templates" => {
+            print!("{}", tc_tools::labs::render_hook_templates());
+            Ok(())
+        }
+        "hook-debugger" => {
+            let event_name = arg(0).unwrap_or("PreToolUse");
+            println!(
+                "Hook debugger: replay an event with `truecode hooks test --event {event_name}`. Exit codes: 0 pass, 2 refuse on PreToolUse/UserPromptSubmit/Stop/PreCompact, other non-zero fail; JSON decisions are validated. Replay never runs the matched tool."
+            );
+            Ok(())
+        }
+        "plugin-preview" => {
+            let Some(path) = arg(0) else {
+                anyhow::bail!("labs run plugin-preview needs a local plugin folder");
+            };
+            let folder = cwd.join(path);
+            let folder = if folder.exists() { folder } else { PathBuf::from(path) };
+            print!("{}", tc_tools::labs::plugin_preview(&folder).map_err(anyhow::Error::msg)?);
+            Ok(())
+        }
+        "labs-manifest" => {
+            let manifest = tc_tools::labs::labs_manifest(cwd);
+            if arg(0) == Some("json") {
+                println!("{}", serde_json::to_string_pretty(&manifest)?);
+            } else {
+                println!("{}", render_labs_manifest(&manifest));
+            }
+            Ok(())
+        }
+        "thread-budget" => {
+            let Some(runtime) = tc_agent::threads::ThreadRuntime::latest(cwd) else {
+                println!("No subagent threads recorded yet.");
+                return Ok(());
+            };
+            let snapshot = runtime.remaining_budget();
+            println!(
+                "Thread budget: tokens {} used / {}; cost ${:.4} used / ${:.2}{}",
+                snapshot.used_tokens,
+                if snapshot.total_tokens == 0 {
+                    "unlimited".to_owned()
+                } else {
+                    snapshot.total_tokens.to_string()
+                },
+                snapshot.used_cost_usd,
+                snapshot.total_cost_usd,
+                snapshot
+                    .remaining_cost_usd
+                    .map_or_else(String::new, |left| format!(" (${left:.4} left)"))
+            );
+            println!("{}", runtime.tree());
+            Ok(())
+        }
+        "thread-mailbox" => {
+            let Some(runtime) = tc_agent::threads::ThreadRuntime::latest(cwd) else {
+                println!("No subagent threads recorded yet.");
+                return Ok(());
+            };
+            let root = runtime.root_id();
+            print!("{}", runtime.mailbox_digest(&root).map_err(anyhow::Error::msg)?);
+            Ok(())
+        }
+        "tool-hints" => {
+            println!("{}", tc_tools::labs::tool_hints_section().trim());
+            Ok(())
+        }
+        other => anyhow::bail!(
+            "Labs feature `{other}` has no standalone command; use its integrated command or see docs/LABS.md"
+        ),
+    }
+}
+
+/// Renders the prompt/context sections locally with secrets redacted.
+fn prompt_playground(cwd: &Path, config: &Config) -> String {
+    let mut out = String::from(
+        "Prompt-fragment playground (read-only, no provider call, secrets redacted)\n",
+    );
+    let _ = writeln!(out, "provider/model: {} / {}", config.provider, config.model);
+    let _ = writeln!(
+        out,
+        "effort: {} · mode overrides are applied by the session",
+        config.effort.label()
+    );
+    let _ = writeln!(
+        out,
+        "system_prompt override: {}",
+        if config.system_prompt.is_some() { "set" } else { "none (built-in prompt)" }
+    );
+    for name in ["TRUECODE.md", "AGENTS.md", "CLAUDE.md"] {
+        let path = cwd.join(name);
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            let _ = writeln!(
+                out,
+                "\n— {} ({} chars) —\n{}",
+                name,
+                raw.chars().count(),
+                tc_tools::labs::redacted_preview(&raw, 600)
+            );
+        }
+    }
+    if config.context.repo_map {
+        let map = tc_tools::repomap::load_or_build(cwd, config.context.max_files);
+        let summary = map.summary(1_200);
+        let _ = writeln!(
+            out,
+            "\n— repo map ({} files, {} symbols) —\n{}",
+            map.files.len(),
+            map.symbol_count(),
+            tc_tools::labs::redacted_preview(&summary, 1_200)
+        );
+    } else {
+        out.push_str("\n— repo map: disabled by [context] repo_map = false —\n");
+    }
+    let skills = tc_tools::skills::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd));
+    let _ = writeln!(
+        out,
+        "\n— skills kept in prompt by description ({}): {} —",
+        skills.len(),
+        skills.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>().join(", ")
+    );
+    match tc_agent::HookSet::load(cwd) {
+        Ok(hooks) => {
+            let _ = writeln!(out, "\n— hooks: {} configured —", hooks.len());
+        }
+        Err(err) => {
+            let _ = writeln!(out, "\n— hooks: could not load: {err} —");
+        }
+    }
+    if let Ok(servers) = load_mcp_config(cwd) {
+        let _ = writeln!(out, "\n— MCP servers configured: {} —", servers.servers.len());
+    }
+    if let Ok(commands) = tc_agent::commands::load(cwd) {
+        let _ = writeln!(out, "\n— project commands: {} —", commands.len());
+    }
+    out.push_str(
+        "\nNo model request was made. Use this to inspect prompt composition before a session.\n",
+    );
+    out
 }
 
 /// Shows persistent subagent threads for a session or the newest registry.
@@ -2229,6 +2731,10 @@ fn deploy_command(cwd: &Path, provider: Option<&str>, _dry_run: bool) -> anyhow:
         println!("Selected provider: {provider}\n");
     }
     print!("{}", tc_tools::deploy::render_plan(&plan));
+    if config_labs_enabled(cwd, "deploy-canary") {
+        println!();
+        print!("{}", tc_tools::labs::deploy_canary_plan(cwd, provider));
+    }
     Ok(())
 }
 

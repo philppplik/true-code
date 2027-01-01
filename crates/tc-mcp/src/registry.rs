@@ -30,6 +30,12 @@ pub struct McpPreset {
     pub args: &'static [&'static str],
     /// Runtime and trust note shown before installing.
     pub note: &'static str,
+    /// What the server can do once running.
+    pub capabilities: &'static [&'static str],
+    /// Environment variable names the preset needs or commonly uses.
+    pub required_env: &'static [&'static str],
+    /// Effect/risk class shown before install.
+    pub risk: &'static str,
 }
 
 const PRESETS: &[McpPreset] = &[
@@ -40,6 +46,9 @@ const PRESETS: &[McpPreset] = &[
         command: "npx",
         args: &["-y", "@modelcontextprotocol/server-filesystem", "."],
         note: "Runs the package through npx in the project directory; npx may download it on first use.",
+        capabilities: &["read files", "write files"],
+        required_env: &[],
+        risk: "write: can modify files in the configured directory",
     },
     McpPreset {
         id: "memory",
@@ -48,6 +57,9 @@ const PRESETS: &[McpPreset] = &[
         command: "npx",
         args: &["-y", "@modelcontextprotocol/server-memory"],
         note: "Runs through npx; npx may download the package on first use.",
+        capabilities: &["read notes", "write notes"],
+        required_env: &[],
+        risk: "write: persists notes in a local memory file",
     },
     McpPreset {
         id: "sequential-thinking",
@@ -56,6 +68,9 @@ const PRESETS: &[McpPreset] = &[
         command: "npx",
         args: &["-y", "@modelcontextprotocol/server-sequential-thinking"],
         note: "Runs through npx; npx may download the package on first use.",
+        capabilities: &["reasoning helper"],
+        required_env: &[],
+        risk: "read-only intent: no file writes expected, server claim only",
     },
     McpPreset {
         id: "fetch",
@@ -64,6 +79,9 @@ const PRESETS: &[McpPreset] = &[
         command: "uvx",
         args: &["mcp-server-fetch"],
         note: "Runs through uvx; uvx may download the package on first use.",
+        capabilities: &["fetch URLs", "read web pages"],
+        required_env: &[],
+        risk: "fetch: makes outbound network requests with the URLs you provide",
     },
     McpPreset {
         id: "git",
@@ -72,6 +90,9 @@ const PRESETS: &[McpPreset] = &[
         command: "uvx",
         args: &["mcp-server-git", "--repository", "."],
         note: "Runs through uvx in the project directory; uvx may download the package on first use.",
+        capabilities: &["read repository", "inspect history"],
+        required_env: &[],
+        risk: "read-only intent: local repository access; server claim only",
     },
     McpPreset {
         id: "sqlite",
@@ -80,6 +101,9 @@ const PRESETS: &[McpPreset] = &[
         command: "uvx",
         args: &["mcp-server-sqlite", "--db-path", "./data.db"],
         note: "Runs through uvx and uses ./data.db; uvx may download the package on first use.",
+        capabilities: &["query database", "modify database"],
+        required_env: &[],
+        risk: "write: can modify ./data.db",
     },
 ];
 
@@ -93,6 +117,36 @@ pub fn presets() -> &'static [McpPreset] {
 #[must_use]
 pub fn preset(id: &str) -> Option<&'static McpPreset> {
     PRESETS.iter().find(|preset| preset.id == id)
+}
+
+/// Renders a detailed explanation of one preset, including trust metadata.
+#[must_use]
+pub fn explain_preset(id: &str) -> Option<String> {
+    let preset = preset(id.trim())?;
+    let command = if preset.args.is_empty() {
+        preset.command.to_owned()
+    } else {
+        format!("{} {}", preset.command, preset.args.join(" "))
+    };
+    let mut out = format!(
+        "MCP preset: {} ({})\n  description: {}\n  command: {}\n  capabilities: {}\n  required env: {}\n  risk: {}\n  trust note: {}\n\nInstalling writes only settings.json; true-code does not download or start the package. Review the exact command before running it.\n",
+        preset.id,
+        preset.title,
+        preset.description,
+        command,
+        preset.capabilities.join(", "),
+        if preset.required_env.is_empty() {
+            "none".to_owned()
+        } else {
+            preset.required_env.join(", ")
+        },
+        preset.risk,
+        preset.note
+    );
+    out.push_str(
+        "Secrets never belong in settings.json; use environment variables or the OS keyring.\n",
+    );
+    Some(out)
 }
 
 /// Renders the preset catalogue for `truecode mcp presets`.

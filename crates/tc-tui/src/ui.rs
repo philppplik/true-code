@@ -1464,13 +1464,13 @@ fn art_height() -> usize {
     if theme::active().logo_style == "minimal" { 1 } else { theme::LOGO_HALF.len() }
 }
 
-/// Draws the settings screen: Theme, Colors, Style and Boot tabs with a live
-/// preview beside the list.
+/// Draws the settings screen: theme, appearance, chat, spend and wave-one
+/// settings tabs with a live preview beside the list.
 fn draw_settings(frame: &mut Frame, area: Rect, state: &SettingsState) {
     let [head, tabs, body, foot] = Layout::vertical([
         Constraint::Length(3),
-        Constraint::Length(1),
-        Constraint::Min(8),
+        Constraint::Length(2),
+        Constraint::Min(7),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -1491,14 +1491,23 @@ fn draw_settings(frame: &mut Frame, area: Rect, state: &SettingsState) {
         head,
     );
 
-    let mut tab_spans = vec![Span::raw(" ")];
-    for (index, name) in SETTINGS_TABS.iter().enumerate() {
-        let active = index == state.tab;
-        let style = if active { theme::pill(theme::accent()) } else { theme::muted() };
-        tab_spans.push(Span::styled(format!(" {} {} ", index + 1, name), style));
-        tab_spans.push(Span::raw(" "));
+    let mut tab_lines = Vec::new();
+    for chunk in (0..SETTINGS_TABS.len()).collect::<Vec<_>>().chunks(6) {
+        let mut spans = vec![Span::raw(" ")];
+        for &index in chunk {
+            let active = index == state.tab;
+            let style = if active { theme::pill(theme::accent()) } else { theme::muted() };
+            let label = if index == 9 {
+                format!(" 0 {} ", SETTINGS_TABS[index])
+            } else {
+                format!(" {} {} ", index + 1, SETTINGS_TABS[index])
+            };
+            spans.push(Span::styled(label, style));
+            spans.push(Span::raw(" "));
+        }
+        tab_lines.push(Line::from(spans));
     }
-    frame.render_widget(Paragraph::new(Line::from(tab_spans)), tabs);
+    frame.render_widget(Paragraph::new(tab_lines), tabs);
 
     if body.width >= 96 {
         let [list, preview] =
@@ -1521,14 +1530,29 @@ fn draw_settings(frame: &mut Frame, area: Rect, state: &SettingsState) {
             }
         }
         2 | 4 => "  ←/→ tab · ↑/↓ row · Enter / Space cycle value · Esc close ",
-        3 => "  ←/→ tab · ↑/↓ row · Enter / Space toggle · Esc close ",
-        _ => {
+        3 | 9 => "  ←/→ tab · ↑/↓ row · Enter / Space toggle · Esc close ",
+        5 => {
             if state.editing.is_some() {
                 "  Type a number · Enter commit · Esc cancel · 0 means unlimited "
             } else {
-                "  ←/→ tab · 1–6 jump · ↑/↓ row · Enter edit · Esc close "
+                "  ←/→ tab · 1–0 jump · ↑/↓ row · Enter edit · Esc close "
             }
         }
+        6 => {
+            if state.editing.is_some() {
+                "  Type a model id · Enter commit · empty or none uses the main model · Esc cancel "
+            } else {
+                "  ←/→ tab · ↑/↓ row · Enter edit model id · Esc close "
+            }
+        }
+        7 | 8 | 10 => {
+            if state.editing.is_some() {
+                "  Type a number · Enter commit · Esc cancel "
+            } else {
+                "  ←/→ tab · ↑/↓ row · Enter toggle or edit · Esc close "
+            }
+        }
+        _ => "  ←/→ tab · ↑/↓ row · Enter toggle · Esc close ",
     };
     frame.render_widget(Paragraph::new(Line::from(Span::styled(hint, theme::muted()))), foot);
 }
@@ -1772,7 +1796,7 @@ fn draw_settings_list(frame: &mut Frame, area: Rect, state: &SettingsState) {
                 theme::muted(),
             )));
         }
-        _ => {
+        5 => {
             let rows = [
                 (
                     "session_limit",
@@ -1831,6 +1855,127 @@ fn draw_settings_list(frame: &mut Frame, area: Rect, state: &SettingsState) {
                 "  Same limits as /limit; saved to your user config.",
                 theme::muted(),
             )));
+        }
+        6 => {
+            let rows = [
+                ("explore", state.models.explore.clone(), "read-only exploration subagents"),
+                ("edit", state.models.edit.clone(), "normal editing turns"),
+                ("compact", state.models.compact.clone(), "conversation compaction"),
+                ("decision", state.models.decision.clone(), "review, repair and escalation"),
+            ];
+            for (index, (label, value, note)) in
+                rows.iter().enumerate().skip(scroll).take(visible_rows)
+            {
+                let chosen = index == state.selected;
+                let editing = chosen && state.editing.is_some();
+                let marker =
+                    if chosen { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+                let shown = if editing {
+                    format!("{}▏", state.editing.as_deref().unwrap_or(""))
+                } else {
+                    value.clone().unwrap_or_else(|| "(main model)".to_owned())
+                };
+                let value_style = if editing {
+                    Style::new().fg(theme::warn()).add_modifier(Modifier::BOLD)
+                } else if value.is_some() {
+                    theme::text()
+                } else {
+                    theme::muted()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(marker, Style::new().fg(theme::accent())),
+                    Span::styled(
+                        format!("{label:<10}"),
+                        Style::new()
+                            .fg(if chosen { theme::accent() } else { theme::text_colour() })
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!(" {shown:<28}"), value_style),
+                    Span::styled(format!("  {note}"), theme::muted()),
+                ]));
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled(
+                "  Unset roles use the main model. Enter edits; empty or none clears.",
+                theme::muted(),
+            )));
+        }
+        _ => {
+            let rows: Vec<(&str, String, &str)> = match state.tab {
+                7 => vec![
+                    (
+                        "repo_map",
+                        if state.context.repo_map { "on" } else { "off" }.to_owned(),
+                        "add a compact repository map to the system prompt",
+                    ),
+                    (
+                        "max_files",
+                        state.context.max_files.to_string(),
+                        "maximum files included in the repository map",
+                    ),
+                ],
+                8 => vec![
+                    (
+                        "enabled",
+                        if state.lsp.enabled { "on" } else { "off" }.to_owned(),
+                        "collect diagnostics after edits",
+                    ),
+                    (
+                        "timeout_ms",
+                        format!("{} ms", state.lsp.timeout_ms),
+                        "timeout for one diagnostics request",
+                    ),
+                ],
+                9 => vec![(
+                    "redact_secrets",
+                    if state.security.redact_secrets { "on" } else { "off" }.to_owned(),
+                    "redact secrets from logs, reports and tool output",
+                )],
+                _ => vec![(
+                    "attempts",
+                    state.repair.attempts.to_string(),
+                    "maximum model attempts in one /fix run",
+                )],
+            };
+            for (index, (label, value, note)) in
+                rows.iter().enumerate().skip(scroll).take(visible_rows)
+            {
+                let chosen = index == state.selected;
+                let editing = chosen && state.editing.is_some();
+                let marker =
+                    if chosen { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+                let shown = if editing {
+                    format!("{}▏", state.editing.as_deref().unwrap_or(""))
+                } else {
+                    value.clone()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(marker, Style::new().fg(theme::accent())),
+                    Span::styled(
+                        format!("{label:<15}"),
+                        Style::new()
+                            .fg(if chosen { theme::accent() } else { theme::text_colour() })
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!(" {shown:<10}"),
+                        if editing {
+                            Style::new().fg(theme::warn()).add_modifier(Modifier::BOLD)
+                        } else {
+                            theme::text()
+                        },
+                    ),
+                    Span::styled(format!("  {note}"), theme::muted()),
+                ]));
+            }
+            lines.push(Line::raw(""));
+            let hint = match state.tab {
+                7 => "  Saved to [context] in your user config.",
+                8 => "  Saved to [lsp] in your user config. 100–60000 ms.",
+                9 => "  Saved to [security] in your user config. Default: on.",
+                _ => "  Saved to [repair] in your user config. Default: 3 attempts.",
+            };
+            lines.push(Line::from(Span::styled(hint, theme::muted())));
         }
     }
 
@@ -2278,12 +2423,17 @@ mod tests {
     #[test]
     fn every_builtin_theme_has_a_picker_entry() {
         assert!(!tc_config::theme::BUILTIN_THEMES.is_empty());
-        assert_eq!(SETTINGS_TABS.len(), 6);
+        assert_eq!(SETTINGS_TABS.len(), 11);
         assert_eq!(COLOR_FIELDS.len(), 12);
         assert_eq!(crate::app::STYLE_FIELDS.len(), 6);
         assert_eq!(crate::app::BOOT_FIELDS.len(), 4);
         assert_eq!(crate::app::CHAT_FIELDS.len(), 5);
         assert_eq!(crate::app::SPEND_FIELDS.len(), 4);
+        assert_eq!(crate::app::MODEL_FIELDS.len(), 4);
+        assert_eq!(crate::app::CONTEXT_FIELDS.len(), 2);
+        assert_eq!(crate::app::LSP_FIELDS.len(), 2);
+        assert_eq!(crate::app::SECURITY_FIELDS.len(), 1);
+        assert_eq!(crate::app::REPAIR_FIELDS.len(), 1);
     }
 
     /// Renders the whole screen into a plain text grid, without a terminal.
@@ -2397,9 +2547,21 @@ mod tests {
         app.open_settings();
         let theme_tab = snapshot(&app, 120, 34);
         println!("\n=== SETTINGS: theme ===\n{theme_tab}");
-        for needle in
-            ["Theme", "Colors", "Style", "Boot", "Chat", "Spend", "live preview", "sunset"]
-        {
+        for needle in [
+            "Theme",
+            "Colors",
+            "Style",
+            "Boot",
+            "Chat",
+            "Spend",
+            "Models",
+            "Context",
+            "LSP",
+            "Security",
+            "Repair",
+            "live preview",
+            "sunset",
+        ] {
             assert!(theme_tab.contains(needle), "settings misses `{needle}`");
         }
         app.settings_next_tab();
@@ -2424,6 +2586,34 @@ mod tests {
         println!("\n=== SETTINGS: spend ===\n{spend}");
         assert!(spend.contains("session_limit"));
         assert!(spend.contains("daily_limit"));
+        app.settings_tab(6);
+        let models = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: models ===\n{models}");
+        assert!(models.contains("explore"));
+        assert!(models.contains("decision"));
+        assert!(models.contains("(main model)"), "unset roles must show the fallback");
+        app.settings_tab(7);
+        let context = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: context ===\n{context}");
+        assert!(context.contains("repo_map"));
+        assert!(context.contains("max_files"));
+        assert!(context.contains("200"), "default max_files must be visible");
+        app.settings_tab(8);
+        let lsp = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: lsp ===\n{lsp}");
+        assert!(lsp.contains("enabled"));
+        assert!(lsp.contains("timeout_ms"));
+        assert!(lsp.contains("6000"));
+        app.settings_tab(9);
+        let security = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: security ===\n{security}");
+        assert!(security.contains("redact_secrets"));
+        assert!(security.contains("on"));
+        app.settings_tab(10);
+        let repair = snapshot(&app, 120, 34);
+        println!("\n=== SETTINGS: repair ===\n{repair}");
+        assert!(repair.contains("attempts"));
+        assert!(repair.contains('3'), "default attempts must be visible");
         app.close_settings();
 
         let narrow = snapshot(&app, 72, 24);

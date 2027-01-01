@@ -109,6 +109,11 @@ pub async fn run(
     app.effort = config.effort;
     app.ui = config.ui.clone();
     app.limits = config.limits;
+    app.models = config.models.clone();
+    app.context = config.context.clone();
+    app.lsp = config.lsp.clone();
+    app.security = config.security.clone();
+    app.repair = config.repair.clone();
     app.provider = config.provider.clone();
     let _ = theme::apply(&app.theme_config, &app.cwd);
 
@@ -320,7 +325,8 @@ fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) 
             }
             KeyCode::Backspace => app.settings_backspace(),
             KeyCode::Char(ch)
-                if ch.is_ascii_alphanumeric() || matches!(ch, '#' | '.' | '-' | '_') =>
+                if ch.is_ascii_alphanumeric()
+                    || matches!(ch, '#' | '.' | '-' | '_' | '/' | ':' | '@') =>
             {
                 app.settings_edit_char(ch);
             }
@@ -339,11 +345,12 @@ fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) 
             KeyCode::Down | KeyCode::Char('j') => {
                 app.settings_move(1);
             }
-            KeyCode::Char(ch @ '1'..='6') => {
+            KeyCode::Char(ch @ '1'..='9') => {
                 if let Some(digit) = ch.to_digit(10) {
                     app.settings_tab(digit as usize - 1);
                 }
             }
+            KeyCode::Char('0') => app.settings_tab(9),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 app.settings_activate();
             }
@@ -363,6 +370,11 @@ fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) 
             ui: persist.ui,
             budget: persist.budget,
             limits: persist.limits,
+            models: persist.models,
+            context: persist.context,
+            lsp: persist.lsp,
+            security: persist.security,
+            repair: persist.repair,
             ..Config::default()
         };
         let result = saved
@@ -370,7 +382,12 @@ fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) 
             .and(saved.save_boot())
             .and(saved.save_ui())
             .and(saved.save_budget())
-            .and(saved.save_limits());
+            .and(saved.save_limits())
+            .and(saved.save_models())
+            .and(saved.save_context())
+            .and(saved.save_lsp())
+            .and(saved.save_security())
+            .and(saved.save_repair());
         if let Err(err) = result {
             app.note(format!("Settings applied, but could not be saved: {err}"));
         }

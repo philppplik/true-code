@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 tc-core = { workspace = true }
 tc-config = { workspace = true }
+chrono = { workspace = true }
 async-trait = { workspace = true }
 globset = { workspace = true }
 ignore = { workspace = true }
