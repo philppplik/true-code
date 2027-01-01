@@ -511,6 +511,18 @@ fn parse_request(input: &serde_json::Value, root: &Path) -> Result<Request, Tool
     }
 }
 
+/// Blocks a real deploy when the Labs secret gate finds credentials in the change.
+fn deploy_secret_gate(root: &Path) -> Result<(), ToolError> {
+    if !crate::labs::enabled(root, "secret-gate") {
+        return Ok(());
+    }
+    let findings = crate::labs::secret_gate_workspace(root)
+        .map_err(|detail| ToolError::InvalidInput { tool: "deploy".to_owned(), detail })?;
+    crate::labs::render_secret_findings(&findings, "deploy")
+        .map(|_| ())
+        .map_err(|detail| ToolError::InvalidInput { tool: "deploy".to_owned(), detail })
+}
+
 /// Formats a finished deployment command for the model.
 fn render_output(command: &str, output: &std::process::Output) -> String {
     let code = output.status.code().unwrap_or(-1);
@@ -587,6 +599,7 @@ impl Tool for Deploy {
                 Ok(Effect::ReadOnly)
             }
             Request::Run { provider, dry_run: false, executable, args, .. } => {
+                deploy_secret_gate(ctx.root())?;
                 Ok(Effect::Execute {
                     command: display_command(&executable, &args),
                     risk: Risk::High { reason: format!("deploys to {provider}") },
@@ -629,6 +642,8 @@ impl Tool for Deploy {
                     return Ok(ctx.truncate(out));
                 }
 
+                deploy_secret_gate(ctx.root())?;
+                crate::labs::record_network(ctx.root(), "deploy", &provider, 0);
                 let child = tokio::process::Command::new(&executable)
                     .args(&args)
                     .current_dir(ctx.root())

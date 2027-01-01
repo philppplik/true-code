@@ -235,8 +235,27 @@ fn build_plan(input: &Value, ctx: &ToolContext) -> Result<Plan, ToolError> {
         }
         "commit" => {
             let message = commit_message(input)?;
+            let all = optional_bool(input, "all")?;
+            if crate::labs::enabled(ctx.root(), "secret-gate") {
+                let mut findings =
+                    crate::labs::secret_gate_diff(ctx.root(), true).map_err(|err| {
+                        invalid(format!("secret gate could not inspect the staged diff: {err}"))
+                    })?;
+                if all {
+                    let worktree =
+                        crate::labs::secret_gate_diff(ctx.root(), false).map_err(|err| {
+                            invalid(format!(
+                                "secret gate could not inspect the working diff: {err}"
+                            ))
+                        })?;
+                    findings.extend(worktree);
+                }
+                if let Err(message) = crate::labs::render_secret_findings(&findings, "commit") {
+                    return Err(invalid(message));
+                }
+            }
             let mut steps = Vec::new();
-            if optional_bool(input, "all")? {
+            if all {
                 steps.push(strings(&["add", "-A"]));
             }
             steps.push(vec!["commit".to_owned(), "-m".to_owned(), message]);
@@ -864,6 +883,30 @@ mod tests {
             .await
             .expect_err("workspace root is not a worktree path");
         assert!(matches!(error, ToolError::InvalidInput { .. }));
+    }
+
+    #[tokio::test]
+    async fn secret_gate_blocks_a_commit_when_the_lab_is_enabled() {
+        let (dir, ctx) = repo();
+        std::fs::create_dir_all(dir.path().join(".truecode")).expect("config dir");
+        std::fs::write(
+            dir.path().join(".truecode").join("settings.json"),
+            r#"{"labs":{"enabled":["secret-gate"]}}"#,
+        )
+        .expect("settings");
+        let secret = format!("sk-{}", "A1b2C3d4E5f6G7h8I9j0K1l2");
+        std::fs::write(dir.path().join("leak.txt"), format!("key = \"{secret}\"\n"))
+            .expect("secret file");
+        run_git(dir.path(), &["add", "leak.txt"]);
+
+        let error = Git
+            .preview(json!({ "action": "commit", "message": "add config" }), &ctx)
+            .await
+            .expect_err("secret gate must block the commit");
+        let text = error.to_string();
+        assert!(text.contains("Secret gate blocked"), "unexpected: {text}");
+        assert!(text.contains("leak.txt:1"), "unexpected: {text}");
+        assert!(!text.contains(&secret), "the secret value must never be shown");
     }
 
     #[test]

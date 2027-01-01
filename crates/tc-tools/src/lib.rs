@@ -28,6 +28,7 @@ pub mod diff;
 pub mod edit;
 pub mod fs;
 pub mod git;
+pub mod labs;
 pub mod lsp;
 pub mod path;
 pub mod permissions;

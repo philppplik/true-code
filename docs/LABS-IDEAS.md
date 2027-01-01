@@ -414,23 +414,36 @@ These are 50 precise, stringent candidate Labs ideas for true-code. They are eva
 
 ## Prioritization
 
-Top 10 by value-to-risk ratio:
+The top 25 ideas were selected by benefit (1–5) divided by implementation effort (1–5, lower is cheaper), with security and transparency weighted first. All 25 are implemented in this build and remain opt-in Labs features.
 
-1. LAB-C01: Secret-leak gate for commits and deploys.
-2. LAB-C07: Hook replay and dry-run debugger.
-3. LAB-E01: Unified extension manifest inspector.
-4. LAB-B01: Thread-aware context budgeter.
-5. LAB-D02: Release notes from verified history.
-6. LAB-A04: Interactive proof timeline.
-7. LAB-E04: Blood package and toolchain probe.
-8. LAB-C10: Permission-rule change guard.
-9. LAB-D01: Deploy canary planner.
-10. LAB-B07: Context compression checkpoints.
+| Rank | Idea | Lab id | Benefit | Effort | Benefit ÷ effort | Concrete entry point |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | LAB-C01 Secret-leak gate | `secret-gate` | 5 | 3 | 1.67 | Blocks `git commit` and real `deploy` runs; `truecode labs run secret-gate [staged\|worktree]` |
+| 2 | LAB-C10 Permission-rule change guard | `policy-guard` | 4 | 3 | 1.33 | `truecode labs run policy-guard [accept]`; edits to policy files also trigger the tripwire |
+| 3 | LAB-C06 Sensitive-file mutation tripwire | `tripwire` | 5 | 3 | 1.67 | Always confirms edits to `.env`, SSH keys, secrets, CI workflows and policy files |
+| 4 | LAB-D01 Deploy canary planner | `deploy-canary` | 5 | 2 | 2.50 | Appended to `truecode deploy` when enabled; `truecode labs run deploy-canary [provider]` |
+| 5 | LAB-E01 Unified extension manifest inspector | `extension-inspector` | 4 | 2 | 2.00 | `truecode plugins explain [name]`; `truecode labs run extension-inspector` |
+| 6 | LAB-C07 Hook replay and dry-run debugger | `hook-debugger` | 4 | 2 | 2.00 | `truecode hooks test --event <event>` explains exit codes and validates JSON protocol |
+| 7 | LAB-E06 Skill compatibility linter | `skill-linter` | 4 | 2 | 2.00 | `truecode skills --lint [name]` |
+| 8 | LAB-C05 Outbound network ledger | `net-ledger` | 3 | 2 | 1.50 | Records redacted fetch, hook, MCP and deploy destinations; `truecode labs run net-ledger [clear]` |
+| 9 | LAB-D04 CI failure triage bridge | `ci-triage` | 4 | 2 | 2.00 | `truecode labs run ci-triage <log-file>` |
+| 10 | LAB-E07 Hook template installer | `hook-templates` | 4 | 1 | 4.00 | `truecode hooks add --template format\|secret-gate\|notify-stop` |
+| 11 | LAB-E08 Cross-harness prompt compatibility check | `prompt-compat` | 4 | 2 | 2.00 | `truecode labs run prompt-compat` |
+| 12 | LAB-E09 Plugin sandbox capability preview | `plugin-preview` | 4 | 2 | 2.00 | `truecode plugins preview <folder>` |
+| 13 | LAB-E10 AI-readable Labs manifest | `labs-manifest` | 4 | 1 | 4.00 | `truecode labs manifest [json]` |
+| 14 | LAB-B09 Tool-choice confidence hints | `tool-hints` | 2 | 1 | 2.00 | Appended to the system prompt when enabled |
+| 15 | LAB-E04 Blood package and toolchain probe | `blood-probe` | 3 | 1 | 3.00 | `truecode labs run blood-probe` (read-only, never downloads) |
+| 16 | LAB-E03 MCP server marketplace manifest | `mcp-catalog` | 3 | 2 | 1.50 | `truecode mcp explain <preset>` and enriched `truecode mcp presets` |
+| 17 | LAB-B10 Prompt-fragment playground | `prompt-playground` | 4 | 2 | 2.00 | `truecode labs run prompt-playground` (redacted, no provider call) |
+| 18 | LAB-D02 Release notes from verified history | `release-notes` | 4 | 3 | 1.33 | `truecode labs run release-notes [since]` (draft only) |
+| 19 | LAB-D05 Multi-language formatter orchestration | `format-changed` | 4 | 3 | 1.33 | `truecode labs run format-changed [plan\|apply]` |
+| 20 | LAB-D07 Local dependency risk diff | `deps-diff` | 4 | 3 | 1.33 | `truecode labs run deps-diff [base]` |
+| 21 | LAB-D08 Container build preflight | `docker-preflight` | 4 | 3 | 1.33 | `truecode labs run docker-preflight [path]` |
+| 22 | LAB-B03 Semantic diff summaries | `diff-summary` | 3 | 2 | 1.50 | `truecode labs run diff-summary [base]` |
+| 23 | LAB-B01 Thread-aware context budgeter | `thread-budget` | 3 | 3 | 1.00 | `truecode labs run thread-budget`; per-tree token/cost ceilings in the thread runtime |
+| 24 | LAB-B08 Ask-the-thread mailbox | `thread-mailbox` | 3 | 2 | 1.50 | `truecode labs run thread-mailbox`; orchestrator inbox and open-question digest |
+| 25 | LAB-C08 Data-exfiltration prompt shield | `prompt-shield` | 4 | 3 | 1.33 | Warns on tool output with instruction-like text near secrets or URLs |
 
-Recommended next Labs wave (five ideas with clear guardrails and fast prototypes):
+Enable one feature with `truecode labs enable <id>` or all with `truecode labs enable all`. Every feature remains opted out by default; enabling one never bypasses approval prompts, deny rules or secret redaction.
 
-1. LAB-E04: Blood package and toolchain probe (directly validates the Blood path).
-2. LAB-E05: Blood script extensions for Labs (fast, isolated experimentation).
-3. LAB-C01: Secret-leak gate (high security value, deterministic checks).
-4. LAB-C07: Hook replay and dry-run debugger (makes extensibility safe to adopt).
-5. LAB-E01: Unified extension manifest inspector (improves transparency for settings, plugins, hooks, MCP, and skills).
+Ideas not in the top 25 stay in the catalogue for later waves because they need deeper UI work, OS sandboxing, audited cryptography or long-running runtimes: for example split diff review, approval queues, sandboxed shell profiles, plugin signing, encrypted vaults, agent replay, episodic memory and Blood script extensions.

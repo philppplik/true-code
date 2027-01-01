@@ -576,6 +576,14 @@ async fn execute(hook: &Hook, root: &Path, event: Event, payload: &HookPayload) 
         }
     };
 
+    if tc_tools::labs::enabled(root, "net-ledger") {
+        tc_tools::labs::record_network(
+            root,
+            "hook",
+            &format!("hook:{}", event.label()),
+            output.stdout.len() + output.stderr.len(),
+        );
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     parse_result(hook, event, output.status.success(), output.status.code(), &stdout, &stderr)

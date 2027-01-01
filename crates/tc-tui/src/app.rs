@@ -7,7 +7,10 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use tc_agent::{AgentEvent, ApprovalRequest, FinishReason, PermissionMode, Proof, Question};
 use tc_config::theme::ThemeEntry;
-use tc_config::{BootConfig, Budget, Limits, ThemeConfig, UiConfig};
+use tc_config::{
+    BootConfig, Budget, ContextConfig, Limits, LspConfig, ModelsConfig, RepairConfig,
+    SecurityConfig, ThemeConfig, UiConfig,
+};
 use tc_tools::{TodoItem, TodoStatus};
 
 use tc_core::{Cost, Price, Usage};
@@ -153,7 +156,25 @@ pub struct AboutState {
 }
 
 /// Tabs of the settings screen, in display order.
-pub const SETTINGS_TABS: [&str; 6] = ["Theme", "Colors", "Style", "Boot", "Chat", "Spend"];
+pub const SETTINGS_TABS: [&str; 11] = [
+    "Theme", "Colors", "Style", "Boot", "Chat", "Spend", "Models", "Context", "LSP", "Security",
+    "Repair",
+];
+
+/// Model routing rows the Models tab edits, in display order.
+pub const MODEL_FIELDS: [&str; 4] = ["explore", "edit", "compact", "decision"];
+
+/// Context rows the Context tab edits, in display order.
+pub const CONTEXT_FIELDS: [&str; 2] = ["repo_map", "max_files"];
+
+/// LSP rows the LSP tab edits, in display order.
+pub const LSP_FIELDS: [&str; 2] = ["enabled", "timeout_ms"];
+
+/// Security rows the Security tab edits, in display order.
+pub const SECURITY_FIELDS: [&str; 1] = ["redact_secrets"];
+
+/// Repair rows the Repair tab edits, in display order.
+pub const REPAIR_FIELDS: [&str; 1] = ["attempts"];
 
 /// Colour fields the Colors tab edits, in display order.
 pub const COLOR_FIELDS: [&str; 12] = [
@@ -212,6 +233,16 @@ pub struct SettingsState {
     pub budget: Budget,
     /// Working copy of the daily and monthly limits.
     pub limits: Limits,
+    /// Working copy of per-role model routing.
+    pub models: ModelsConfig,
+    /// Working copy of repository-map and context settings.
+    pub context: ContextConfig,
+    /// Working copy of LSP diagnostics settings.
+    pub lsp: LspConfig,
+    /// Working copy of secret-redaction settings.
+    pub security: SecurityConfig,
+    /// Working copy of repair-loop settings.
+    pub repair: RepairConfig,
     /// Set when a committed change should be written to the user config.
     pub persist: bool,
     /// Number of rows in the active tab.
@@ -230,7 +261,12 @@ impl SettingsState {
             2 => STYLE_FIELDS.len(),
             3 => BOOT_FIELDS.len(),
             4 => CHAT_FIELDS.len(),
-            _ => SPEND_FIELDS.len(),
+            5 => SPEND_FIELDS.len(),
+            6 => MODEL_FIELDS.len(),
+            7 => CONTEXT_FIELDS.len(),
+            8 => LSP_FIELDS.len(),
+            9 => SECURITY_FIELDS.len(),
+            _ => REPAIR_FIELDS.len(),
         }
     }
 }
@@ -248,6 +284,16 @@ pub struct SettingsPersist {
     pub budget: Budget,
     /// Daily and monthly limits with edits.
     pub limits: Limits,
+    /// Per-role model routing with edits.
+    pub models: ModelsConfig,
+    /// Context settings with edits.
+    pub context: ContextConfig,
+    /// LSP settings with edits.
+    pub lsp: LspConfig,
+    /// Security settings with edits.
+    pub security: SecurityConfig,
+    /// Repair settings with edits.
+    pub repair: RepairConfig,
 }
 
 /// State of the saved-chat picker.
@@ -356,6 +402,16 @@ pub struct App {
     pub theme_config: ThemeConfig,
     /// Boot settings as configured.
     pub boot_config: BootConfig,
+    /// Model routing as configured.
+    pub models: ModelsConfig,
+    /// Context settings as configured.
+    pub context: ContextConfig,
+    /// LSP settings as configured.
+    pub lsp: LspConfig,
+    /// Security settings as configured.
+    pub security: SecurityConfig,
+    /// Repair settings as configured.
+    pub repair: RepairConfig,
 }
 
 impl App {
@@ -406,6 +462,11 @@ impl App {
             cwd: PathBuf::from("."),
             theme_config: ThemeConfig::default(),
             boot_config: BootConfig::default(),
+            models: ModelsConfig::default(),
+            context: ContextConfig::default(),
+            lsp: LspConfig::default(),
+            security: SecurityConfig::default(),
+            repair: RepairConfig::default(),
         }
     }
 
@@ -749,6 +810,11 @@ impl App {
             ui: self.ui.clone(),
             budget: self.budget,
             limits: self.limits,
+            models: self.models.clone(),
+            context: self.context.clone(),
+            lsp: self.lsp.clone(),
+            security: self.security.clone(),
+            repair: self.repair.clone(),
             persist: false,
             scroll: 0,
             cwd: self.cwd.clone(),
@@ -918,6 +984,7 @@ impl App {
     /// What Enter or Space does on the current settings row.
     ///
     /// Returns whether the previewed theme changed.
+    #[allow(clippy::too_many_lines)]
     pub fn settings_activate(&mut self) -> bool {
         let Some(state) = &mut self.settings else {
             return false;
@@ -970,13 +1037,73 @@ impl App {
                 state.persist = true;
                 false
             }
-            _ => {
+            5 => {
                 let field = SPEND_FIELDS[state.selected.min(SPEND_FIELDS.len() - 1)];
                 if let Some(buffer) = state.editing.take() {
                     state.edit_replace = false;
                     commit_spend_field(state, field, &buffer);
                 } else {
                     state.editing = Some(current_spend_field(state, field));
+                    state.edit_replace = true;
+                }
+                state.persist = true;
+                false
+            }
+            6 => {
+                let field = MODEL_FIELDS[state.selected.min(MODEL_FIELDS.len() - 1)];
+                if let Some(buffer) = state.editing.take() {
+                    state.edit_replace = false;
+                    commit_model_field(&mut state.models, field, &buffer);
+                } else {
+                    state.editing = Some(models_current(&state.models, field).unwrap_or_default());
+                    state.edit_replace = false;
+                }
+                state.persist = true;
+                false
+            }
+            7 => {
+                if state.selected == 0 {
+                    state.context.repo_map = !state.context.repo_map;
+                } else if let Some(buffer) = state.editing.take() {
+                    state.edit_replace = false;
+                    if let Ok(files) = buffer.trim().parse::<usize>() {
+                        state.context.max_files = files.clamp(1, 5_000);
+                    }
+                } else {
+                    state.editing = Some(state.context.max_files.to_string());
+                    state.edit_replace = true;
+                }
+                state.persist = true;
+                false
+            }
+            8 => {
+                if state.selected == 0 {
+                    state.lsp.enabled = !state.lsp.enabled;
+                } else if let Some(buffer) = state.editing.take() {
+                    state.edit_replace = false;
+                    if let Ok(ms) = buffer.trim().parse::<u64>() {
+                        state.lsp.timeout_ms = ms.clamp(100, 60_000);
+                    }
+                } else {
+                    state.editing = Some(state.lsp.timeout_ms.to_string());
+                    state.edit_replace = true;
+                }
+                state.persist = true;
+                false
+            }
+            9 => {
+                state.security.redact_secrets = !state.security.redact_secrets;
+                state.persist = true;
+                false
+            }
+            _ => {
+                if let Some(buffer) = state.editing.take() {
+                    state.edit_replace = false;
+                    if let Ok(attempts) = buffer.trim().parse::<usize>() {
+                        state.repair.attempts = attempts.clamp(1, 20);
+                    }
+                } else {
+                    state.editing = Some(state.repair.attempts.to_string());
                     state.edit_replace = true;
                 }
                 state.persist = true;
@@ -1047,6 +1174,11 @@ impl App {
         self.ui = state.ui.clone();
         self.budget = state.budget;
         self.limits = state.limits;
+        self.models = state.models.clone();
+        self.context = state.context.clone();
+        self.lsp = state.lsp.clone();
+        self.security = state.security.clone();
+        self.repair = state.repair.clone();
         if state.persist {
             state.persist = false;
             Some(SettingsPersist {
@@ -1055,6 +1187,11 @@ impl App {
                 ui: self.ui.clone(),
                 budget: self.budget,
                 limits: self.limits,
+                models: self.models.clone(),
+                context: self.context.clone(),
+                lsp: self.lsp.clone(),
+                security: self.security.clone(),
+                repair: self.repair.clone(),
             })
         } else {
             None
@@ -1704,6 +1841,27 @@ fn commit_spend_field(state: &mut SettingsState, field: &str, buffer: &str) {
     }
 }
 
+/// Current optional value of one Models tab row.
+fn models_current(models: &ModelsConfig, field: &str) -> Option<String> {
+    models.role(field).map(str::to_owned)
+}
+
+/// Applies a typed value to one Models tab row. An empty value (or `none`,
+/// `unset` or `-`) clears the override so the role uses the main model.
+fn commit_model_field(models: &mut ModelsConfig, field: &str, buffer: &str) {
+    let value = buffer.trim();
+    let cleared =
+        value.is_empty() || matches!(value.to_ascii_lowercase().as_str(), "none" | "unset" | "-");
+    let next = (!cleared).then(|| value.chars().take(160).collect::<String>());
+    match field {
+        "explore" => models.explore = next,
+        "edit" => models.edit = next,
+        "compact" => models.compact = next,
+        "decision" => models.decision = next,
+        _ => {}
+    }
+}
+
 /// One-line hint for an effort level, used in completions.
 const fn effort_hint(level: tc_config::Effort) -> &'static str {
     match level {
@@ -2239,6 +2397,80 @@ mod tests {
         assert!(app.take_settings_persist().is_some());
         assert!((app.budget.session_limit_usd - 2.5).abs() < 1e-9);
         assert!((before - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn wave_one_settings_tabs_are_editable_and_persisted() {
+        let mut app = test_app();
+        app.open_settings();
+
+        // Models: edit a role, persist it, then clear it again.
+        app.settings_tab(6);
+        assert!(!app.settings_activate(), "first Enter opens the model editor");
+        assert_eq!(app.settings.as_ref().expect("open").editing.as_deref(), Some(""));
+        app.settings_edit_char('a');
+        app.settings_backspace();
+        {
+            let state = app.settings.as_mut().expect("open");
+            state.editing = Some("anthropic/claude-haiku-4-5".to_owned());
+        }
+        app.settings_activate();
+        let persisted = app.take_settings_persist().expect("persist");
+        assert_eq!(persisted.models.explore.as_deref(), Some("anthropic/claude-haiku-4-5"));
+        assert_eq!(app.models.explore.as_deref(), Some("anthropic/claude-haiku-4-5"));
+
+        app.open_settings();
+        app.settings_tab(6);
+        app.settings_activate();
+        app.settings.as_mut().expect("open").editing = Some("none".to_owned());
+        app.settings_activate();
+        assert!(app.take_settings_persist().is_some());
+        assert!(app.models.explore.is_none(), "none clears the role override");
+
+        // Context: toggle repo_map and clamp max_files.
+        app.open_settings();
+        app.settings_tab(7);
+        assert!(app.context.repo_map);
+        app.settings_activate();
+        let _ = app.take_settings_persist().expect("persist");
+        assert!(!app.context.repo_map);
+        app.open_settings();
+        app.settings_tab(7);
+        app.settings_move(1);
+        app.settings_activate();
+        assert!(app.settings.as_ref().expect("open").edit_replace);
+        app.settings_edit_char('0');
+        app.settings_activate();
+        assert_eq!(app.take_settings_persist().expect("persist").context.max_files, 1);
+
+        // LSP: toggle enabled and clamp timeout_ms.
+        app.open_settings();
+        app.settings_tab(8);
+        app.settings_activate();
+        let _ = app.take_settings_persist().expect("persist");
+        assert!(!app.lsp.enabled);
+        app.settings_move(1);
+        app.settings_activate();
+        app.settings.as_mut().expect("open").editing = Some("50".to_owned());
+        app.settings_activate();
+        let persisted = app.take_settings_persist().expect("persist");
+        assert_eq!(persisted.lsp.timeout_ms, 100);
+
+        // Security: toggle redaction.
+        app.open_settings();
+        app.settings_tab(9);
+        app.settings_activate();
+        let persisted = app.take_settings_persist().expect("persist");
+        assert!(!persisted.security.redact_secrets);
+        assert!(!app.security.redact_secrets);
+
+        // Repair: clamp attempts.
+        app.open_settings();
+        app.settings_tab(10);
+        app.settings_activate();
+        app.settings.as_mut().expect("open").editing = Some("99".to_owned());
+        app.settings_activate();
+        assert_eq!(app.take_settings_persist().expect("persist").repair.attempts, 20);
     }
 
     #[test]

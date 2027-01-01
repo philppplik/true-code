@@ -119,6 +119,9 @@ impl Tool for WebFetch {
             ));
         }
 
+        if crate::labs::enabled(ctx.root(), "net-ledger") {
+            crate::labs::record_network(ctx.root(), "fetch", url.as_str(), bytes.len());
+        }
         let raw = String::from_utf8_lossy(&bytes);
         let is_html = content_type.contains("html") || looks_like_html(&raw);
         let text = if is_html { html_to_text(&raw) } else { raw.into_owned() };

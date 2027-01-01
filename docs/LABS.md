@@ -72,3 +72,44 @@ Persistent subagent threads, read-only and write subagents, the orchestrator age
 4. **No automatic downloads.** Labs features never fetch toolchains, binaries, or plugins on their own. Users install tools themselves.
 5. **Clear labels.** Experimental behaviour is marked in help text, command output, and documentation.
 6. **Review before opting in.** Labs features may execute experimental software with your privileges. Read the code and configuration first.
+
+## Implemented top-25 Labs features
+
+All 25 prioritized features are opt-in and listed by `truecode labs`. Enable one with `truecode labs enable <id>`, or all with `truecode labs enable all` (off by default). Some features integrate into existing commands; the rest run through `truecode labs run <id> [args]`.
+
+Security and guardrails:
+
+- `secret-gate` — scans staged and working diffs for credential patterns and high-entropy tokens. Blocks `git commit` and real `deploy` runs when enabled; never prints the secret value. Run manually with `truecode labs run secret-gate staged` or `... worktree`.
+- `tripwire` — edits to `.env*`, SSH keys, credential files, `secrets/`, CI workflows, key material and policy/settings files always require explicit confirmation, even with an allow rule or session approval. Deny rules still win.
+- `policy-guard` — records a baseline fingerprint of permission/settings files and reports weakened deny/allow counts. `truecode labs run policy-guard accept` updates the baseline explicitly.
+- `prompt-shield` — appends a caution note and a UI notice when tool output contains instruction-like text near secrets or external URLs.
+- `net-ledger` — local JSONL ledger at `.truecode/network-ledger.jsonl` for fetch, hook, MCP and deploy destinations, with credentials and query strings stripped. `truecode labs run net-ledger [clear]`.
+
+Extension and prompt safety:
+
+- `hook-debugger` — `truecode hooks test` explains exit codes (0 pass, 2 refuse where supported, non-zero fail) and validates Claude-style JSON decisions.
+- `hook-templates` — `truecode hooks add <name> --template format|secret-gate|notify-stop` installs reviewed templates; the exact command is printed first.
+- `skill-linter` — `truecode skills --lint [name]` checks frontmatter, descriptions, unsupported fields and include syntax and shows a prompt preview without editing.
+- `extension-inspector` — `truecode plugins explain [filter]` lists settings layers, hooks, MCP, skills, agents and shadow order without executing anything.
+- `plugin-preview` — `truecode plugins preview <folder>` statically lists commands, agents, skills, hook count and MCP launchers before installation.
+- `mcp-catalog` — `truecode mcp explain <preset>` and `truecode mcp presets` show capabilities, required env names, risk class and trust notes; install never downloads.
+- `prompt-compat` — `truecode labs run prompt-compat` reports unsupported placeholders, tool syntax and imports in Claude/agent instruction files.
+- `labs-manifest` — `truecode labs manifest [json]` emits the experimental feature manifest with enabled state, required mode and warnings.
+- `prompt-playground` — `truecode labs run prompt-playground` renders prompt/context sections locally with secrets redacted and no provider call.
+- `tool-hints` — adds a short note preferring dedicated read/edit tools over shell without expanding permissions.
+
+Delivery, dependency and container helpers (read-only or plan by default):
+
+- `deploy-canary` — canary plan (preview, smoke, production, rollback target) printed by `truecode deploy` and `truecode labs run deploy-canary [provider]`.
+- `release-notes` — draft notes from git history since a tag with changed files and a verification reminder; never tags or publishes.
+- `ci-triage` — maps CI log failure headlines to `file:line` locations: `truecode labs run ci-triage <log>`.
+- `format-changed` — detects rustfmt, prettier, black, gofmt and Blood formatters for changed files; plan by default, `apply` runs them.
+- `deps-diff` — summarizes Cargo.lock/npm/pnpm/yarn changes and flags new Cargo sources, git URLs and install scripts.
+- `docker-preflight` — static Dockerfile checks for unpinned images, remote ADD, baked secrets, non-root USER, multi-stage hints and `.dockerignore` coverage.
+- `diff-summary` — changes per file plus touched Rust-like symbols: `truecode labs run diff-summary [base]`.
+- `blood-probe` — read-only probe of local Blood manifests and `blood --version`; reports supported fixed verbs and never downloads tools.
+
+Threads:
+
+- `thread-budget` — optional shared token/cost ceiling on a thread tree; children inherit the parent's remaining budget, `complete` refuses overspending, and `truecode labs run thread-budget` shows the snapshot.
+- `thread-mailbox` — typed thread messages plus unread/open-question mailbox digest; `truecode labs run thread-mailbox` prints it for the newest tree.

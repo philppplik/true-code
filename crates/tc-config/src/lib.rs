@@ -787,6 +787,31 @@ impl Config {
         write_user_section("limits", &self.limits)
     }
 
+    /// Writes the `[models]` table to the user config file, keeping every other key.
+    pub fn save_models(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("models", &self.models)
+    }
+
+    /// Writes the `[context]` table to the user config file, keeping every other key.
+    pub fn save_context(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("context", &self.context)
+    }
+
+    /// Writes the `[lsp]` table to the user config file, keeping every other key.
+    pub fn save_lsp(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("lsp", &self.lsp)
+    }
+
+    /// Writes the `[security]` table to the user config file, keeping every other key.
+    pub fn save_security(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("security", &self.security)
+    }
+
+    /// Writes the `[repair]` table to the user config file, keeping every other key.
+    pub fn save_repair(&self) -> Result<PathBuf, ConfigError> {
+        write_user_section("repair", &self.repair)
+    }
+
     /// Writes the chosen provider and model to the user config file.
     ///
     /// Restored on the next start: a model picked with `/model` should survive a
@@ -1169,5 +1194,39 @@ mod tests {
         assert!(config.lsp.enabled);
         assert!(config.security.redact_secrets);
         assert_eq!(config.repair.attempts, 3);
+    }
+
+    #[test]
+    fn wave_one_save_sections_round_trip_through_a_config_layer() {
+        // Mirrors write_user_section for the save methods added for the TUI
+        // settings tabs, without touching the real user config file.
+        let config = Config {
+            models: ModelsConfig {
+                explore: Some("anthropic/claude-haiku-4-5".to_owned()),
+                decision: Some("anthropic/claude-sonnet-4-5".to_owned()),
+                ..ModelsConfig::default()
+            },
+            context: ContextConfig { repo_map: false, max_files: 50 },
+            lsp: LspConfig { enabled: false, timeout_ms: 1_500 },
+            security: SecurityConfig { redact_secrets: false },
+            repair: RepairConfig { attempts: 5 },
+            ..Config::default()
+        };
+        let mut table = toml::Table::new();
+        table.insert("models".to_owned(), toml::Value::try_from(&config.models).unwrap());
+        table.insert("context".to_owned(), toml::Value::try_from(&config.context).unwrap());
+        table.insert("lsp".to_owned(), toml::Value::try_from(&config.lsp).unwrap());
+        table.insert("security".to_owned(), toml::Value::try_from(&config.security).unwrap());
+        table.insert("repair".to_owned(), toml::Value::try_from(&config.repair).unwrap());
+        let body = toml::to_string_pretty(&toml::Value::Table(table)).expect("sections encode");
+        let layer: ConfigLayer = toml::from_str(&body).expect("sections decode");
+        assert_eq!(
+            layer.models.expect("models").explore.as_deref(),
+            Some("anthropic/claude-haiku-4-5")
+        );
+        assert!(!layer.context.expect("context").repo_map);
+        assert_eq!(layer.lsp.expect("lsp").timeout_ms, 1_500);
+        assert!(!layer.security.expect("security").redact_secrets);
+        assert_eq!(layer.repair.expect("repair").attempts, 5);
     }
 }
