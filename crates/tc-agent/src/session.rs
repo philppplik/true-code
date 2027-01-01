@@ -30,6 +30,8 @@ pub struct SessionLog {
     file: Option<File>,
     path: PathBuf,
     seq: u64,
+    /// Whether secrets are redacted before a line is written.
+    redact: bool,
 }
 
 impl SessionLog {
@@ -38,6 +40,15 @@ impl SessionLog {
     /// Never fails: a log that cannot be opened degrades to a no-op writer.
     #[must_use]
     pub fn create(root: &Path, id: SessionId) -> Self {
+        Self::create_with(root, id, true)
+    }
+
+    /// Opens a log for a new session with an explicit redaction setting.
+    ///
+    /// Redaction defaults to on. `false` exists only for `[security]
+    /// redact_secrets = false`; reports still redact their own output.
+    #[must_use]
+    pub fn create_with(root: &Path, id: SessionId, redact: bool) -> Self {
         let dir = root.join(SESSIONS_DIR).join(id.to_string());
         let path = dir.join(EVENTS_FILE);
 
@@ -48,7 +59,7 @@ impl SessionLog {
             })
             .ok();
 
-        Self { id, file, path, seq: 0 }
+        Self { id, file, path, seq: 0, redact }
     }
 
     /// Opens an existing session's log for appending.
@@ -61,6 +72,12 @@ impl SessionLog {
     /// event uniquely — `Reverted.checkpoint_seq` depends on exactly that.
     #[must_use]
     pub fn reopen(session_dir: &Path) -> Self {
+        Self::reopen_with(session_dir, true)
+    }
+
+    /// Opens an existing session log with an explicit redaction setting.
+    #[must_use]
+    pub fn reopen_with(session_dir: &Path, redact: bool) -> Self {
         let path = session_dir.join(EVENTS_FILE);
 
         // The directory is named after the session. If it is not a well-formed
@@ -89,13 +106,18 @@ impl SessionLog {
             })
             .ok();
 
-        Self { id, file, path, seq }
+        Self { id, file, path, seq, redact }
     }
 
     /// Creates a log that writes nowhere, for tests and ephemeral runs.
     #[must_use]
     pub fn disabled(id: SessionId) -> Self {
-        Self { id, file: None, path: PathBuf::new(), seq: 0 }
+        Self { id, file: None, path: PathBuf::new(), seq: 0, redact: true }
+    }
+
+    /// Enables or disables secret redaction for this log.
+    pub fn set_redact(&mut self, redact: bool) {
+        self.redact = redact;
     }
 
     /// The session identifier.
@@ -128,7 +150,10 @@ impl SessionLog {
             return;
         };
 
-        match event.to_jsonl().map(|line| file.write_all(line.as_bytes())) {
+        match event.to_jsonl().map(|line| {
+            let line = if self.redact { tc_config::redact::redact(&line).0 } else { line };
+            file.write_all(line.as_bytes())
+        }) {
             Ok(Ok(())) => {}
             Ok(Err(err)) => {
                 tracing::warn!(error = %err, "session log write failed; disabling it");
@@ -214,6 +239,29 @@ mod tests {
             }
             other => panic!("expected a tool call event, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn secrets_are_redacted_before_they_reach_the_log() {
+        let dir = tempfile::tempdir().expect("temp dir is creatable");
+        let mut log = SessionLog::create(dir.path(), SessionId::new());
+        let key = format!("sk-{}", "z".repeat(32));
+        log.append(EventKind::UserMessage { content: format!("use key {key}") });
+        let events = read_lines(log.path().expect("the log is enabled"));
+        let raw = std::fs::read_to_string(log.path().expect("log")).expect("read");
+        assert!(!raw.contains(&key));
+        assert!(raw.contains("[REDACTED]"));
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn redaction_can_be_disabled_explicitly() {
+        let dir = tempfile::tempdir().expect("temp dir is creatable");
+        let mut log = SessionLog::create_with(dir.path(), SessionId::new(), false);
+        let key = format!("sk-{}", "z".repeat(32));
+        log.append(EventKind::UserMessage { content: key.clone() });
+        let raw = std::fs::read_to_string(log.path().expect("log")).expect("read");
+        assert!(raw.contains(&key));
     }
 
     #[test]

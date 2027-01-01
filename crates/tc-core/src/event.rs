@@ -162,6 +162,9 @@ pub enum EventKind {
         duration_ms: u64,
         /// Size of the output in bytes, before any truncation for the model.
         output_bytes: usize,
+        /// Exit code for shell commands, when the harness observed one.
+        #[serde(default)]
+        exit_code: Option<i32>,
     },
     /// A turn finished, with its accounting.
     TurnCompleted {

@@ -30,7 +30,11 @@ pub mod commands;
 pub mod hooks;
 pub mod learn;
 pub mod proof;
+pub mod report;
+pub mod review;
 pub mod session;
+pub mod session_store;
+pub mod subagents;
 
 pub use approval::{ApprovalRequest, Approver, Decision, DenyAll};
 pub use checkpoint::UndoError;
@@ -38,20 +42,25 @@ pub use commands::{CommandError, UserCommand};
 pub use hooks::{HookError, HookSet};
 pub use learn::{Profile, Question};
 pub use proof::{Proof, Verdict};
-pub use tc_tools::{Effect, Ledger, PermissionMode, Risk, Violation};
+pub use report::ReportFormat;
+pub use tc_tools::{Effect, Ledger, PermissionMode, Policy, Risk, RuleEffect, Violation};
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use futures::StreamExt as _;
 use tc_config::Config;
 use tc_core::{Content, Cost, Delta, EventKind, Message, Role, StopReason, ToolResult, Usage};
 use tc_providers::{Provider, Request, ToolSchema};
-use tc_tools::{ToolContext, ToolSet};
+use tc_tools::{ToolContext, ToolSet, repomap};
 
 use tokio::sync::mpsc;
 
 pub use session::SessionLog;
+
+/// Project metadata directory shared by all true-code files.
+pub const PROJECT_DIR: &str = tc_tools::PROJECT_DIR;
 
 /// Hard ceiling on model turns for a single prompt.
 ///
@@ -277,11 +286,32 @@ pub enum AgentEvent {
     },
 }
 
+/// One subagent definition: built-in or loaded from `.truecode/agents/<name>.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentDef {
+    /// Name used in the `subagent` tool call.
+    pub name: String,
+    /// One-line description shown by `/agents`.
+    pub description: String,
+    /// Instructions appended to the subagent's system prompt.
+    pub instructions: String,
+    /// Tools the subagent may use (always a subset of the read-only safe set).
+    pub tools: Vec<String>,
+}
+
+const SUBAGENT_TOOL_DESCRIPTION: &str = "Delegate a read-only investigation to a subagent with a fresh context \
+     window. The subagent can read, search and inspect the repository map and LSP diagnostics, \
+     but cannot edit files, run shell commands or fetch URLs. Returns the subagent's report. \
+     Use it for broad exploration or a focused second-opinion review without filling your own \
+     context.";
+
 /// Runs prompts against a provider, with tools and guard rails.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Agent {
     provider: std::sync::Arc<dyn Provider>,
     hooks: hooks::HookSet,
+    mode: PermissionMode,
     tools: ToolSet,
     tool_ctx: ToolContext,
     schemas: Vec<ToolSchema>,
@@ -308,6 +338,24 @@ pub struct Agent {
     /// Reasoning / effort level sent with every request this session.
     effort: tc_config::Effort,
     log: SessionLog,
+    /// Ordered project permission rules from `.truecode/permissions.toml`.
+    policy: Policy,
+    /// Subagent definitions available to the `subagent` tool.
+    subagents: Vec<SubagentDef>,
+    /// Whether this agent may delegate to subagents (disabled in children).
+    subagents_enabled: bool,
+    /// Extra providers for routed roles (`explore`, `compact`, `decision`).
+    role_providers: HashMap<String, Arc<dyn Provider>>,
+    /// The resolved configuration this agent was built with.
+    config: Config,
+    /// Whether LSP diagnostics run after edits.
+    lsp_enabled: bool,
+    /// Timeout for one diagnostics request in milliseconds.
+    lsp_timeout_ms: u64,
+    /// Whether secrets are redacted from tool output sent to the model.
+    redact_secrets: bool,
+    /// Maximum attempts for `/fix`.
+    repair_attempts: usize,
 }
 
 /// Everything an [`Agent`] needs to exist.
@@ -349,6 +397,7 @@ pub struct AgentSetup {
 impl Agent {
     /// Builds an agent from its setup.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn new(setup: AgentSetup, config: &Config) -> Self {
         let AgentSetup {
             provider,
@@ -364,7 +413,7 @@ impl Agent {
             instructions,
         } = setup;
 
-        let schemas = tools
+        let mut schemas: Vec<ToolSchema> = tools
             .tools()
             .iter()
             .map(|tool| ToolSchema {
@@ -373,23 +422,71 @@ impl Agent {
                 input_schema: tool.input_schema(),
             })
             .collect();
+        schemas.push(ToolSchema {
+            name: "subagent".to_owned(),
+            description: SUBAGENT_TOOL_DESCRIPTION.to_owned(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "agent": {
+                        "type": "string",
+                        "description": "Subagent name, e.g. explore or reviewer.",
+                    },
+                    "task": {
+                        "type": "string",
+                        "description": "What the subagent should investigate and report.",
+                    },
+                },
+                "required": ["agent", "task"],
+            }),
+        });
+
+        let role_providers = build_role_providers(config);
+        let mut provider = provider;
+        if let Some(edit) = role_providers.get("edit") {
+            provider = Arc::clone(edit);
+        }
+
+        let mut log = log;
+        log.set_redact(config.security.redact_secrets);
+
+        let policy = match Policy::load(tool_ctx.root()) {
+            Ok(policy) => policy,
+            Err(err) => {
+                tracing::warn!(error = %err, "permission rules ignored");
+                log.append(EventKind::Error { message: err });
+                Policy::empty()
+            }
+        };
+        let subagents = subagents::load(tool_ctx.root());
+
+        let repo_map_section = if config.context.repo_map {
+            let map = repomap::load_or_build(tool_ctx.root(), config.context.max_files);
+            let summary = map.summary(4_000);
+            if summary.trim().is_empty() { String::new() } else { format!("\n\n{summary}") }
+        } else {
+            String::new()
+        };
 
         let mut agent = Self {
             provider,
             hooks,
+            mode,
             tools,
             tool_ctx,
             schemas,
             // The ledger goes last, after the cacheable prefix and the mode
             // section. All three are stable for the whole session, so the prompt
             // cache still hits — and the rules are restated in full on every
-            // request instead of decaying with the conversation.
+            // request instead of decaying with the conversation. The repo map is
+            // built once at session start for the same reason.
             system_prompt: config.system_prompt.clone().unwrap_or_else(|| {
                 format!(
-                    "{SYSTEM_PROMPT}{}{}{}",
+                    "{SYSTEM_PROMPT}{}{}{}{}",
                     mode_prompt(mode),
                     ledger.prompt_section(),
-                    instructions_section(&instructions)
+                    instructions_section(&instructions),
+                    repo_map_section
                 )
             }),
             budget: config.budget,
@@ -406,6 +503,15 @@ impl Agent {
             spent: Cost::default(),
             effort: config.effort,
             log,
+            policy,
+            subagents,
+            subagents_enabled: true,
+            role_providers,
+            config: config.clone(),
+            lsp_enabled: config.lsp.enabled,
+            lsp_timeout_ms: config.lsp.timeout_ms,
+            redact_secrets: config.security.redact_secrets,
+            repair_attempts: config.repair.attempts.max(1),
         };
 
         agent.log.append(EventKind::SessionStarted {
@@ -511,6 +617,17 @@ impl Agent {
     ///
     /// Returns when the model has nothing left to do or a guard rail fired.
     pub async fn run(&mut self, prompt: &str, events: &mpsc::Sender<AgentEvent>) {
+        let _ = self.run_inner(prompt, events, true).await;
+    }
+
+    /// Runs one prompt and returns how it ended. Intermediate repair attempts pass
+    /// `announce = false` so the UI only sees the final proof and finish event.
+    async fn run_inner(
+        &mut self,
+        prompt: &str,
+        events: &mpsc::Sender<AgentEvent>,
+        announce: bool,
+    ) -> RunOutcome {
         // Per prompt, not per session: the question the panel answers is what
         // *this* task did, not what the whole afternoon amounted to.
         self.proof = Proof::default();
@@ -522,8 +639,10 @@ impl Agent {
 
         for _turn in 0..MAX_TURNS {
             if self.budget.is_exhausted(self.spent.usd) {
-                self.finish(events, FinishReason::BudgetExhausted).await;
-                return;
+                if announce {
+                    self.finish(events, FinishReason::BudgetExhausted).await;
+                }
+                return RunOutcome::Finished(FinishReason::BudgetExhausted);
             }
 
             let outcome = match self.one_turn(events).await {
@@ -535,11 +654,13 @@ impl Agent {
                         &message,
                         serde_json::json!({ "model": self.model_id(), "effort": self.effort.label() }),
                     );
-                    if !self.proof.is_empty() {
-                        send(events, AgentEvent::Proven { proof: self.proof.clone() }).await;
+                    if announce {
+                        if !self.proof.is_empty() {
+                            send(events, AgentEvent::Proven { proof: self.proof.clone() }).await;
+                        }
+                        send(events, AgentEvent::Failed { message: message.clone() }).await;
                     }
-                    send(events, AgentEvent::Failed { message }).await;
-                    return;
+                    return RunOutcome::Failed(message);
                 }
             };
 
@@ -553,8 +674,10 @@ impl Agent {
                 } else {
                     FinishReason::Completed
                 };
-                self.finish(events, reason).await;
-                return;
+                if announce {
+                    self.finish(events, reason.clone()).await;
+                }
+                return RunOutcome::Finished(reason);
             }
 
             // A model repeating one call verbatim has stopped making progress.
@@ -567,8 +690,10 @@ impl Agent {
                 if *seen >= LOOP_THRESHOLD {
                     let reason = FinishReason::Loop { tool: call.name.clone() };
                     self.log.append(EventKind::Error { message: reason.message() });
-                    self.finish(events, reason).await;
-                    return;
+                    if announce {
+                        self.finish(events, reason.clone()).await;
+                    }
+                    return RunOutcome::Finished(reason);
                 }
             }
 
@@ -577,13 +702,461 @@ impl Agent {
                     self.history.push(Message::tool_results(results));
                 }
                 ToolsOutcome::Aborted => {
-                    self.finish(events, FinishReason::Declined).await;
-                    return;
+                    if announce {
+                        self.finish(events, FinishReason::Declined).await;
+                    }
+                    return RunOutcome::Finished(FinishReason::Declined);
                 }
             }
         }
 
-        self.finish(events, FinishReason::TurnLimit).await;
+        if announce {
+            self.finish(events, FinishReason::TurnLimit).await;
+        }
+        RunOutcome::Finished(FinishReason::TurnLimit)
+    }
+
+    /// Lists the subagents available to this session.
+    #[must_use]
+    pub fn subagents(&self) -> &[SubagentDef] {
+        &self.subagents
+    }
+
+    /// Renders what is currently in the model's context, for `/context` and
+    /// `truecode context`.
+    #[must_use]
+    pub fn context_report(&self) -> String {
+        let mut text_chars = self.system_prompt.chars().count();
+        let mut tool_calls = 0usize;
+        let mut tool_counts: HashMap<String, usize> = HashMap::new();
+        let mut files: Vec<String> = Vec::new();
+        for message in &self.history {
+            for block in &message.content {
+                match block {
+                    Content::Text { text } => text_chars += text.chars().count(),
+                    Content::ToolCall(call) => {
+                        tool_calls += 1;
+                        *tool_counts.entry(call.name.clone()).or_insert(0) += 1;
+                        if let Some(path) = call
+                            .input
+                            .get("path")
+                            .or_else(|| call.input.get("file"))
+                            .and_then(serde_json::Value::as_str)
+                            && !files.iter().any(|known| known == path)
+                        {
+                            files.push(path.to_owned());
+                        }
+                    }
+                    Content::ToolResult(_) => {}
+                }
+            }
+        }
+        let estimated_tokens = text_chars / 4;
+        let window = self.context_window().max(1);
+        let percent = (f64::from(u32::try_from(estimated_tokens).unwrap_or(u32::MAX))
+            / f64::from(window))
+            * 100.0;
+        let map = repomap::load_or_build(self.tool_ctx.root(), self.config.context.max_files);
+        let mut out = String::new();
+        let _ = writeln!(
+            out,
+            "Context — {estimated_tokens} of {window} tokens (~{percent:.1}% estimated)"
+        );
+        let model = self.model_id();
+        let _ = writeln!(out, "  model        {model}");
+        let _ =
+            writeln!(out, "  messages     {} ({} tool call(s))", self.history.len(), tool_calls);
+        let _ = writeln!(out, "  system       {} chars", self.system_prompt.chars().count());
+        let _ = writeln!(
+            out,
+            "  repo map     {} files, {} symbols",
+            map.files.len(),
+            map.symbol_count()
+        );
+        if !tool_counts.is_empty() {
+            let mut counts: Vec<(String, usize)> = tool_counts.into_iter().collect();
+            counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let rendered: Vec<String> =
+                counts.iter().map(|(tool, count)| format!("{tool}×{count}")).collect();
+            let _ = writeln!(out, "  tools        {}", rendered.join(", "));
+        }
+        if files.is_empty() {
+            out.push_str("  files read   none\n");
+        } else {
+            let shown: Vec<String> = files.iter().take(12).cloned().collect();
+            let _ = writeln!(
+                out,
+                "  files read   {}{}",
+                shown.join(", "),
+                if files.len() > 12 { " …" } else { "" }
+            );
+        }
+        out.push_str("\nContext is estimated from characters (about 4 chars per token); the provider reports exact usage per turn.");
+        out
+    }
+
+    /// Runs the bounded repair loop for `/fix` and `truecode fix`.
+    ///
+    /// Runs the project's detected checks, feeds failures back to the model and
+    /// repeats up to `[repair] attempts` times. After the first failed attempt,
+    /// the `decision` role model is used when one is configured. Every model
+    /// attempt is bounded by the normal budget and turn guard rails; the final
+    /// check results are recorded in the proof panel.
+    #[allow(clippy::too_many_lines)]
+    pub async fn fix(&mut self, instruction: Option<&str>, events: &mpsc::Sender<AgentEvent>) {
+        if self.mode == PermissionMode::ReadOnly {
+            send(
+                events,
+                AgentEvent::Failed {
+                    message: "Fixing needs write or full mode so the agent can edit and run checks. Restart with --permission-mode full (or write).".to_owned(),
+                },
+            )
+            .await;
+            return;
+        }
+        let root = self.tool_ctx.root().to_path_buf();
+        let mut outcomes =
+            match tokio::task::spawn_blocking(move || tc_tools::verify::run_checks(&root)).await {
+                Ok(Ok(outcomes)) => outcomes,
+                Ok(Err(message)) => {
+                    send(
+                        events,
+                        AgentEvent::Failed {
+                            message: format!("Could not run project checks: {message}"),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+                Err(err) => {
+                    send(
+                        events,
+                        AgentEvent::Failed {
+                            message: format!("Could not run project checks: {err}"),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+            };
+
+        if outcomes.iter().all(tc_tools::verify::CommandOutcome::is_passed) {
+            send(
+                events,
+                AgentEvent::Notice { text: "All project checks already pass.".to_owned() },
+            )
+            .await;
+            self.finish(events, FinishReason::Completed).await;
+            return;
+        }
+
+        let original_provider = Arc::clone(&self.provider);
+        let attempt_limit = self.repair_attempts.max(1);
+        let mut final_reason = FinishReason::Completed;
+
+        for attempt in 1..=attempt_limit {
+            if attempt > 1
+                && let Some(provider) = self.role_providers.get("decision").cloned()
+                && provider.id() != self.provider.id()
+            {
+                self.provider = provider;
+                send(
+                    events,
+                    AgentEvent::Notice {
+                        text: format!("Escalating repair attempt {attempt} to {}", self.model_id()),
+                    },
+                )
+                .await;
+            }
+            let failures: Vec<String> = outcomes
+                .iter()
+                .filter(|outcome| !outcome.is_passed())
+                .map(tc_tools::verify::CommandOutcome::describe)
+                .collect();
+            let prompt = repair_prompt(instruction, &failures, attempt, attempt_limit);
+            match self.run_inner(&prompt, events, false).await {
+                RunOutcome::Failed(message) => {
+                    self.provider = original_provider;
+                    if !self.proof.is_empty() {
+                        send(events, AgentEvent::Proven { proof: self.proof.clone() }).await;
+                    }
+                    send(events, AgentEvent::Failed { message }).await;
+                    return;
+                }
+                RunOutcome::Finished(reason) => {
+                    let stop = matches!(
+                        reason,
+                        FinishReason::BudgetExhausted
+                            | FinishReason::Declined
+                            | FinishReason::Loop { .. }
+                    );
+                    final_reason = reason;
+                    if stop {
+                        break;
+                    }
+                }
+            }
+            let root = self.tool_ctx.root().to_path_buf();
+            outcomes = match tokio::task::spawn_blocking(move || {
+                tc_tools::verify::run_checks(&root)
+            })
+            .await
+            {
+                Ok(Ok(outcomes)) => outcomes,
+                Ok(Err(err)) => {
+                    self.provider = original_provider;
+                    send(
+                        events,
+                        AgentEvent::Failed {
+                            message: format!("Could not run project checks: {err}"),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+                Err(err) => {
+                    self.provider = original_provider;
+                    send(
+                        events,
+                        AgentEvent::Failed {
+                            message: format!("Could not run project checks: {err}"),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+            };
+            if outcomes.iter().all(tc_tools::verify::CommandOutcome::is_passed) {
+                break;
+            }
+        }
+        self.provider = original_provider;
+        for outcome in &outcomes {
+            self.proof.record_check(outcome.command.clone(), outcome.exit_code);
+        }
+        if outcomes.iter().all(tc_tools::verify::CommandOutcome::is_passed) {
+            send(events, AgentEvent::Notice { text: "All project checks pass.".to_owned() }).await;
+        } else {
+            send(
+                events,
+                AgentEvent::Notice {
+                    text: format!(
+                        "Project checks still fail after {attempt_limit} repair attempt(s)."
+                    ),
+                },
+            )
+            .await;
+        }
+        self.finish(events, final_reason).await;
+    }
+
+    /// Reviews the current diff without tools and without changing anything.
+    ///
+    /// The diff is collected and redacted by the harness; the model only reads
+    /// it and answers. Streams the review as [`AgentEvent::Text`] and ends with
+    /// [`AgentEvent::Finished`].
+    #[allow(clippy::too_many_lines)]
+    pub async fn review(
+        &mut self,
+        base: Option<&str>,
+        events: &mpsc::Sender<AgentEvent>,
+    ) -> Result<String, String> {
+        let diff = match review::collect_diff(self.tool_ctx.root(), base) {
+            Ok(diff) => diff,
+            Err(message) => {
+                send(events, AgentEvent::Finished { reason: FinishReason::Completed }).await;
+                send(events, AgentEvent::Notice { text: message.clone() }).await;
+                return Err(message);
+            }
+        };
+        let diff = if self.redact_secrets {
+            let (redacted, count) = tc_config::redact::redact(&diff);
+            if count > 0 { format!("{redacted}\n\n[redacted {count} secret(s)]") } else { redacted }
+        } else {
+            diff
+        };
+        let label =
+            base.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("uncommitted changes");
+        let prompt = review::build_prompt(&diff);
+        let provider = self
+            .role_providers
+            .get("decision")
+            .cloned()
+            .unwrap_or_else(|| Arc::clone(&self.provider));
+
+        if self.budget.is_exhausted(self.spent.usd) {
+            let message = "Review stopped: the session budget is used up.".to_owned();
+            send(events, AgentEvent::Failed { message: message.clone() }).await;
+            return Err(message);
+        }
+
+        self.log.append(EventKind::UserMessage { content: format!("[review] {label}") });
+        let request =
+            Request::new(Some(review::REVIEW_PROMPT.to_owned()), vec![Message::user(prompt)]);
+        let mut stream = match provider.stream(request).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                let message = err.explain();
+                self.log.append(EventKind::Error { message: message.clone() });
+                send(events, AgentEvent::Failed { message: message.clone() }).await;
+                return Err(message);
+            }
+        };
+        let mut answer = String::new();
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(Delta::Text { text }) => {
+                    answer.push_str(&text);
+                    send(events, AgentEvent::Text { text }).await;
+                }
+                Ok(Delta::Completed { stop_reason, usage }) => {
+                    let cost = provider.price().cost_of(usage);
+                    self.spent = self.spent.add(cost);
+                    self.log.append(EventKind::TurnCompleted { stop_reason, usage, cost });
+                    send(events, AgentEvent::TurnCompleted { usage, cost }).await;
+                }
+                Ok(Delta::Started { .. } | Delta::ToolCall(_)) => {}
+                Err(err) => {
+                    let message = err.explain();
+                    self.log.append(EventKind::Error { message: message.clone() });
+                    send(events, AgentEvent::Failed { message: message.clone() }).await;
+                    return Err(message);
+                }
+            }
+        }
+
+        let answer = answer.trim().to_owned();
+        if answer.is_empty() {
+            let message = "The review model returned an empty answer.".to_owned();
+            self.log.append(EventKind::Error { message: message.clone() });
+            send(events, AgentEvent::Failed { message: message.clone() }).await;
+            return Err(message);
+        }
+        self.log.append(EventKind::AssistantMessage { content: answer.clone() });
+        send(events, AgentEvent::Finished { reason: FinishReason::Completed }).await;
+        Ok(answer)
+    }
+
+    /// Runs one read-only subagent and returns its report.
+    #[allow(clippy::too_many_lines)]
+    async fn run_subagent(
+        &mut self,
+        input: &serde_json::Value,
+        events: &mpsc::Sender<AgentEvent>,
+    ) -> Result<String, String> {
+        if !self.subagents_enabled {
+            return Err("Subagents cannot start further subagents.".to_owned());
+        }
+        let name = input
+            .get("agent")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| "The `subagent` tool needs a non-empty `agent` name.".to_owned())?;
+        let task = input
+            .get("task")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|task| !task.is_empty())
+            .ok_or_else(|| "The `subagent` tool needs a non-empty `task`.".to_owned())?;
+        let Some(def) = self.subagents.iter().find(|def| def.name == name).cloned() else {
+            let names: Vec<&str> = self.subagents.iter().map(|def| def.name.as_str()).collect();
+            return Err(format!("Unknown subagent `{name}`. Available: {}", names.join(", ")));
+        };
+        let permission = self.policy.evaluate("subagent", &def.name);
+        if permission.effect == RuleEffect::Deny {
+            self.log.append(EventKind::ApprovalDecided {
+                call_id: String::new(),
+                tool: "subagent".to_owned(),
+                summary: format!("subagent {}", def.name),
+                approved: false,
+            });
+            return Err(format!(
+                "Denied by project permission rule ({}): subagent {}.",
+                permission.describe(),
+                def.name
+            ));
+        }
+        if self.budget.session_limit_usd > 0.0 {
+            let remaining = (self.budget.session_limit_usd - self.spent.usd).max(0.0);
+            if remaining <= 0.0 {
+                return Err("Subagent not started: the session budget is used up.".to_owned());
+            }
+        }
+
+        let provider = self
+            .role_providers
+            .get("explore")
+            .cloned()
+            .unwrap_or_else(|| Arc::clone(&self.provider));
+        let allowed: Vec<&str> = def.tools.iter().map(String::as_str).collect();
+        let tools = ToolSet::read_only().retain(&allowed);
+        let mut child_config = self.config.clone();
+        child_config.models = tc_config::ModelsConfig::default();
+        child_config.system_prompt = None;
+        child_config.context.repo_map = false;
+        child_config.security.redact_secrets = self.redact_secrets;
+        if child_config.budget.session_limit_usd > 0.0 {
+            child_config.budget.session_limit_usd =
+                (child_config.budget.session_limit_usd - self.spent.usd).max(0.0);
+        }
+        let instructions = format!(
+            "You are the `{}` subagent. {}\n\nWhen finished, return a concise report with exact file paths and line numbers. State what you could not find.",
+            def.name, def.instructions
+        );
+        let mut child = Agent::new(
+            AgentSetup {
+                provider,
+                hooks: hooks::HookSet::default(),
+                tools,
+                tool_ctx: ToolContext::new(self.tool_ctx.root()).with_max_output_bytes(24_000),
+                ledger: tc_tools::Ledger::default(),
+                log: SessionLog::disabled(tc_core::SessionId::new()),
+                approver: Arc::new(DenyAll),
+                mode: PermissionMode::ReadOnly,
+                teaching: false,
+                profile: Profile::default(),
+                instructions,
+            },
+            &child_config,
+        );
+        child.subagents_enabled = false;
+        child.schemas.retain(|schema| schema.name != "subagent");
+
+        let (child_tx, mut child_rx) = mpsc::channel::<AgentEvent>(256);
+        let drain = tokio::spawn(async move {
+            let mut usage = Usage::default();
+            let mut cost = Cost::default();
+            while let Some(event) = child_rx.recv().await {
+                if let AgentEvent::TurnCompleted { usage: turn_usage, cost: turn_cost } = event {
+                    usage = usage.saturating_add(turn_usage);
+                    cost = cost.add(turn_cost);
+                }
+            }
+            (usage, cost)
+        });
+        let prompt = format!("Task: {task}");
+        // Boxed: the subagent path calls back into `run`, so the future needs
+        // indirection to have a finite size.
+        Box::pin(child.run(&prompt, &child_tx)).await;
+        drop(child_tx);
+        let (usage, cost) = drain.await.map_err(|err| format!("Subagent task failed: {err}"))?;
+        self.spent = self.spent.add(cost);
+        self.log.append(EventKind::TurnCompleted { stop_reason: StopReason::EndTurn, usage, cost });
+        send(events, AgentEvent::TurnCompleted { usage, cost }).await;
+
+        let answer = child
+            .history()
+            .iter()
+            .rev()
+            .filter(|message| message.role == Role::Assistant)
+            .map(Message::text_content)
+            .find(|text| !text.trim().is_empty())
+            .unwrap_or_default();
+        if answer.trim().is_empty() {
+            return Err(format!("Subagent `{}` returned no answer.", def.name));
+        }
+        Ok(format!("[subagent {}]\n{}\n\n(cost {})", def.name, answer.trim(), cost.display()))
     }
 
     /// Asks one question about the change, if teaching is on and anything changed.
@@ -786,6 +1359,33 @@ impl Agent {
             });
         }
 
+        // Project permission rules sit between the constraints and the approval
+        // prompt. A deny is final: neither --yes nor a session approval can
+        // override it. An allow skips the prompt only when no project rule is
+        // broken; constraints always keep their say.
+        let (action, resource) = Policy::classify(&effect, &call.name);
+        let permission = self.policy.evaluate(action.label(), &resource);
+        match permission.effect {
+            RuleEffect::Deny => {
+                let summary = format!("{} — denied by project permission rule", effect.summary());
+                self.log.append(EventKind::ApprovalDecided {
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    summary,
+                    approved: false,
+                });
+                return Gate::Failed(format!(
+                    "Denied by project permission rule ({}): {}. Do not retry this call; ask the user to adjust .truecode/permissions.toml if it should be allowed.",
+                    permission.describe(),
+                    effect.summary()
+                ));
+            }
+            RuleEffect::Allow if violations.is_empty() => {
+                return Gate::Run { effect, violations };
+            }
+            RuleEffect::Allow | RuleEffect::Ask => {}
+        }
+
         if !effect.needs_approval() {
             return Gate::Run { effect, violations };
         }
@@ -902,14 +1502,19 @@ impl Agent {
             Some(COMPACT_PROMPT.to_owned()),
             vec![Message::user(format!("Summarise this conversation:\n\n{transcript}"))],
         );
-        let mut stream = self.provider.stream(request).await.map_err(|err| err.explain())?;
+        let provider = self
+            .role_providers
+            .get("compact")
+            .cloned()
+            .unwrap_or_else(|| Arc::clone(&self.provider));
+        let mut stream = provider.stream(request).await.map_err(|err| err.explain())?;
 
         let mut summary = String::new();
         while let Some(item) = stream.next().await {
             match item.map_err(|err| err.explain())? {
                 Delta::Text { text } => summary.push_str(&text),
                 Delta::Completed { usage, .. } => {
-                    let cost = self.provider.price().cost_of(usage);
+                    let cost = provider.price().cost_of(usage);
                     self.spent = self.spent.add(cost);
                     send(events, AgentEvent::TurnCompleted { usage, cost }).await;
                 }
@@ -1014,6 +1619,7 @@ impl Agent {
     }
 
     /// Runs every tool call of a turn and collects the results.
+    #[allow(clippy::too_many_lines)]
     async fn run_tools(
         &mut self,
         calls: &[tc_core::ToolCall],
@@ -1028,9 +1634,44 @@ impl Agent {
                 input: call.input.clone(),
             });
 
+            // Subagents are handled by the loop itself: they need the provider,
+            // the budget and the policy, none of which belong to a tool.
+            if call.name == "subagent" {
+                send(
+                    events,
+                    AgentEvent::ToolStarted {
+                        tool: call.name.clone(),
+                        summary: summarise(&call.input),
+                    },
+                )
+                .await;
+                let started = std::time::Instant::now();
+                let (mut output, is_error) = match self.run_subagent(&call.input, events).await {
+                    Ok(output) => (output, false),
+                    Err(err) => (err, true),
+                };
+                if self.redact_secrets {
+                    output = tc_config::redact::redact_with_marker(&output);
+                }
+                self.log.append(EventKind::ToolCompleted {
+                    call_id: call.id.clone(),
+                    is_error,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    output_bytes: output.len(),
+                    exit_code: None,
+                });
+                send(events, AgentEvent::ToolFinished { tool: call.name.clone(), is_error }).await;
+                results.push(ToolResult { call_id: call.id.clone(), output, is_error });
+                continue;
+            }
+
+            let mut changed_path: Option<String> = None;
             // Nothing touches the disk before this returns.
             let broken = match self.authorise(call, events).await {
                 Gate::Run { effect, violations } => {
+                    if let Effect::Write(diff) = &effect {
+                        changed_path = Some(diff.path.clone());
+                    }
                     self.checkpoint(call, &effect, events).await;
                     violations
                 }
@@ -1104,13 +1745,64 @@ impl Agent {
                 );
             }
 
+            // After an edit, ask a local language server for diagnostics and put
+            // the errors in front of the model while it can still act on them.
+            // The result also goes into the proof panel as evidence.
+            if !is_error
+                && self.lsp_enabled
+                && let Some(path) = changed_path
+                && let Ok(absolute) = self.tool_ctx.resolve(&path)
+            {
+                match tc_tools::lsp::diagnose_file(
+                    self.tool_ctx.root(),
+                    &absolute,
+                    self.lsp_timeout_ms,
+                )
+                .await
+                {
+                    Ok(Some(diagnostics)) => {
+                        if !diagnostics.diagnostics.is_empty() {
+                            output.push_str("\n\n");
+                            output.push_str(&diagnostics.summary());
+                        }
+                        if diagnostics.errors() > 0 {
+                            send(
+                                events,
+                                AgentEvent::Notice {
+                                    text: format!(
+                                        "LSP: {} in {} — see the proof panel.",
+                                        diagnostics.counts(),
+                                        diagnostics.path
+                                    ),
+                                },
+                            )
+                            .await;
+                        }
+                        self.proof.record_diagnostics(diagnostics);
+                    }
+                    Ok(None) => {}
+                    Err(err) => tracing::debug!(error = %err, "LSP diagnostics unavailable"),
+                }
+            }
+
             // The only evidence that counts: an exit code the harness watched,
             // not a sentence the model wrote about one.
-            if call.name == "shell"
-                && let Some(command) = call.input.get("command").and_then(|c| c.as_str())
-                && let Some(exit_code) = tc_tools::shell::parse_exit_code(&output)
-            {
+            let shell_exit = if call.name == "shell" {
+                call.input
+                    .get("command")
+                    .and_then(|command| command.as_str())
+                    .zip(tc_tools::shell::parse_exit_code(&output))
+            } else {
+                None
+            };
+            if let Some((command, exit_code)) = shell_exit {
                 self.proof.record_check(command, exit_code);
+            }
+
+            // Secrets are removed before the output goes back to the model and
+            // before size is logged. The provider never needs a real key.
+            if self.redact_secrets {
+                output = tc_config::redact::redact_with_marker(&output);
             }
 
             self.log.append(EventKind::ToolCompleted {
@@ -1118,6 +1810,7 @@ impl Agent {
                 is_error,
                 duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 output_bytes: output.len(),
+                exit_code: shell_exit.map(|(_, code)| code),
             });
             send(events, AgentEvent::ToolFinished { tool: call.name.clone(), is_error }).await;
 
@@ -1131,6 +1824,66 @@ impl Agent {
         }
         ToolsOutcome::Continue(results)
     }
+}
+
+/// How one agent attempt ended.
+#[derive(Debug)]
+enum RunOutcome {
+    /// Finished with a stated reason.
+    Finished(FinishReason),
+    /// The provider or a turn failed; `Failed` was sent when announced.
+    Failed(String),
+}
+
+/// Builds model providers for configured router roles.
+fn build_role_providers(config: &Config) -> HashMap<String, Arc<dyn Provider>> {
+    let mut providers = HashMap::new();
+    for role in ["explore", "edit", "compact", "decision"] {
+        let Some(model) = config.models.role(role) else {
+            continue;
+        };
+        if model.trim().is_empty() {
+            continue;
+        }
+        let mut candidate = config.clone();
+        model.clone_into(&mut candidate.model);
+        let info = match candidate.model_info() {
+            Ok(info) => info,
+            Err(err) => {
+                tracing::warn!(role, model, error = %err, "routed model is not available");
+                continue;
+            }
+        };
+        let key = match candidate.api_key() {
+            Ok(key) => key,
+            Err(err) => {
+                tracing::warn!(role, model, error = %err, "no credentials for routed model");
+                continue;
+            }
+        };
+        let provider: Arc<dyn Provider> = Arc::from(tc_providers::provider_for(info, key));
+        providers.insert(role.to_owned(), provider);
+    }
+    providers
+}
+
+/// Builds the prompt for one repair attempt.
+fn repair_prompt(
+    instruction: Option<&str>,
+    failures: &[String],
+    attempt: usize,
+    limit: usize,
+) -> String {
+    let mut prompt = format!(
+        "The project's verification checks are failing. Fix the root cause with the smallest correct change. \
+         Run the checks yourself when you are done and report the real result. This is repair attempt {attempt} of {limit}.\n"
+    );
+    if let Some(instruction) = instruction.map(str::trim).filter(|text| !text.is_empty()) {
+        let _ = writeln!(prompt, "Additional instruction from the user: {instruction}");
+    }
+    prompt.push_str("\nFailing check output:\n");
+    prompt.push_str(&failures.join("\n\n"));
+    prompt
 }
 
 /// Whether a call may proceed, and with what effect.

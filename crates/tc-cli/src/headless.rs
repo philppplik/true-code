@@ -16,19 +16,15 @@ use tokio::sync::mpsc;
 /// Distinct from success so a CI step can tell "answered" from "gave up".
 pub const EXIT_INCOMPLETE: i32 = 2;
 
-/// Runs a single prompt and prints the answer. Returns the process exit code.
-pub async fn run(mut agent: Agent, prompt: &str) -> anyhow::Result<i32> {
-    let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
+/// Totals collected while draining the event stream.
+struct Drained {
+    exit: i32,
+    usage: Usage,
+    cost: Cost,
+}
 
-    // The agent runs in its own task so that printing can keep pace with the
-    // stream instead of stalling it. The prompt is owned by the task because a
-    // spawned task outlives this function's borrows.
-    let owned_prompt = prompt.to_owned();
-    let worker = tokio::spawn(async move {
-        agent.run(&owned_prompt, &tx).await;
-        agent
-    });
-
+/// Prints every event from a run until the channel closes.
+async fn consume(mut rx: mpsc::Receiver<AgentEvent>) -> anyhow::Result<Drained> {
     let mut stdout = std::io::stdout().lock();
     let mut usage = Usage::default();
     let mut cost = Cost::default();
@@ -113,11 +109,59 @@ pub async fn run(mut agent: Agent, prompt: &str) -> anyhow::Result<i32> {
             }
         }
     }
-    writeln!(stdout)?;
+    Ok(Drained { exit, usage, cost })
+}
 
+/// Runs a single prompt and prints the answer. Returns the process exit code.
+pub async fn run(mut agent: Agent, prompt: &str) -> anyhow::Result<i32> {
+    let (tx, rx) = mpsc::channel::<AgentEvent>(256);
+
+    // The agent runs in its own task so that printing can keep pace with the
+    // stream instead of stalling it. The prompt is owned by the task because a
+    // spawned task outlives this function's borrows.
+    let owned_prompt = prompt.to_owned();
+    let worker = tokio::spawn(async move {
+        agent.run(&owned_prompt, &tx).await;
+        agent
+    });
+
+    let drained = consume(rx).await?;
+    writeln!(std::io::stdout())?;
     let agent = worker.await?;
-    report(&agent, usage, cost);
-    Ok(exit)
+    report(&agent, drained.usage, drained.cost);
+    Ok(drained.exit)
+}
+
+/// Runs the bounded repair loop headless and prints streamed model text.
+pub async fn fix(mut agent: Agent, instruction: Option<String>) -> anyhow::Result<i32> {
+    let (tx, rx) = mpsc::channel::<AgentEvent>(256);
+    let worker = tokio::spawn(async move {
+        agent.fix(instruction.as_deref(), &tx).await;
+        agent
+    });
+    let drained = consume(rx).await?;
+    writeln!(std::io::stdout())?;
+    let agent = worker.await?;
+    report(&agent, drained.usage, drained.cost);
+    Ok(drained.exit)
+}
+
+/// Runs a read-only review headless. Model findings go to stdout.
+pub async fn review(mut agent: Agent, base: Option<String>) -> anyhow::Result<i32> {
+    let (tx, rx) = mpsc::channel::<AgentEvent>(256);
+    let worker = tokio::spawn(async move {
+        let result = agent.review(base.as_deref(), &tx).await;
+        (agent, result)
+    });
+    let mut drained = consume(rx).await?;
+    writeln!(std::io::stdout())?;
+    let (agent, result) = worker.await?;
+    if let Err(err) = result {
+        eprintln!("— review failed: {err}");
+        drained.exit = 1;
+    }
+    report(&agent, drained.usage, drained.cost);
+    Ok(drained.exit)
 }
 
 /// Writes the accounting summary to stderr.

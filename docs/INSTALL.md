@@ -142,8 +142,9 @@ truecode doctor
 ```
 
 It checks the provider, the model, the API key, the project rules, project
-notes, skills and whether the session directory is writable, and names what is
-missing. Run it first whenever something behaves oddly.
+notes, skills, permission rules, local language servers and whether the session
+directory is writable, and names what is missing. Run it first whenever something
+behaves oddly.
 
 ## 4. Use it
 
@@ -176,11 +177,71 @@ somewhere else.
 | `truecode hooks` | Show the shell hooks this project runs |
 | `truecode -v <anything>` | Log what it is doing to stderr |
 | `truecode config` | Resolved configuration and where each part came from |
+| `truecode sessions` | List saved sessions for this project |
+| `truecode -c` | Continue the newest session (`--session <id>` resumes, `--fork <id>` forks) |
+| `truecode agents` | List available subagents and their tools |
+| `truecode permissions [ACTION RESOURCE]` | Show or test `.truecode/permissions.toml` rules |
+| `truecode lsp [FILE]` | List local language servers, or get diagnostics for one file |
+| `truecode context` | Repository map and what the latest session put into context |
+| `truecode report [ID] [--format md\|html\|json] [--out FILE]` | Proof report from the session log |
+| `truecode review [BASE]` | Read-only review of the current diff (or `BASE...HEAD`) |
+| `truecode fix [--yes] [INSTRUCTION]` | Run checks, feed failures to the agent and retry (bounded) |
 
 Inside a session: `Enter` sends · `Esc` aborts · `/` lists commands · `Tab`
 completes · `PgUp`/`PgDn` scroll · `Ctrl+T` cycles transcript detail · `Ctrl+C`
 quits. Commands: `/undo`, `/compact`, `/handoff`, `/model`, `/chats`, `/spent`,
-`/limit`, `/effort`, `/settings`, `/about`, `/help` plus your own commands.
+`/limit`, `/effort`, `/settings`, `/agents`, `/context`, `/permissions`, `/lsp`,
+`/fix`, `/review`, `/report`, `/about`, `/help` plus your own commands.
+
+### Wave 1 project files and settings
+
+Everything new is local text and settings; nothing is downloaded.
+
+- **`.truecode/permissions.toml`** — ordered `[[rules]]` with `action` (`read`,
+  `edit`, `shell`, `fetch`, `subagent`), `resource` (glob) and `effect` (`allow`,
+  `ask`, `deny`). Last match wins; default `ask`. `deny` cannot be overridden by
+  `--yes` or a session approval. Test with `truecode permissions edit docs/x.md`
+  or `/permissions edit docs/x.md`.
+- **`.truecode/agents/<name>.md`** — custom read-only subagent with frontmatter
+  `description:` and optional `tools:` (only `read_file`, `list_dir`, `glob`,
+  `grep`, `todo`, `repo_map`, `lsp_diagnostics`). Built in: `explore`,
+  `reviewer`. The model calls them through the `subagent` tool.
+- **`.truecode/lsp.toml`** — optional `[[server]]` entries (`name`, `command`,
+  `args`, `extensions`, optional `language_id`). Without this file, installed
+  servers on `PATH` are detected: `rust-analyzer`, `gopls`,
+  `pyright-langserver`, `typescript-language-server`, `clangd`.
+- **Repository map** — cached at `.truecode/cache/repo-map.json`; source paths
+  and top-level symbols are added to the system prompt once and queryable with
+  the `repo_map` tool.
+
+Config settings in `.truecode/config.toml` or the user config:
+
+```toml
+[models]
+explore = "anthropic/claude-haiku-4-5"   # subagents
+compact = "anthropic/claude-haiku-4-5"   # compaction
+decision = "anthropic/claude-sonnet-4-5" # review and repair escalation
+# edit = "..."                            # overrides the main model for normal turns
+
+[context]
+repo_map = true
+max_files = 200
+
+[lsp]
+enabled = true
+timeout_ms = 6000
+
+[security]
+redact_secrets = true
+
+[repair]
+attempts = 3
+```
+
+`redact_secrets` removes recognised credentials from session logs, tool output,
+review diffs and proof reports. Proof reports are written by
+`truecode report [ID] --format md|html|json [--out FILE]`; in the TUI,
+`/report [md|html|json]` writes `.truecode/reports/<session>.<ext>`.
 
 ### The About screen
 

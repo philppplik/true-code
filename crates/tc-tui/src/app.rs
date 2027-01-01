@@ -106,6 +106,20 @@ pub enum Submission {
     Chats(Option<String>),
     /// Show the most recent recorded errors.
     Logs,
+    /// List the subagents available to the subagent tool.
+    Agents,
+    /// Show what is currently in the model's context.
+    Context,
+    /// Show or test project permission rules.
+    Permissions(Option<String>),
+    /// List local language servers.
+    Lsp,
+    /// Run the bounded check-and-repair loop.
+    Fix(Option<String>),
+    /// Review the current diff read-only.
+    Review(Option<String>),
+    /// Write a proof report for the current session.
+    Report(Option<String>),
     /// Leave the TUI.
     Quit,
 }
@@ -515,6 +529,7 @@ impl App {
     ///
     /// Returns `None` when there is nothing to do — blank input, or a turn already
     /// in flight.
+    #[allow(clippy::too_many_lines)]
     pub fn submit(&mut self) -> Option<Submission> {
         let typed = self.input.trim().to_owned();
         if typed.is_empty() {
@@ -561,6 +576,19 @@ impl App {
             "/limit" => Some(Submission::Limit(None)),
             "/chats" => Some(Submission::Chats(None)),
             "/logs" => Some(Submission::Logs),
+            "/agents" => Some(Submission::Agents),
+            "/context" => Some(Submission::Context),
+            "/permissions" => Some(Submission::Permissions(None)),
+            "/lsp" => Some(Submission::Lsp),
+            "/fix" => {
+                self.push_entry(Entry::User(typed.clone()));
+                Some(Submission::Fix(None))
+            }
+            "/review" => {
+                self.push_entry(Entry::User(typed.clone()));
+                Some(Submission::Review(None))
+            }
+            "/report" => Some(Submission::Report(None)),
             "/quit" | "/exit" => Some(Submission::Quit),
             other if other.starts_with("/effort ") => {
                 Some(Submission::Effort(Some(other["/effort ".len()..].trim().to_owned())))
@@ -585,6 +613,20 @@ impl App {
             }
             other if other.starts_with("/chats ") => {
                 Some(Submission::Chats(Some(other["/chats ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/permissions ") => Some(Submission::Permissions(Some(
+                other["/permissions ".len()..].trim().to_owned(),
+            ))),
+            other if other.starts_with("/fix ") => {
+                self.push_entry(Entry::User(typed.clone()));
+                Some(Submission::Fix(Some(other["/fix ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/review ") => {
+                self.push_entry(Entry::User(typed.clone()));
+                Some(Submission::Review(Some(other["/review ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/report ") => {
+                Some(Submission::Report(Some(other["/report ".len()..].trim().to_owned())))
             }
             // A user command expands to a prompt. The transcript keeps what was
             // typed, not the expansion: the short form is what they will look
@@ -1083,6 +1125,13 @@ impl App {
             ("/init", "write a starter .truecode/constraints.toml"),
             ("/sessions", "list saved sessions for this project"),
             ("/logs", "show the most recent recorded errors"),
+            ("/agents", "list subagents available to the model"),
+            ("/context", "what is currently in the model's context"),
+            ("/permissions", "show or test project permission rules"),
+            ("/lsp", "local language servers and whether they are installed"),
+            ("/fix", "run checks, repair failures and retry (needs write/full)"),
+            ("/review", "read-only review of the current diff"),
+            ("/report", "write a proof report (md, html or json)"),
             ("/quit", "leave true-code"),
         ];
         let mut out: Vec<(String, String)> = builtin
@@ -1169,6 +1218,13 @@ This project's commands:
   /init      write a starter .truecode/constraints.toml
   /sessions  list saved sessions for this project
   /logs      show the most recent recorded errors
+  /agents    list subagents available to the model
+  /context   what is currently in the model's context
+  /permissions  show or test project permission rules (.truecode/permissions.toml)
+  /lsp       local language servers and whether they are installed
+  /fix       run project checks, repair failures and retry (needs write or full mode)
+  /review    read-only review of the current diff; /review <base> for base...HEAD
+  /report    write a proof report to .truecode/reports (md, html or json)
   /about     about true-code, the developer, licenses and updates
   /settings  themes, colours, fonts, chat and spend settings
   /quit      leave true-code
@@ -1956,10 +2012,27 @@ mod tests {
         app.input = "hello".to_owned();
         assert!(app.completions().is_empty());
 
-        app.input = "/co".to_owned();
+        app.input = "/com".to_owned();
         let found = app.completions();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, "/compact");
+    }
+
+    #[test]
+    fn wave_one_slash_commands_are_local() {
+        let mut app = test_app();
+        for (input, expected) in [
+            ("/agents", Submission::Agents),
+            ("/context", Submission::Context),
+            ("/permissions", Submission::Permissions(None)),
+            ("/lsp", Submission::Lsp),
+            ("/fix", Submission::Fix(None)),
+            ("/review main", Submission::Review(Some("main".to_owned()))),
+            ("/report html", Submission::Report(Some("html".to_owned()))),
+        ] {
+            app.input = input.to_owned();
+            assert_eq!(app.submit(), Some(expected), "input: {input}");
+        }
     }
 
     #[test]
