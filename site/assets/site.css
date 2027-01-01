@@ -2705,7 +2705,7 @@ html:not(.js) .mode-panel + .mode-panel {
 }
 
 .footer-brand-name span {
-  color: var(--tc-accent);
+  color: #ffffff;
 }
 
 .footer-grid {

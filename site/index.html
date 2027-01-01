@@ -3,35 +3,49 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>true-code — reliability and knowledge, grounded in your code</title>
+    <title>true-code — open-source AI coding agent &amp; code harness</title>
     <meta
       name="description"
-      content="true-code is an open-source coding agent for the terminal and the desktop. It works from your real project files, verifies each result before calling it done, shows the cost of every turn, and checks the rules you set before a change lands."
+      content="Open-source AI coding agent and code harness in Rust: terminal TUI, headless CLI and desktop app with verified results, live cost per turn and a hard budget cap."
     />
+    <meta name="keywords" content="true-code, truecode, code harness, AI coding harness, AI coding agent, open-source coding agent, open source AI agent, agentic coding harness, terminal coding agent, CLI coding agent, AI pair programmer, Claude Code alternative, opencode alternative, Codex CLI alternative, Aider alternative, Rust AI agent, local LLM coding agent, Ollama, OpenRouter, MCP, Windows, macOS, Linux" />
+    <meta name="author" content="Philipp Paulik" />
+    <meta name="application-name" content="true-code" />
+    <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1" />
     <link rel="canonical" href="https://trc.philipp-paulik.de/" />
+    <link rel="alternate" type="text/plain" title="LLM-readable summary" href="https://trc.philipp-paulik.de/llms.txt" />
+    <link rel="sitemap" type="application/xml" href="https://trc.philipp-paulik.de/sitemap.xml" />
     <meta name="theme-color" content="#09090c" />
+    <link rel="icon" href="favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
+    <link rel="manifest" href="site.webmanifest" />
     <link rel="preload" href="assets/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="true-code" />
     <meta property="og:url" content="https://trc.philipp-paulik.de/" />
-    <meta property="og:title" content="true-code — reliability and knowledge, grounded in your code" />
+    <meta property="og:title" content="true-code — the open-source AI code harness that proves its work" />
     <meta
       property="og:description"
-      content="Open-source coding agent for terminal and desktop. Verified results instead of self-reported success, a diff before every write, a hard session budget, and answers grounded in your files."
+      content="Open-source AI coding agent and code harness for terminal, CLI and desktop. Verified results instead of self-reported success, a diff before every write, live cost per turn and a hard session budget."
     />
-    <meta property="og:image" content="https://trc.philipp-paulik.de/assets/truecode-header.png" />
-    <meta property="og:image:width" content="1500" />
-    <meta property="og:image:height" content="326" />
-    <meta property="og:image:alt" content="true-code pixel wordmark banner" />
+    <meta property="og:image" content="https://trc.philipp-paulik.de/assets/og-image.png" />
+    <meta property="og:image:secure_url" content="https://trc.philipp-paulik.de/assets/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="true-code — the code harness that proves its work. Open-source AI coding agent for terminal, CLI and desktop." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="true-code — reliability and knowledge, grounded in your code" />
+    <meta name="twitter:title" content="true-code — the open-source AI code harness that proves its work" />
     <meta
       name="twitter:description"
-      content="Open-source coding agent for terminal and desktop. Verified results, a diff before every write, a hard session budget, and answers grounded in your files."
+      content="Open-source AI coding agent and code harness for terminal, CLI and desktop. Verified results, a diff before every write, live cost per turn and a hard session budget."
     />
-    <meta name="twitter:image" content="https://trc.philipp-paulik.de/assets/truecode-header.png" />
+    <meta name="twitter:image" content="https://trc.philipp-paulik.de/assets/og-image.png" />
+    <meta name="twitter:image:alt" content="true-code — the code harness that proves its work. Open-source AI coding agent for terminal, CLI and desktop." />
     <script>
       document.documentElement.classList.add('js');
     </script>
@@ -41,16 +55,197 @@
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "true-code",
-        "description": "Open-source agentic coding harness in Rust with a TUI, headless CLI and native Tauri desktop app. Built on two promises: reliability and knowledge grounded in your files, with the cost of every turn in plain sight.",
-        "url": "https://trc.philipp-paulik.de/",
-        "codeRepository": "https://github.com/philppplik/true-code",
-        "license": "https://opensource.org/licenses/MIT",
-        "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Windows, macOS, Linux",
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-        "author": { "@type": "Person", "name": "Philipp Paulik", "url": "https://trc.philipp-paulik.de/entwickler/philipp-paulik/" }
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://trc.philipp-paulik.de/#website",
+            "url": "https://trc.philipp-paulik.de/",
+            "name": "true-code",
+            "description": "Open-source AI coding agent and code harness for terminal, CLI and desktop.",
+            "inLanguage": "en",
+            "publisher": { "@id": "https://trc.philipp-paulik.de/#person" }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://trc.philipp-paulik.de/#person",
+            "name": "Philipp Paulik",
+            "url": "https://trc.philipp-paulik.de/entwickler/philipp-paulik/",
+            "jobTitle": "Software engineer and developer of true-code",
+            "sameAs": ["https://github.com/philppplik"]
+          },
+          {
+            "@type": ["SoftwareApplication", "SoftwareSourceCode"],
+            "@id": "https://trc.philipp-paulik.de/#software",
+            "name": "true-code",
+            "alternateName": ["truecode", "true-code coding harness"],
+            "description": "Open-source AI coding agent and code harness in Rust with a terminal TUI, headless CLI and native Tauri desktop app. It shows verified results with observed exit codes, live cost per turn, a hard session budget and answers grounded in your files.",
+            "url": "https://trc.philipp-paulik.de/",
+            "codeRepository": "https://github.com/philppplik/true-code",
+            "downloadUrl": "https://github.com/philppplik/true-code/releases/latest",
+            "installUrl": "https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md",
+            "license": "https://opensource.org/licenses/MIT",
+            "applicationCategory": "DeveloperApplication",
+            "applicationSubCategory": "AI coding agent and code harness",
+            "operatingSystem": "Windows, macOS, Linux",
+            "programmingLanguage": "Rust",
+            "softwareVersion": "0.4.0",
+            "image": "https://trc.philipp-paulik.de/assets/og-image.png",
+            "screenshot": "https://trc.philipp-paulik.de/assets/og-image.png",
+            "featureList": [
+              "Agentic coding harness with terminal TUI, headless CLI and native desktop app",
+              "Verified proof blocks built from observed files, commands and exit codes",
+              "Live cost per turn, token accounting and a hard session budget cap",
+              "Diff preview before every write, with Enter never approving",
+              "Three permission modes: read-only, write and full",
+              "Ten provider endpoints including Anthropic, OpenAI, Google Gemini, DeepSeek, OpenRouter, Grok, Ollama, llama.cpp, LM Studio and custom endpoints",
+              "Project rules checked mechanically with constraints.toml",
+              "MCP client, hooks, skills, custom slash commands, undo and --learn mode",
+              "No telemetry, no account, MIT licensed"
+            ],
+            "keywords": "code harness, AI coding harness, AI coding agent, open-source coding agent, terminal coding agent, agentic coding, Claude Code alternative, opencode alternative, Codex CLI alternative, Aider alternative, Rust, MCP, OpenRouter, Ollama",
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "author": { "@id": "https://trc.philipp-paulik.de/#person" },
+            "publisher": { "@id": "https://trc.philipp-paulik.de/#person" },
+            "sameAs": ["https://github.com/philppplik/true-code"]
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://trc.philipp-paulik.de/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is true-code in one sentence?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "true-code is an open-source AI coding agent and code harness written in Rust. It runs as a terminal UI, a headless CLI for scripts and CI, and a native desktop app, connects to hosted or local models, and shows what it changed, what it cost and whether the change was verified."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is true-code free?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. true-code is MIT-licensed and the whole harness is free to use, read and modify. You pay your model provider directly for tokens — or nothing at all if you run a local model."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does it send my code anywhere?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Only to the provider endpoint you configure. true-code has no telemetry and no account, and this website has no cookies, trackers or external fonts. Sessions, checkpoints and rules stay under .truecode/ in your project; keys stay in your OS keyring or environment."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I use it with local models?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Ollama, llama.cpp and LM Studio are first-class providers and need no key. Any other gateway that speaks the OpenAI, Anthropic or Google protocol works as a custom endpoint, with or without /v1 in the base URL."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Do I need an API key to try it?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Only for hosted providers. A local server works keyless. For hosted models, store a key in the system keyring with truecode auth login <provider> or set the provider's environment variable; truecode doctor tells you what is still missing."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Which systems does it run on?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Windows, macOS and Linux. CI runs the full suite on all three, and releases ship CLI binaries for x64 and ARM64 on every platform. The desktop app is a Tauri 2 window (WebView2 on Windows, WebKitGTK 4.1 on Linux, WKWebView on macOS). It is not code-signed or notarized yet."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Do I need the desktop app?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. The CLI and TUI are the full harness. The desktop app is a second interface over the same engine for reviewing diffs, browsing sessions, editing project files and managing providers with a mouse. All three share the same config and session logs."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does it differ from other terminal agents?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "The usual agent shows a transcript and says it is done. true-code adds three things on top: live cost per turn with a hard session budget, a proof block built from observed exit codes instead of self-reporting, and a comprehension check that asks you one question about the change. The comparison table on the page goes into detail."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is true-code an alternative to opencode, Claude Code or Codex CLI?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "All of them connect an AI model to your repository. true-code is MIT-licensed, written in Rust and focused on three guarantees on top of the agent loop: a proof block built from observed exit codes, live cost per turn with a hard budget cap, and a comprehension check. It keeps its configuration in .truecode/ and works with local models as well as hosted ones. If you mainly want a large provider catalogue or a plugin ecosystem, opencode is a good choice; if you want the bill and the evidence in the same place, true-code is built for that."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I undo a change?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Run truecode undo from a fresh shell, or /undo in the TUI. Each write is checkpointed before it lands and the newest session log is read, so undo works long after the session ended; run it again to step further back. It is not version control — commit as usual."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "What does --learn do?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "After a change, true-code asks one question about that change and then explains the answer, whether you got it right or not. No score, no streak, no badges. truecode learn shows what you have been asked and what is worth revisiting."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Where does it keep its files?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "In .truecode/ inside your project: sessions and undo backups, rules, themes, skills, commands and MCP config. User-wide settings such as theme, colours and boot intro live in your OS config directory, never in the repository."
+                }
+              }
+            ]
+          },
+          {
+            "@type": "HowTo",
+            "@id": "https://trc.philipp-paulik.de/#install",
+            "name": "Install true-code, the open-source AI coding harness",
+            "description": "Install the true-code CLI in one line, store a provider key and start a coding session in the terminal.",
+            "totalTime": "PT3M",
+            "tool": [{ "@type": "HowToTool", "name": "Terminal (PowerShell on Windows, sh on macOS or Linux)" }],
+            "step": [
+              {
+                "@type": "HowToStep",
+                "position": 1,
+                "name": "Install the CLI",
+                "text": "Windows: irm https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.ps1 | iex. macOS or Linux: curl -fsSL https://raw.githubusercontent.com/philppplik/true-code/main/scripts/install.sh | sh.",
+                "url": "https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md"
+              },
+              {
+                "@type": "HowToStep",
+                "position": 2,
+                "name": "Store a provider key",
+                "text": "Run truecode auth login openrouter (or anthropic, openai, google, deepseek, grok). Keys go to the OS keyring; local servers need no key."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 3,
+                "name": "Check the setup",
+                "text": "Run truecode doctor to check model, key, rules, skills and the session directory."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 4,
+                "name": "Start a session",
+                "text": "Run truecode for the terminal UI, truecode --permission-mode write to allow edits with diff confirmation, or truecode -p \"your prompt\" for headless mode."
+              }
+            ]
+          }
+        ]
       }
     </script>
   </head>
@@ -161,9 +356,10 @@
                 Reliability.<br /><span class="grad">Knowledge, not guesses.</span>
               </h1>
               <p class="hero-lead reveal" style="--d: 80ms">
-                true-code is an open-source coding agent for your terminal and your desktop. It works from
-                your real project files, checks every change before it calls it done, shows the cost of
-                every turn, and stays inside the rules you set.
+                true-code is an open-source AI coding agent and code harness for your terminal and your
+                desktop. It runs as a TUI, a headless CLI and a native app, works from your real project
+                files, checks every change before it calls it done, shows the cost of every turn, and
+                stays inside the rules you set.
               </p>
               <div class="hero-ctas reveal" style="--d: 160ms">
                 <a class="tc-btn tc-btn--primary btn-xl" href="https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md" rel="noopener">
@@ -898,8 +1094,10 @@ restored src/routes/login.rs
           <div class="section-head reveal">
             <h2 id="compare-title">How it stacks up.</h2>
             <p>
-              A feature comparison, not a benchmark. Every agent here can write code. The differences are in what
-              it shows you while it does, who can audit it, and what you pay to keep it running.
+              A feature comparison of open-source and vendor coding agents — a practical look at true-code as an
+              alternative to Claude Code, Codex CLI, Aider and Cursor. Not a benchmark: every agent here can write
+              code. The differences are in what it shows you while it does, who can audit it, and what you pay to
+              keep it running.
             </p>
           </div>
 
@@ -1140,6 +1338,19 @@ restored src/routes/login.rs
             <div class="faq-list reveal">
               <details class="faq-item" open>
                 <summary>
+                  What is true-code in one sentence?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    true-code is an open-source AI coding agent and code harness written in Rust. It runs as a
+                    terminal UI, a headless CLI for scripts and CI, and a native desktop app, connects to hosted or
+                    local models, and shows what it changed, what it cost and whether the change was verified.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
                   Is true-code free?
                   <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
                 </summary>
@@ -1226,6 +1437,22 @@ restored src/routes/login.rs
                     cost per turn with a hard session budget, a proof block built from observed exit codes instead of
                     self-reporting, and a comprehension check that asks you one question about the change. The
                     <a href="#compare">comparison table</a> goes into detail.
+                  </p>
+                </div>
+              </details>
+              <details class="faq-item">
+                <summary>
+                  Is true-code an alternative to opencode, Claude Code or Codex CLI?
+                  <span class="faq-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="faq-a">
+                  <p>
+                    All of them connect an AI model to your repository. true-code is MIT-licensed, written in Rust and
+                    focused on three guarantees on top of the agent loop: a proof block built from observed exit codes,
+                    live cost per turn with a hard budget cap, and a comprehension check. It keeps its configuration in
+                    <code>.truecode/</code> and works with local models as well as hosted ones. If you mainly want a
+                    large provider catalogue or a plugin ecosystem, <a href="https://opencode.ai/" rel="noopener">opencode</a>
+                    is a good choice; if you want the bill and the evidence in the same place, true-code is built for that.
                   </p>
                 </div>
               </details>
