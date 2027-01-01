@@ -11,6 +11,7 @@
     <link rel="canonical" href="https://trc.philipp-paulik.de/" />
     <meta name="theme-color" content="#09090c" />
     <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+    <link rel="preload" href="assets/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="true-code" />
@@ -84,7 +85,6 @@
       <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></symbol>
       <symbol id="i-grad" viewBox="0 0 24 24"><path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z" /><path d="M22 10v6" /><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></symbol>
       <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></symbol>
-      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z" /><path d="M20 3v4" /><path d="M22 5h-4" /></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></symbol>
       <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.12a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C22 6.01 17.46 2 12 2z" /><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /></symbol>
       <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></symbol>
@@ -97,11 +97,12 @@
     <header class="site-header" id="siteHeader">
       <div class="wrap header-inner">
         <a class="brand" href="#top" aria-label="true-code home">
-          <img src="assets/logo-gradient.svg" alt="" width="24" height="24" />
+          <img class="brand-signet" src="assets/signet.svg" alt="" width="32" height="32" />
           <span>true-code</span>
           <span class="version-pill">v0.4.0</span>
         </a>
         <nav class="site-nav" aria-label="Sections">
+          <a href="#true">Why true</a>
           <a href="#features">Features</a>
           <a href="#trust">Trust</a>
           <a href="#compare">Compare</a>
@@ -124,6 +125,7 @@
       </div>
       <div class="mobile-nav" id="mobileNav">
         <nav class="wrap mobile-nav-inner" aria-label="Sections, mobile">
+          <a href="#true">Why true</a>
           <a href="#features">Features</a>
           <a href="#trust">Trust</a>
           <a href="#compare">Compare</a>
@@ -138,20 +140,20 @@
     <main id="main">
       <!-- ============================================================ HERO / MVP -->
       <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-mesh" aria-hidden="true"></div>
         <div class="hero-bg" aria-hidden="true"></div>
         <div class="hero-glow hero-glow--one" data-parallax="0.12" aria-hidden="true"></div>
         <div class="hero-glow hero-glow--two" data-parallax="-0.08" aria-hidden="true"></div>
 
         <div class="wrap">
-          <figure class="hero-banner reveal">
-            <img
-              src="assets/truecode-header.png"
-              alt="true-code — the pixel wordmark on a dark patterned background"
-              width="1500"
-              height="326"
-              decoding="async"
-            />
-          </figure>
+          <div class="hero-masthead reveal" aria-hidden="true">
+            <div class="masthead-mesh"></div>
+            <div class="masthead-diffuse"></div>
+            <div class="masthead-brand">
+              <img class="masthead-signet" src="assets/signet.svg" alt="" width="112" height="112" decoding="async" />
+              <span class="masthead-word" data-text="true-code">true-code</span>
+            </div>
+          </div>
 
           <div class="hero-grid">
             <div class="hero-copy">
@@ -395,6 +397,42 @@
               <span class="fact-value"><em data-count="0">0</em></span>
               <span class="fact-label">telemetry, accounts or tracking on this site or in the app</span>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ TRUE -->
+      <section class="section truth" id="true" aria-labelledby="true-title">
+        <div class="wrap">
+          <div class="truth-head reveal">
+            <h2 id="true-title">Why it's called <span class="grad-word">true</span>.</h2>
+            <p>
+              Not “smart”. Not “automatic”. <strong>True</strong> is a promise with a test behind it: the work is
+              right, the tool is reliable, and what you are told matches what actually happened.
+            </p>
+          </div>
+          <div class="truth-grid">
+            <article class="truth-card reveal">
+              <h3><span class="truth-word">Right.</span>Correct is shown, not claimed.</h3>
+              <p>
+                Every run ends with what the harness watched: files changed, commands run, exit codes. If nothing
+                checked the change, it says <strong>UNVERIFIED</strong> instead of asking the model how it feels.
+              </p>
+            </article>
+            <article class="truth-card reveal" style="--d: 80ms">
+              <h3><span class="truth-word">Reliable.</span>You can count on it, the same way every time.</h3>
+              <p>
+                Diffs before writes, a hard budget that halts the run, guard rails that stop with a reason. The
+                boring rules hold when the task gets messy.
+              </p>
+            </article>
+            <article class="truth-card reveal" style="--d: 160ms">
+              <h3><span class="truth-word">Knowledge.</span>Grounded in your files, not in guesses.</h3>
+              <p>
+                It reads the real project, restates your rules on every request, and loads skills only when they
+                apply. Open source, so you can check every line yourself.
+              </p>
+            </article>
           </div>
         </div>
       </section>
@@ -696,7 +734,7 @@
           </div>
 
           <div class="bento">
-            <article class="bento-tile bento-tile--wide reveal">
+            <article class="bento-tile bento-tile--wide">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg>Ten providers, one harness.</h3>
               <p>
                 Native protocols where they exist, one OpenAI-compatible client for the rest. Keys are read from
@@ -722,7 +760,7 @@
               </div>
             </article>
 
-            <article class="bento-tile bento-tile--wide reveal" style="--d: 70ms">
+            <article class="bento-tile bento-tile--wide" style="--d: 70ms">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-palette"></use></svg>Twelve themes. Switch them right here.</h3>
               <p>
                 The same palettes ship in the TUI, the desktop app and this page. Pick one and the whole site
@@ -747,7 +785,7 @@
               </div>
             </article>
 
-            <article class="bento-tile reveal">
+            <article class="bento-tile">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"></use></svg>MCP, always confirmed.</h3>
               <p>
                 Any Model Context Protocol server, namespaced <code>mcp__server__tool</code>. A server's read-only hint is
@@ -761,7 +799,7 @@ args = [<span class="s">"-y"</span>, <span class="s">"@modelcontextprotocol/serv
               </div>
             </article>
 
-            <article class="bento-tile reveal" style="--d: 60ms">
+            <article class="bento-tile" style="--d: 60ms">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>Rules that get checked.</h3>
               <p>
                 Write a constraint once. It is restated to the model on every request and verified against each
@@ -776,7 +814,7 @@ in_files = [<span class="s">"**/src/**/*.rs"</span>]</pre>
               </div>
             </article>
 
-            <article class="bento-tile reveal" style="--d: 120ms">
+            <article class="bento-tile" style="--d: 120ms">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-list-check"></use></svg>Skills and slash commands.</h3>
               <p>
                 Longer instructions load only when the task matches. A Markdown file in <code>.truecode/commands/</code>
@@ -790,7 +828,7 @@ in_files = [<span class="s">"**/src/**/*.rs"</span>]</pre>
               </div>
             </article>
 
-            <article class="bento-tile reveal">
+            <article class="bento-tile">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-zap"></use></svg>Hooks with a veto.</h3>
               <p>
                 Shell commands before a tool, after it, or at the end of a run. A pre-tool hook exiting <code>2</code> refuses
@@ -805,7 +843,7 @@ command = <span class="s">"cargo fmt --check"</span></pre>
               </div>
             </article>
 
-            <article class="bento-tile reveal" style="--d: 60ms">
+            <article class="bento-tile" style="--d: 60ms">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-undo"></use></svg>Undo that outlives the shell.</h3>
               <p>
                 Every write is checkpointed before it lands. <code>/undo</code> or <code>truecode undo</code> steps back
@@ -819,7 +857,7 @@ restored src/routes/login.rs
               </div>
             </article>
 
-            <article class="bento-tile reveal" style="--d: 120ms">
+            <article class="bento-tile" style="--d: 120ms">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-grad"></use></svg>Learn without the scoreboard.</h3>
               <p>
                 Run <code>--learn</code> and true-code asks one question about the change it just made, then explains it
@@ -835,7 +873,7 @@ restored src/routes/login.rs
               </div>
             </article>
 
-            <article class="bento-tile bento-tile--wide reveal">
+            <article class="bento-tile bento-tile--wide">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>Three surfaces, one config.</h3>
               <p>
                 Headless CLI for scripts and CI, a full TUI for the terminal, a native Tauri window for review.
@@ -848,7 +886,7 @@ restored src/routes/login.rs
               </div>
             </article>
 
-            <article class="bento-tile bento-tile--wide reveal" style="--d: 70ms">
+            <article class="bento-tile bento-tile--wide" style="--d: 70ms">
               <h3><svg class="icon" aria-hidden="true"><use href="#i-file-text"></use></svg>A log you can audit.</h3>
               <p>
                 The append-only session log in <code>.truecode/sessions/</code> records what ran, what you approved and
@@ -996,7 +1034,7 @@ restored src/routes/login.rs
                 <tr>
                   <th scope="col">Capability</th>
                   <th scope="col" class="col-true">
-                    <span class="plan-name"><b><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg>true-code</b><span>open source · MIT</span></span>
+                    <span class="plan-name"><b>true-code</b><span>open source · MIT</span></span>
                   </th>
                   <th scope="col">
                     <span class="plan-name"><b>Claude Code</b><span>proprietary</span></span>
@@ -1136,106 +1174,99 @@ restored src/routes/login.rs
       <section class="section" id="security" aria-labelledby="security-title">
         <div class="wrap">
           <div class="security-panel reveal">
-            <div class="security-layout">
-              <div class="security-copy">
-                <h2 id="security-title">Built so you don't have to take our word for it.</h2>
-                <p>
-                  Security in an agent is mostly about what it is allowed to touch and what it is required to show
-                  you first. Here is the model, in plain terms.
-                </p>
-                <p>
-                  Hardening is continuous. A CodeQL cleartext-logging alert on the CLI's auth output was fixed by
-                  removing API-key environment variable names from printed output, and open CodeQL alerts are kept
-                  at zero.
-                </p>
-                <div class="security-links">
-                  <a class="security-link" href="https://github.com/philppplik/true-code/blob/main/SECURITY.md" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>Security policy
-                    <span>SECURITY.md</span>
-                  </a>
-                  <a class="security-link" href="https://github.com/philppplik/true-code/security/advisories" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>Report a vulnerability
-                    <span>private advisory</span>
-                  </a>
-                  <a class="security-link" href="https://github.com/philppplik/true-code/actions" rel="noopener">
-                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CI, CodeQL and audit runs
-                    <span>Actions</span>
-                  </a>
-                </div>
-              </div>
+            <div class="security-head">
+              <h2 id="security-title">Built so you don't have to take our word for it.</h2>
+              <p>
+                Security in an agent is about what it may touch and what it must show you first. Open a card for the
+                model in plain terms.
+              </p>
+            </div>
 
-              <div>
-                <div class="security-grid">
-                  <div class="sec-card reveal">
-                    <div class="sec-card-head">
-                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg></span>
-                      <h3>Keys never touch disk</h3>
-                    </div>
-                    <p>
-                      Provider keys are read from the environment first, then the OS keyring. A committed config can
-                      name an environment variable; it never holds the secret.
-                    </p>
-                  </div>
-                  <div class="sec-card reveal" style="--d: 50ms">
-                    <div class="sec-card-head">
-                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg></span>
-                      <h3>Hard path boundary</h3>
-                    </div>
-                    <p>
-                      Every file tool resolves inside the project root. Path traversal is refused, and URL fetches
-                      reject local and private addresses.
-                    </p>
-                  </div>
-                  <div class="sec-card reveal" style="--d: 100ms">
-                    <div class="sec-card-head">
-                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg></span>
-                      <h3>Foreign tools are never trusted</h3>
-                    </div>
-                    <p>
-                      MCP servers are third-party code. Their <code>readOnlyHint</code> is ignored, namespaced tools
-                      cannot shadow built-ins, and every call waits for a human.
-                    </p>
-                  </div>
-                  <div class="sec-card reveal" style="--d: 150ms">
-                    <div class="sec-card-head">
-                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-zap"></use></svg></span>
-                      <h3>Hooks are visible and can refuse</h3>
-                    </div>
-                    <p>
-                      <code>truecode hooks</code> shows the shell commands your project will run before a session
-                      does. A pre-tool hook exiting <code>2</code> blocks the call with a reason.
-                    </p>
-                  </div>
-                  <div class="sec-card reveal" style="--d: 200ms">
-                    <div class="sec-card-head">
-                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
-                      <h3>Verified updates and builds</h3>
-                    </div>
-                    <p>
-                      Self-update compares SHA-256 against the release's <code>SHA256SUMS.txt</code> and deletes the
-                      download on a mismatch. CLI release binaries carry build-provenance attestations.
-                    </p>
-                  </div>
-                  <div class="sec-card reveal" style="--d: 250ms">
-                    <div class="sec-card-head">
-                      <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
-                      <h3>Watched by CI</h3>
-                    </div>
-                    <p>
-                      CodeQL analysis for Rust on pushes, pull requests and a weekly schedule; dependency review on
-                      every PR; a RustSec advisory check; secret scanning and push protection; <code>unsafe</code>
-                      forbidden workspace-wide.
-                    </p>
-                  </div>
+            <div class="security-grid">
+              <details class="sec-acc" open>
+                <summary>
+                  <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg></span>
+                  <span class="sec-acc-title"><b>Keys never touch disk</b><small>Environment or OS keyring — never a config file true-code writes.</small></span>
+                  <span class="sec-acc-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="sec-acc-body">
+                  <p>Provider keys come from the environment first, then the OS keyring. A committed config can name an environment variable; it never holds the secret.</p>
                 </div>
-                <div class="sec-log reveal">
-                  <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
-                  <p>
-                    <b>Hardening log · December 2026.</b> CodeQL cleartext-logging alert fixed: the CLI no longer
-                    prints API-key environment variable names. Main is protected by required CI checks, review and no
-                    direct pushes.
-                  </p>
+              </details>
+              <details class="sec-acc">
+                <summary>
+                  <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg></span>
+                  <span class="sec-acc-title"><b>Hard path boundary</b><small>Every file tool stays inside the project root.</small></span>
+                  <span class="sec-acc-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="sec-acc-body">
+                  <p>Path traversal is refused, and URL fetches reject local and private addresses.</p>
                 </div>
+              </details>
+              <details class="sec-acc">
+                <summary>
+                  <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg></span>
+                  <span class="sec-acc-title"><b>Foreign tools are never trusted</b><small>MCP servers are third-party code, so every call waits for a human.</small></span>
+                  <span class="sec-acc-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="sec-acc-body">
+                  <p>A server's <code>readOnlyHint</code> is ignored, namespaced tools cannot shadow built-ins, and every call waits for a human.</p>
+                </div>
+              </details>
+              <details class="sec-acc">
+                <summary>
+                  <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-zap"></use></svg></span>
+                  <span class="sec-acc-title"><b>Hooks are visible and can refuse</b><small>You see the shell commands before a session runs them.</small></span>
+                  <span class="sec-acc-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="sec-acc-body">
+                  <p><code>truecode hooks</code> lists them. A pre-tool hook exiting <code>2</code> blocks the call with a reason.</p>
+                </div>
+              </details>
+              <details class="sec-acc">
+                <summary>
+                  <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
+                  <span class="sec-acc-title"><b>Verified updates and builds</b><small>SHA-256 checked before install; release binaries carry provenance.</small></span>
+                  <span class="sec-acc-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="sec-acc-body">
+                  <p>Self-update compares against the release's <code>SHA256SUMS.txt</code> and deletes the download on a mismatch. CLI release binaries carry build-provenance attestations.</p>
+                </div>
+              </details>
+              <details class="sec-acc">
+                <summary>
+                  <span class="sec-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+                  <span class="sec-acc-title"><b>Watched by CI</b><small>CodeQL, dependency review, RustSec, secret scanning, no unsafe.</small></span>
+                  <span class="sec-acc-ico" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+                </summary>
+                <div class="sec-acc-body">
+                  <p>CodeQL analysis for Rust on pushes, pull requests and a weekly schedule; dependency review on every PR; a RustSec advisory check; secret scanning and push protection; <code>unsafe</code> forbidden workspace-wide.</p>
+                </div>
+              </details>
+            </div>
+
+            <div class="security-foot">
+              <div class="security-links">
+                <a class="security-link" href="https://github.com/philppplik/true-code/blob/main/SECURITY.md" rel="noopener">
+                  <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>Security policy
+                  <span>SECURITY.md</span>
+                </a>
+                <a class="security-link" href="https://github.com/philppplik/true-code/security/advisories" rel="noopener">
+                  <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>Report a vulnerability
+                  <span>private advisory</span>
+                </a>
+                <a class="security-link" href="https://github.com/philppplik/true-code/actions" rel="noopener">
+                  <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>CI, CodeQL and audit runs
+                  <span>Actions</span>
+                </a>
+              </div>
+              <div class="sec-log">
+                <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+                <p>
+                  <b>Hardening log · December 2026.</b> CodeQL cleartext-logging alert fixed: the CLI no longer prints
+                  API-key environment variable names. Main is protected by required CI checks, review and no direct
+                  pushes.
+                </p>
               </div>
             </div>
           </div>
@@ -1423,7 +1454,7 @@ restored src/routes/login.rs
         </div>
 
         <div class="footer-brand" aria-hidden="true">
-          <img src="assets/logo-gradient.svg" alt="" width="46" height="46" loading="lazy" />
+          <img class="footer-signet" src="assets/signet.svg" alt="" width="88" height="88" loading="lazy" />
           <span class="footer-brand-name">true<span>-</span>code</span>
           <span class="footer-brand-tag">an agentic coding harness that shows you what it did — and what it cost.</span>
         </div>
@@ -1432,6 +1463,7 @@ restored src/routes/login.rs
           <div class="footer-col">
             <h3>Product</h3>
             <ul>
+              <li><a href="#true">Why “true”</a></li>
               <li><a href="#features">Features</a></li>
               <li><a href="#trust">Trust and honest limits</a></li>
               <li><a href="#compare">Comparison</a></li>

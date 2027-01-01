@@ -7,6 +7,46 @@
  * the whole page, exactly like it repaints the TUI and the desktop app.
  */
 
+/* ------------------------------------------------------------------ fonts (local, no external requests) */
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-display: swap;
+  src: url("fonts/instrument-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-display: swap;
+  src: url("fonts/instrument-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --tc-font-display: "Instrument Sans", "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system,
+    BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+
+  /* Mesh gradient sampled from the true-code logo; used as brand colour across the site. */
+  --tc-mesh-coral: #ff6b6b;
+  --tc-mesh-amber: #ffd166;
+  --tc-mesh-orange: #ffa36b;
+  --tc-mesh-violet: #b34d99;
+  --tc-mesh-teal: #59a6a6;
+  --tc-mesh-jade: #05d6a1;
+  --tc-mesh-azure: #128ab3;
+  --tc-mesh-indigo: #6680b3;
+  --tc-brand-gradient: linear-gradient(100deg, var(--tc-mesh-amber), var(--tc-mesh-jade) 52%, var(--tc-mesh-azure));
+}
+
 /* ------------------------------------------------------------------ base */
 
 *,
@@ -48,6 +88,7 @@ h2,
 h3,
 h4 {
   color: var(--tc-text-strong);
+  font-family: var(--tc-font-display);
   font-weight: 700;
   text-wrap: balance;
 }
@@ -162,7 +203,7 @@ kbd {
   z-index: 1000;
   transform-origin: 0 50%;
   transform: scaleX(0);
-  background: linear-gradient(90deg, var(--tc-accent), var(--tc-accent-alt) 70%, var(--tc-mint));
+  background: linear-gradient(90deg, var(--tc-mesh-coral), var(--tc-mesh-amber) 28%, var(--tc-mesh-jade) 64%, var(--tc-mesh-azure));
   pointer-events: none;
 }
 
@@ -193,11 +234,12 @@ kbd {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   color: var(--tc-text-strong);
+  font-family: var(--tc-font-display);
   font-weight: 700;
-  font-size: 1.05rem;
-  letter-spacing: -0.02em;
+  font-size: 1.14rem;
+  letter-spacing: -0.03em;
   flex: 0 0 auto;
 }
 
@@ -205,10 +247,11 @@ kbd {
   color: var(--tc-text-strong);
 }
 
-.brand img {
-  width: 24px;
-  height: 24px;
-  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--tc-accent) 35%, transparent));
+.brand-signet {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 14px rgb(5 214 161 / 0.32)) drop-shadow(0 0 26px rgb(18 138 179 / 0.24));
 }
 
 .version-pill {
@@ -372,6 +415,36 @@ kbd {
   padding: clamp(18px, 3vw, 34px) 0 clamp(48px, 7vw, 88px);
 }
 
+.hero-mesh {
+  position: absolute;
+  inset: -14% -8% auto -8%;
+  height: 112%;
+  z-index: -2;
+  background:
+    radial-gradient(38% 42% at 12% 8%, rgb(255 107 107 / 0.32), transparent 70%),
+    radial-gradient(34% 38% at 38% 0%, rgb(255 209 102 / 0.26), transparent 70%),
+    radial-gradient(36% 42% at 68% 12%, rgb(89 166 166 / 0.28), transparent 70%),
+    radial-gradient(40% 44% at 92% 30%, rgb(18 138 179 / 0.34), transparent 70%),
+    radial-gradient(36% 40% at 8% 48%, rgb(179 77 153 / 0.24), transparent 72%),
+    radial-gradient(42% 46% at 76% 72%, rgb(5 214 161 / 0.24), transparent 72%),
+    radial-gradient(36% 40% at 34% 90%, rgb(26 153 179 / 0.2), transparent 72%);
+  filter: blur(46px) saturate(1.15);
+  opacity: 0.85;
+  -webkit-mask-image: radial-gradient(ellipse 86% 76% at 50% 20%, #000 20%, transparent 78%);
+  mask-image: radial-gradient(ellipse 86% 76% at 50% 20%, #000 20%, transparent 78%);
+  pointer-events: none;
+  animation: mesh-drift 26s ease-in-out infinite alternate;
+}
+
+@keyframes mesh-drift {
+  from {
+    transform: translate3d(-1.5%, -1%, 0) scale(1.02);
+  }
+  to {
+    transform: translate3d(1.5%, 1.5%, 0) scale(1.06);
+  }
+}
+
 .hero-bg {
   position: absolute;
   inset: 0;
@@ -406,7 +479,7 @@ kbd {
   height: 560px;
   top: -190px;
   right: -120px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--tc-accent) 26%, transparent), transparent 64%);
+  background: radial-gradient(circle, rgb(255 163 107 / 0.2), transparent 64%);
 }
 
 .hero-glow--two {
@@ -414,32 +487,105 @@ kbd {
   height: 460px;
   top: 320px;
   left: -200px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--tc-accent-alt) 22%, transparent), transparent 66%);
+  background: radial-gradient(circle, rgb(179 77 153 / 0.2), transparent 66%);
 }
 
-.hero-banner {
+/* Masthead built in code: signet + Instrument Sans wordmark over the logo mesh. */
+
+.hero-masthead {
   position: relative;
+  isolation: isolate;
   overflow: hidden;
-  margin-bottom: clamp(28px, 4.4vw, 52px);
-  border: 1px solid var(--tc-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(132px, 16vw, 210px);
+  margin-bottom: clamp(30px, 4.6vw, 54px);
+  border: 1px solid color-mix(in srgb, var(--tc-border) 72%, transparent);
   border-radius: var(--tc-radius-xl);
-  background: #101013;
-  box-shadow: var(--tc-shadow-md), 0 0 70px color-mix(in srgb, var(--tc-accent) 7%, transparent);
+  background: #0a0b0f;
+  box-shadow: var(--tc-shadow-md), 0 0 90px rgb(18 138 179 / 0.14);
 }
 
-.hero-banner img {
-  width: 100%;
-  height: clamp(88px, 14.5vw, 170px);
-  object-fit: cover;
-  object-position: center 48%;
+.masthead-mesh {
+  position: absolute;
+  inset: -22%;
+  z-index: -2;
+  background:
+    radial-gradient(26% 58% at 10% 12%, rgb(255 107 107 / 0.92), transparent 68%),
+    radial-gradient(24% 54% at 30% -6%, rgb(255 209 102 / 0.9), transparent 66%),
+    radial-gradient(26% 56% at 54% 16%, rgb(230 179 115 / 0.72), transparent 68%),
+    radial-gradient(22% 52% at 78% 4%, rgb(128 179 89 / 0.72), transparent 68%),
+    radial-gradient(28% 58% at 102% 44%, rgb(18 138 179 / 0.92), transparent 68%),
+    radial-gradient(26% 56% at 84% 88%, rgb(5 214 161 / 0.88), transparent 68%),
+    radial-gradient(28% 56% at 52% 100%, rgb(26 153 179 / 0.82), transparent 68%),
+    radial-gradient(30% 60% at 16% 84%, rgb(179 77 153 / 0.82), transparent 68%),
+    radial-gradient(28% 58% at -6% 46%, rgb(102 128 179 / 0.88), transparent 68%);
+  filter: blur(26px) saturate(1.2);
+  opacity: 0.82;
+  pointer-events: none;
+  animation: mesh-drift 22s ease-in-out infinite alternate;
 }
 
-.hero-banner::after {
+/* Progressive blur over the top-right corner: the diffusion of the logo, applied to the page. */
+.masthead-diffuse {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  -webkit-mask-image: radial-gradient(ellipse 46% 72% at 100% 0%, #000 0%, rgb(0 0 0 / 0.6) 38%, transparent 72%);
+  mask-image: radial-gradient(ellipse 46% 72% at 100% 0%, #000 0%, rgb(0 0 0 / 0.6) 38%, transparent 72%);
+}
+
+.hero-masthead::after {
   content: "";
   position: absolute;
   inset: auto 0 0 0;
-  height: 45%;
+  height: 46%;
   background: linear-gradient(to top, color-mix(in srgb, var(--tc-bg) 55%, transparent), transparent);
+  pointer-events: none;
+}
+
+.masthead-brand {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1.8vw, 20px);
+  padding: 0 18px;
+}
+
+.masthead-signet {
+  width: clamp(54px, 8.6vw, 94px);
+  height: auto;
+  filter: drop-shadow(0 0 26px rgb(5 214 161 / 0.36)) drop-shadow(0 12px 30px rgb(0 0 0 / 0.45));
+}
+
+.masthead-word {
+  position: relative;
+  font-family: var(--tc-font-display);
+  font-weight: 700;
+  font-size: clamp(2.5rem, 7.2vw, 5.5rem);
+  line-height: 1;
+  letter-spacing: -0.045em;
+  color: #f7f7f8;
+  text-shadow: 0 0 42px rgb(255 255 255 / 0.16);
+}
+
+/* Blurred duplicate of the wordmark: soft, diffused edges like the logo. */
+.masthead-word::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background: var(--tc-brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: blur(16px);
+  opacity: 0.6;
   pointer-events: none;
 }
 
@@ -462,11 +608,12 @@ kbd {
 }
 
 .hero-title .grad {
-  background: linear-gradient(98deg, var(--tc-accent) 5%, var(--tc-accent-alt) 62%, var(--tc-mint) 105%);
+  background: linear-gradient(98deg, var(--tc-mesh-amber) 0%, var(--tc-mesh-jade) 46%, var(--tc-mesh-azure) 92%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
+  filter: drop-shadow(0 0 26px rgb(5 214 161 / 0.18));
 }
 
 .hero-lead {
@@ -527,10 +674,10 @@ kbd {
   z-index: -1;
   inset: 8% -10% -12% 6%;
   background:
-    radial-gradient(ellipse at 74% 18%, color-mix(in srgb, var(--tc-accent) 28%, transparent), transparent 62%),
-    radial-gradient(ellipse at 18% 92%, color-mix(in srgb, var(--tc-accent-alt) 24%, transparent), transparent 60%);
+    radial-gradient(ellipse at 74% 18%, rgb(255 209 102 / 0.2), transparent 62%),
+    radial-gradient(ellipse at 18% 92%, rgb(5 214 161 / 0.22), transparent 60%);
   filter: blur(52px);
-  opacity: 0.7;
+  opacity: 0.75;
   pointer-events: none;
 }
 
@@ -540,7 +687,7 @@ kbd {
   border: 1px solid var(--tc-border);
   border-radius: var(--tc-radius-lg);
   background: var(--tc-bg-elevated);
-  box-shadow: 0 34px 90px rgb(0 0 0 / 0.52), 0 0 90px color-mix(in srgb, var(--tc-accent) 11%, transparent);
+  box-shadow: 0 34px 90px rgb(0 0 0 / 0.52), 0 0 90px rgb(18 138 179 / 0.16);
   font-size: 12px;
 }
 
@@ -1128,10 +1275,6 @@ html.js .tui-shell.is-live .diff-line {
   scroll-margin-top: 70px;
 }
 
-.section + .section {
-  border-top: 1px solid var(--tc-border-subtle);
-}
-
 .section-head {
   max-width: 800px;
   margin-bottom: clamp(32px, 5vw, 58px);
@@ -1151,6 +1294,138 @@ html.js .tui-shell.is-live .diff-line {
   color: color-mix(in srgb, var(--tc-text) 72%, var(--tc-muted));
 }
 
+/* ------------------------------------------------------------------ true meaning */
+
+.truth {
+  position: relative;
+  overflow: hidden;
+}
+
+.truth::before {
+  content: "";
+  position: absolute;
+  inset: 8% -10% auto auto;
+  width: min(680px, 80vw);
+  height: min(520px, 60vw);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 30%, rgb(179 77 153 / 0.2), transparent 62%),
+    radial-gradient(circle at 72% 58%, rgb(5 214 161 / 0.2), transparent 64%),
+    radial-gradient(circle at 50% 100%, rgb(18 138 179 / 0.18), transparent 66%);
+  filter: blur(58px);
+  pointer-events: none;
+}
+
+.truth-head {
+  position: relative;
+  max-width: 860px;
+  margin-bottom: clamp(28px, 4.4vw, 52px);
+}
+
+.truth-head h2 {
+  margin-bottom: 16px;
+  font-size: clamp(2rem, 4.4vw, 3.5rem);
+  line-height: 1.03;
+  letter-spacing: -0.042em;
+}
+
+.truth-head h2 .grad-word,
+.truth-card h3 .truth-word {
+  background: var(--tc-brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+
+.truth-head h2 .grad-word {
+  font-family: var(--tc-font-display);
+}
+
+.truth-head p {
+  max-width: 62ch;
+  font-size: clamp(1.02rem, 1.3vw, 1.16rem);
+  line-height: 1.7;
+  color: color-mix(in srgb, var(--tc-text) 76%, var(--tc-muted));
+}
+
+.truth-head p strong {
+  color: var(--tc-text-strong);
+}
+
+.truth-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.truth-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: clamp(20px, 2.6vw, 28px);
+  border: 1px solid var(--tc-border);
+  border-radius: var(--tc-radius-lg);
+  background: color-mix(in srgb, var(--tc-panel) 76%, transparent);
+  box-shadow: var(--tc-shadow-md);
+}
+
+.truth-card::before {
+  content: "";
+  position: absolute;
+  inset: -40% -30% auto auto;
+  width: 260px;
+  height: 200px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--truth-glow, rgb(5 214 161 / 0.26)), transparent 66%);
+  filter: blur(30px);
+  z-index: -1;
+  pointer-events: none;
+}
+
+.truth-card:nth-child(1) {
+  --truth-glow: rgb(255 209 102 / 0.32);
+}
+
+.truth-card:nth-child(2) {
+  --truth-glow: rgb(255 107 107 / 0.28);
+}
+
+.truth-card:nth-child(3) {
+  --truth-glow: rgb(18 138 179 / 0.34);
+}
+
+.truth-card h3 {
+  font-size: clamp(1.14rem, 1.7vw, 1.34rem);
+  line-height: 1.24;
+  letter-spacing: -0.022em;
+}
+
+.truth-card h3 .truth-word {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--tc-font-display);
+  font-size: clamp(1.9rem, 2.9vw, 2.5rem);
+  letter-spacing: -0.04em;
+  line-height: 1;
+  filter: drop-shadow(0 0 18px rgb(5 214 161 / 0.22));
+}
+
+.truth-card p {
+  font-size: 0.92rem;
+  line-height: 1.66;
+  color: color-mix(in srgb, var(--tc-text) 74%, var(--tc-muted));
+}
+
+.truth-card p strong {
+  color: var(--tc-text-strong);
+}
+
 /* ------------------------------------------------------------------ feature splits */
 
 .feature {
@@ -1163,10 +1438,6 @@ html.js .tui-shell.is-live .diff-line {
 
 .feature:first-of-type {
   padding-top: 0;
-}
-
-.feature + .feature {
-  border-top: 1px solid var(--tc-border-subtle);
 }
 
 .feature--flip .feature-copy {
@@ -1670,7 +1941,6 @@ html:not(.js) .mode-panel + .mode-panel {
 .bento-head {
   margin-top: clamp(40px, 6vw, 72px);
   padding-top: clamp(34px, 5vw, 52px);
-  border-top: 1px solid var(--tc-border-subtle);
 }
 
 .bento-head h3 {
@@ -2339,6 +2609,8 @@ html:not(.js) .mode-panel + .mode-panel {
   border: 1px solid var(--tc-border);
   border-radius: var(--tc-radius-xl);
   background:
+    radial-gradient(ellipse 46% 70% at 92% 0%, rgb(18 138 179 / 0.16), transparent 68%),
+    radial-gradient(ellipse 42% 64% at 8% 100%, rgb(179 77 153 / 0.14), transparent 70%),
     linear-gradient(150deg, color-mix(in srgb, var(--tc-panel) 90%, transparent), color-mix(in srgb, var(--tc-bg) 72%, transparent));
   box-shadow: var(--tc-shadow-lg);
 }
@@ -2351,7 +2623,7 @@ html:not(.js) .mode-panel + .mode-panel {
   width: 540px;
   height: 540px;
   border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--tc-accent) 17%, transparent), transparent 64%);
+  background: radial-gradient(circle, rgb(5 214 161 / 0.2), transparent 64%);
   pointer-events: none;
 }
 
@@ -2368,36 +2640,40 @@ html:not(.js) .mode-panel + .mode-panel {
   pointer-events: none;
 }
 
-.security-layout {
+.security-head {
   position: relative;
   z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
-  gap: clamp(28px, 4vw, 56px);
-  align-items: start;
+  max-width: 760px;
+  margin-bottom: clamp(22px, 3vw, 34px);
 }
 
-.security-copy h2 {
-  margin-bottom: 16px;
+.security-head h2 {
+  margin-bottom: 12px;
   font-size: clamp(2rem, 4vw, 3rem);
   line-height: 1.04;
   letter-spacing: -0.04em;
 }
 
-.security-copy p {
-  margin-bottom: 13px;
-  font-size: 1rem;
-  line-height: 1.72;
+.security-head p {
+  max-width: 58ch;
+  font-size: clamp(0.98rem, 1.2vw, 1.08rem);
+  line-height: 1.68;
   color: color-mix(in srgb, var(--tc-text) 76%, var(--tc-muted));
-  max-width: 46ch;
+}
+
+.security-foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 18px;
 }
 
 .security-links {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 9px;
-  margin-top: 22px;
-  max-width: 380px;
 }
 
 .security-link {
@@ -2434,31 +2710,108 @@ html:not(.js) .mode-panel + .mode-panel {
 }
 
 .security-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.sec-card {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px;
+  gap: 9px;
+}
+
+.sec-acc {
+  overflow: hidden;
   border: 1px solid var(--tc-border-subtle);
   border-radius: var(--tc-radius-md);
   background: color-mix(in srgb, var(--tc-panel) 80%, transparent);
-  transition: border-color 0.2s var(--tc-ease), transform 0.2s var(--tc-ease);
+  transition: border-color 0.2s var(--tc-ease), background 0.2s var(--tc-ease);
 }
 
-.sec-card:hover {
+.sec-acc[open] {
   border-color: var(--tc-border-accent);
-  transform: translateY(-2px);
+  background: color-mix(in srgb, var(--tc-panel) 92%, transparent);
 }
 
-.sec-card-head {
+.sec-acc summary {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
+  min-height: 58px;
+  padding: 11px 14px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.sec-acc summary::-webkit-details-marker {
+  display: none;
+}
+
+.sec-acc summary:hover {
+  background: color-mix(in srgb, var(--tc-surface) 45%, transparent);
+}
+
+.sec-acc-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sec-acc-title b {
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--tc-text-strong);
+}
+
+.sec-acc-title small {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--tc-muted);
+}
+
+.sec-acc-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--tc-border-subtle);
+  border-radius: 6px;
+  color: var(--tc-muted);
+  transition: transform 0.2s var(--tc-ease), color 0.2s var(--tc-ease), border-color 0.2s var(--tc-ease);
+}
+
+.sec-acc-ico .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.sec-acc[open] .sec-acc-ico {
+  transform: rotate(45deg);
+  color: var(--tc-accent);
+  border-color: var(--tc-border-accent);
+}
+
+.sec-acc-body {
+  padding: 0 14px 14px 56px;
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: var(--tc-muted);
+}
+
+.sec-acc[open] .sec-acc-body {
+  animation: faq-in 0.22s var(--tc-ease-out);
+}
+
+.sec-acc-body code {
+  font-size: 0.86em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--tc-surface);
+  border: 1px solid var(--tc-border-subtle);
+  color: var(--tc-text-strong);
+  white-space: nowrap;
 }
 
 .sec-icon {
@@ -2479,24 +2832,11 @@ html:not(.js) .mode-panel + .mode-panel {
   height: 15px;
 }
 
-.sec-card h3 {
-  font-size: 0.9rem;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-}
-
-.sec-card p {
-  font-size: 0.81rem;
-  line-height: 1.62;
-  color: var(--tc-muted);
-}
-
 .sec-log {
   display: flex;
   gap: 10px;
   align-items: flex-start;
-  margin-top: 13px;
+  margin: 0;
   padding: 12px 14px;
   border: 1px dashed var(--tc-border);
   border-radius: 10px;
@@ -2649,17 +2989,7 @@ html:not(.js) .mode-panel + .mode-panel {
   position: relative;
   overflow: hidden;
   margin-top: clamp(30px, 5vw, 60px);
-  border-top: 1px solid var(--tc-border);
   background: color-mix(in srgb, var(--tc-bg-elevated) 72%, var(--tc-bg));
-}
-
-.site-footer::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--tc-accent), var(--tc-accent-alt), transparent);
-  opacity: 0.75;
 }
 
 .footer-glow {
@@ -2670,7 +3000,11 @@ html:not(.js) .mode-panel + .mode-panel {
   height: 440px;
   transform: translateX(-50%);
   border-radius: 50%;
-  background: radial-gradient(ellipse, color-mix(in srgb, var(--tc-accent) 15%, transparent), transparent 65%);
+  background:
+    radial-gradient(ellipse at 26% 60%, rgb(179 77 153 / 0.18), transparent 62%),
+    radial-gradient(ellipse at 56% 44%, rgb(5 214 161 / 0.16), transparent 62%),
+    radial-gradient(ellipse at 80% 64%, rgb(18 138 179 / 0.2), transparent 64%);
+  filter: blur(22px);
   pointer-events: none;
 }
 
@@ -2698,7 +3032,7 @@ html:not(.js) .mode-panel + .mode-panel {
 
 .footer-cta h2 em {
   font-style: normal;
-  background: linear-gradient(98deg, var(--tc-accent), var(--tc-accent-alt));
+  background: var(--tc-brand-gradient);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -2725,13 +3059,15 @@ html:not(.js) .mode-panel + .mode-panel {
   margin: clamp(32px, 5vw, 52px) 0 clamp(24px, 3.4vw, 34px);
 }
 
-.footer-brand img {
-  width: clamp(32px, 4.4vw, 46px);
+.footer-signet {
+  width: clamp(56px, 7.4vw, 88px);
   height: auto;
-  filter: drop-shadow(0 0 24px color-mix(in srgb, var(--tc-accent) 38%, transparent));
+  object-fit: contain;
+  filter: drop-shadow(0 0 28px rgb(5 214 161 / 0.34)) drop-shadow(0 0 54px rgb(18 138 179 / 0.24));
 }
 
 .footer-brand-name {
+  font-family: var(--tc-font-display);
   font-size: clamp(2.4rem, 7.4vw, 5.4rem);
   font-weight: 700;
   line-height: 0.88;
@@ -2837,6 +3173,21 @@ html.js .reveal.is-visible {
   transform: none;
 }
 
+/* Bento cards are scroll-guided: each card rises on its own as it enters the viewport. */
+html.js .bento-tile {
+  opacity: 0;
+  translate: 0 28px;
+  scale: 0.985;
+  transition: opacity 0.62s var(--tc-ease-out), translate 0.62s var(--tc-ease-out), scale 0.62s var(--tc-ease-out);
+  transition-delay: var(--d, 0ms);
+}
+
+html.js .bento-tile.is-visible {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+}
+
 /* ------------------------------------------------------------------ responsive */
 
 @media (max-width: 1060px) {
@@ -2850,8 +3201,7 @@ html.js .reveal.is-visible {
     max-width: 660px;
   }
 
-  .trust-layout,
-  .security-layout {
+  .trust-layout {
     grid-template-columns: 1fr;
   }
 
@@ -2925,6 +3275,10 @@ html.js .reveal.is-visible {
     grid-template-columns: 1fr;
   }
 
+  .truth-grid {
+    grid-template-columns: 1fr;
+  }
+
   .footer-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2937,10 +3291,6 @@ html.js .reveal.is-visible {
 @media (max-width: 720px) {
   .hero {
     padding-top: 14px;
-  }
-
-  .hero-banner img {
-    height: clamp(74px, 20vw, 120px);
   }
 
   .facts {
@@ -2978,8 +3328,8 @@ html.js .reveal.is-visible {
     grid-column: 1 / -1;
   }
 
-  .security-grid {
-    grid-template-columns: 1fr;
+  .sec-acc-body {
+    padding-left: 14px;
   }
 
   .cost-rows {
@@ -3002,6 +3352,20 @@ html.js .reveal.is-visible {
 
   .brand {
     font-size: 0.98rem;
+  }
+
+  .brand-signet {
+    width: 28px;
+    height: 28px;
+  }
+
+  .masthead-brand {
+    gap: 10px;
+    padding: 0 12px;
+  }
+
+  .masthead-signet {
+    width: 44px;
   }
 
   .hero-title {
@@ -3064,12 +3428,25 @@ html.js .reveal.is-visible {
     animation: none;
   }
 
-  .faq-item[open] .faq-a {
+  .faq-item[open] .faq-a,
+  .sec-acc[open] .sec-acc-body {
     animation: none;
   }
 
+  .hero-mesh,
+  .masthead-mesh {
+    animation: none;
+  }
+
+  html.js .bento-tile,
+  html.js .bento-tile.is-visible {
+    opacity: 1;
+    translate: none;
+    scale: none;
+    transition: none;
+  }
+
   .bento-tile:hover,
-  .sec-card:hover,
   .dl-btn:hover,
   .security-link:hover {
     transform: none;

@@ -143,6 +143,32 @@
     });
   }
 
+  /* ---------------------------------------------------------------- bento scroll guide */
+
+  var bentoTiles = $$('.bento-tile');
+
+  if (bentoTiles.length && 'IntersectionObserver' in window && !reduceMotion) {
+    var bentoObserver = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            bentoObserver.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: '0px 0px -10% 0px', threshold: 0.12 }
+    );
+    bentoTiles.forEach(function (tile, i) {
+      tile.style.setProperty('--d', ((i % 3) * 70) + 'ms');
+      bentoObserver.observe(tile);
+    });
+  } else {
+    bentoTiles.forEach(function (tile) {
+      tile.classList.add('is-visible');
+    });
+  }
+
   /* ---------------------------------------------------------------- live hero + cost mock */
 
   function whenVisible(el, cb) {
