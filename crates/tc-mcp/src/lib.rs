@@ -26,10 +26,12 @@
 //! the whole run.
 
 pub mod config;
+pub mod registry;
 mod tool;
 pub mod which;
 
 pub use config::{ConfigError, McpConfig, ServerConfig};
+pub use registry::McpPreset;
 pub use tool::{McpTool, qualified_name};
 
 use std::sync::Arc;

@@ -29,12 +29,14 @@ pub mod checkpoint;
 pub mod commands;
 pub mod hooks;
 pub mod learn;
+pub mod plugins;
 pub mod proof;
 pub mod report;
 pub mod review;
 pub mod session;
 pub mod session_store;
 pub mod subagents;
+pub mod threads;
 
 pub use approval::{ApprovalRequest, Approver, Decision, DenyAll};
 pub use checkpoint::UndoError;
@@ -295,15 +297,24 @@ pub struct SubagentDef {
     pub description: String,
     /// Instructions appended to the subagent's system prompt.
     pub instructions: String,
-    /// Tools the subagent may use (always a subset of the read-only safe set).
+    /// Tools the subagent may use, capped by its capability mode.
     pub tools: Vec<String>,
+    /// Capability this definition asks for (read-only, write, full, orchestrator).
+    pub mode: subagents::SubagentMode,
 }
 
-const SUBAGENT_TOOL_DESCRIPTION: &str = "Delegate a read-only investigation to a subagent with a fresh context \
-     window. The subagent can read, search and inspect the repository map and LSP diagnostics, \
-     but cannot edit files, run shell commands or fetch URLs. Returns the subagent's report. \
-     Use it for broad exploration or a focused second-opinion review without filling your own \
-     context.";
+const SUBAGENT_TOOL_DESCRIPTION: &str = "Delegate work to a subagent in its own persistent thread with a fresh context \
+     window. Read-only helpers explore or review without changing anything; `builder` may edit \
+     files; `tester` may run commands; `orchestrator` coordinates other threads. Capability is \
+     capped by this session's permission mode and every sensitive call still needs approval. \
+     Pass parent or sibling thread messages with `context` when handing off. Returns the \
+     subagent's final report; its thread id is stored for follow-ups, thread messages and results.";
+
+const THREAD_TOOL_DESCRIPTION: &str = "Inspect and coordinate subagent threads. Actions: `list` (tree + status), \
+     `read` (one thread), `send` (message to a thread id, `parent`, `siblings`, `children` or `broadcast`), \
+     and `result` (stored result of a thread). A subagent can talk to its parent and siblings while it \
+     runs; unread messages are injected into its context at the next step, and its final report is always \
+     delivered back to the parent.";
 
 /// Runs prompts against a provider, with tools and guard rails.
 #[derive(Debug)]
@@ -342,8 +353,18 @@ pub struct Agent {
     policy: Policy,
     /// Subagent definitions available to the `subagent` tool.
     subagents: Vec<SubagentDef>,
-    /// Whether this agent may delegate to subagents (disabled in children).
-    subagents_enabled: bool,
+    /// Shared persistent thread tree for this session.
+    threads: std::sync::Arc<threads::ThreadRuntime>,
+    /// This agent's node in the thread tree.
+    thread_id: String,
+    /// Nesting depth (0 for the root thread).
+    thread_depth: usize,
+    /// Name shown in the thread tree (e.g. `root`, `explore`).
+    thread_role: String,
+    /// Maximum allowed nesting depth for subagent threads.
+    max_thread_depth: usize,
+    /// Whether the SessionStart hooks and context ran for this agent.
+    session_started: bool,
     /// Extra providers for routed roles (`explore`, `compact`, `decision`).
     role_providers: HashMap<String, Arc<dyn Provider>>,
     /// The resolved configuration this agent was built with.
@@ -394,11 +415,29 @@ pub struct AgentSetup {
     pub instructions: String,
 }
 
+type ThreadState = (std::sync::Arc<threads::ThreadRuntime>, String, usize, String);
+
 impl Agent {
-    /// Builds an agent from its setup.
+    /// Builds an agent from its setup and starts its own root thread.
+    #[must_use]
+    pub fn new(setup: AgentSetup, config: &Config) -> Self {
+        let runtime = threads::ThreadRuntime::new(
+            setup.tool_ctx.root(),
+            &setup.log.id().to_string(),
+            "main session",
+        );
+        let root_id = runtime.root_id();
+        Self::with_thread(setup, config, Some((runtime, root_id, 0, "root".to_owned())))
+    }
+
+    /// Builds an agent attached to an existing thread tree.
     #[must_use]
     #[allow(clippy::too_many_lines)]
-    pub fn new(setup: AgentSetup, config: &Config) -> Self {
+    pub(crate) fn with_thread(
+        setup: AgentSetup,
+        config: &Config,
+        thread: Option<ThreadState>,
+    ) -> Self {
         let AgentSetup {
             provider,
             hooks,
@@ -412,6 +451,13 @@ impl Agent {
             profile,
             instructions,
         } = setup;
+        let (threads, thread_id, thread_depth, thread_role) = thread.unwrap_or_else(|| {
+            let runtime =
+                threads::ThreadRuntime::new(tool_ctx.root(), &log.id().to_string(), "main session");
+            let root_id = runtime.root_id();
+            (runtime, root_id, 0, "root".to_owned())
+        });
+        let max_thread_depth = config.agents.max_depth.clamp(1, 8);
 
         let mut schemas: Vec<ToolSchema> = tools
             .tools()
@@ -434,12 +480,55 @@ impl Agent {
                     },
                     "task": {
                         "type": "string",
-                        "description": "What the subagent should investigate and report.",
+                        "description": "What the subagent should do and report.",
+                    },
+                    "context": {
+                        "type": "string",
+                        "description": "Optional context or messages from other threads to hand off.",
+                    },
+                    "thread": {
+                        "type": "string",
+                        "description": "Optional existing thread id to resume for this task instead of spawning a new one.",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["read-only", "write", "full", "orchestrator"],
+                        "description": "Optional capability override; still capped by the session permission mode.",
                     },
                 },
                 "required": ["agent", "task"],
             }),
         });
+        schemas.push(ToolSchema {
+            name: "thread".to_owned(),
+            description: THREAD_TOOL_DESCRIPTION.to_owned(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "read", "send", "result"],
+                        "description": "What to do with the thread tree.",
+                    },
+                    "thread": {
+                        "type": "string",
+                        "description": "Target thread id, or `parent`, `siblings`, `children`, `broadcast` for send.",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Message content for `send`.",
+                    },
+                    "kind": {
+                        "type": "string",
+                        "description": "Optional message kind (e.g. request, result, update).",
+                    },
+                },
+                "required": ["action"],
+            }),
+        });
+        if thread_depth >= max_thread_depth {
+            schemas.retain(|schema| schema.name != "subagent");
+        }
 
         let role_providers = build_role_providers(config);
         let mut provider = provider;
@@ -450,7 +539,7 @@ impl Agent {
         let mut log = log;
         log.set_redact(config.security.redact_secrets);
 
-        let policy = match Policy::load(tool_ctx.root()) {
+        let policy = match Policy::load_with_settings(tool_ctx.root()) {
             Ok(policy) => policy,
             Err(err) => {
                 tracing::warn!(error = %err, "permission rules ignored");
@@ -505,7 +594,12 @@ impl Agent {
             log,
             policy,
             subagents,
-            subagents_enabled: true,
+            threads,
+            thread_id,
+            thread_depth,
+            thread_role,
+            max_thread_depth,
+            session_started: false,
             role_providers,
             config: config.clone(),
             lsp_enabled: config.lsp.enabled,
@@ -622,6 +716,7 @@ impl Agent {
 
     /// Runs one prompt and returns how it ended. Intermediate repair attempts pass
     /// `announce = false` so the UI only sees the final proof and finish event.
+    #[allow(clippy::too_many_lines)]
     async fn run_inner(
         &mut self,
         prompt: &str,
@@ -631,13 +726,72 @@ impl Agent {
         // Per prompt, not per session: the question the panel answers is what
         // *this* task did, not what the whole afternoon amounted to.
         self.proof = Proof::default();
+        let _ = self.threads.mark_running(&self.thread_id);
+
+        if !self.session_started {
+            self.session_started = true;
+            match self.run_hooks(hooks::Event::SessionStart, None, None, None, None, events).await {
+                Ok(context) if !context.trim().is_empty() => {
+                    self.history.push(Message::user(format!(
+                        "[SessionStart hook context]\n{}",
+                        context.trim()
+                    )));
+                }
+                Ok(_) => {}
+                Err(reason) => {
+                    let message = format!("SessionStart hook refused the session: {reason}");
+                    self.log.append(EventKind::Error { message: message.clone() });
+                    if announce {
+                        send(events, AgentEvent::Failed { message: message.clone() }).await;
+                    }
+                    return RunOutcome::Failed(message);
+                }
+            }
+        }
+
+        let prompt_context = match self
+            .run_hooks(hooks::Event::UserPromptSubmit, None, Some(prompt), None, None, events)
+            .await
+        {
+            Ok(context) => context,
+            Err(reason) => {
+                let message = format!("Prompt refused by UserPromptSubmit hook: {reason}");
+                self.log.append(EventKind::Error { message: message.clone() });
+                if announce {
+                    send(events, AgentEvent::Failed { message: message.clone() }).await;
+                }
+                return RunOutcome::Failed(message);
+            }
+        };
 
         self.log.append(EventKind::UserMessage { content: prompt.to_owned() });
         self.history.push(Message::user(prompt));
+        if !prompt_context.trim().is_empty() {
+            self.history.push(Message::user(format!(
+                "[UserPromptSubmit hook context]\n{}",
+                prompt_context.trim()
+            )));
+        }
 
         let mut repeats: HashMap<String, usize> = HashMap::new();
 
         for _turn in 0..MAX_TURNS {
+            // Messages from parent, siblings or child threads appear as soon as
+            // the agent reaches its next step. This is how subagents talk to each
+            // other while they work, not just when they finish.
+            if let Ok(messages) = self.threads.drain_unread(&self.thread_id)
+                && !messages.is_empty()
+            {
+                let mut text = String::from("[Thread messages delivered to your inbox]");
+                for message in messages {
+                    let _ = write!(
+                        text,
+                        "\n- from {} ({}) at {}: {}",
+                        message.from, message.kind, message.at_ms, message.content
+                    );
+                }
+                self.history.push(Message::user(text));
+            }
             if self.budget.is_exhausted(self.spent.usd) {
                 if announce {
                     self.finish(events, FinishReason::BudgetExhausted).await;
@@ -720,6 +874,85 @@ impl Agent {
     #[must_use]
     pub fn subagents(&self) -> &[SubagentDef] {
         &self.subagents
+    }
+
+    /// This agent's thread id in the session's thread tree.
+    #[must_use]
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    /// Nesting depth of this agent's thread (0 for the root).
+    #[must_use]
+    pub const fn thread_depth(&self) -> usize {
+        self.thread_depth
+    }
+
+    /// Shared thread runtime for this session.
+    #[must_use]
+    pub fn threads(&self) -> &std::sync::Arc<threads::ThreadRuntime> {
+        &self.threads
+    }
+
+    /// Name of this agent in the thread tree (e.g. `root` or `explore`).
+    #[must_use]
+    pub fn agent_name(&self) -> &str {
+        &self.thread_role
+    }
+
+    /// Renders the current thread tree for `/threads` and `truecode threads`.
+    #[must_use]
+    pub fn thread_tree(&self) -> String {
+        self.threads.tree()
+    }
+
+    /// Runs hooks for an event and returns their notice/context text.
+    ///
+    /// A refusing hook returns its reason as an error; a failing hook is
+    /// reported to the user but does not block the run.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_hooks(
+        &mut self,
+        event: hooks::Event,
+        tool: Option<&str>,
+        prompt: Option<&str>,
+        tool_input: Option<serde_json::Value>,
+        detail: Option<&str>,
+        events: &mpsc::Sender<AgentEvent>,
+    ) -> Result<String, String> {
+        let payload = hooks::HookPayload {
+            tool: tool.map(str::to_owned),
+            tool_input,
+            prompt: prompt.map(str::to_owned),
+            session_id: self.log.id().to_string(),
+            thread_id: Some(self.thread_id.clone()),
+            event_detail: detail.map(str::to_owned),
+        };
+        let runs = self.hooks.run_rich(event, self.tool_ctx.root(), &payload).await;
+        let mut context = String::new();
+        for run in runs {
+            if !run.output.trim().is_empty() {
+                if !context.is_empty() {
+                    context.push('\n');
+                }
+                context.push_str(run.output.trim());
+            }
+            match run.outcome {
+                hooks::Outcome::Passed => {}
+                hooks::Outcome::Failed(detail) => {
+                    // A failed hook is still evidence for the model: the old
+                    // behaviour appended its finding to the tool result, and
+                    // post-tool hooks are how people surface lint failures.
+                    if !context.is_empty() {
+                        context.push('\n');
+                    }
+                    context.push_str(&detail);
+                    send(events, AgentEvent::Notice { text: detail }).await;
+                }
+                hooks::Outcome::Refused(reason) => return Err(reason),
+            }
+        }
+        Ok(context)
     }
 
     /// Renders what is currently in the model's context, for `/context` and
@@ -1037,15 +1270,18 @@ impl Agent {
         Ok(answer)
     }
 
-    /// Runs one read-only subagent and returns its report.
+    /// Runs one subagent in a persistent thread and returns its report.
     #[allow(clippy::too_many_lines)]
     async fn run_subagent(
         &mut self,
         input: &serde_json::Value,
         events: &mpsc::Sender<AgentEvent>,
     ) -> Result<String, String> {
-        if !self.subagents_enabled {
-            return Err("Subagents cannot start further subagents.".to_owned());
+        if self.thread_depth >= self.max_thread_depth {
+            return Err(format!(
+                "Maximum subagent thread depth {} reached.",
+                self.max_thread_depth
+            ));
         }
         let name = input
             .get("agent")
@@ -1063,6 +1299,40 @@ impl Agent {
             let names: Vec<&str> = self.subagents.iter().map(|def| def.name.as_str()).collect();
             return Err(format!("Unknown subagent `{name}`. Available: {}", names.join(", ")));
         };
+        let context = input
+            .get("context")
+            .and_then(serde_json::Value::as_str)
+            .map_or("", str::trim)
+            .to_owned();
+        let resume = input
+            .get("thread")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+        let requested_mode = input
+            .get("mode")
+            .and_then(serde_json::Value::as_str)
+            .and_then(subagents::SubagentMode::parse);
+        let allow_write = self.config.agents.write_subagents
+            && matches!(self.mode, PermissionMode::Write | PermissionMode::Full);
+        let mode = match requested_mode.unwrap_or(def.mode) {
+            subagents::SubagentMode::ReadOnly => subagents::SubagentMode::ReadOnly,
+            subagents::SubagentMode::Orchestrator => subagents::SubagentMode::Orchestrator,
+            subagents::SubagentMode::Write => {
+                if allow_write {
+                    subagents::SubagentMode::Write
+                } else {
+                    subagents::SubagentMode::ReadOnly
+                }
+            }
+            subagents::SubagentMode::Full => match (allow_write, self.mode) {
+                (true, PermissionMode::Full) => subagents::SubagentMode::Full,
+                (true, _) => subagents::SubagentMode::Write,
+                (false, _) => subagents::SubagentMode::ReadOnly,
+            },
+        };
+
         let permission = self.policy.evaluate("subagent", &def.name);
         if permission.effect == RuleEffect::Deny {
             self.log.append(EventKind::ApprovalDecided {
@@ -1084,44 +1354,88 @@ impl Agent {
             }
         }
 
-        let provider = self
-            .role_providers
-            .get("explore")
-            .cloned()
-            .unwrap_or_else(|| Arc::clone(&self.provider));
-        let allowed: Vec<&str> = def.tools.iter().map(String::as_str).collect();
-        let tools = ToolSet::read_only().retain(&allowed);
+        let thread_id = if let Some(existing) = resume {
+            self.threads.resume(&existing, task)?;
+            existing
+        } else {
+            let first_line: String = task.lines().next().unwrap_or(task).chars().take(80).collect();
+            let title = format!("{}: {first_line}", def.name);
+            self.threads.spawn(
+                &self.thread_id,
+                &def.name,
+                &title,
+                task,
+                mode.label(),
+                &context,
+                self.max_thread_depth,
+            )?
+        };
+
+        let role = match mode {
+            subagents::SubagentMode::ReadOnly => "explore",
+            _ => "edit",
+        };
+        let provider =
+            self.role_providers.get(role).cloned().unwrap_or_else(|| Arc::clone(&self.provider));
+        let allowed: Vec<&str> = if requested_mode.is_some() {
+            mode.allowed_tools().to_vec()
+        } else {
+            def.tools
+                .iter()
+                .map(String::as_str)
+                .filter(|tool| mode.allowed_tools().iter().any(|allowed| allowed == tool))
+                .collect()
+        };
+        let child_permission = match mode {
+            subagents::SubagentMode::Write => PermissionMode::Write,
+            subagents::SubagentMode::Full => PermissionMode::Full,
+            _ => PermissionMode::ReadOnly,
+        };
+        let tools = match mode {
+            subagents::SubagentMode::Write => ToolSet::for_mode(PermissionMode::Write),
+            subagents::SubagentMode::Full => ToolSet::for_mode(PermissionMode::Full),
+            _ => ToolSet::read_only(),
+        };
+        let tools = tools.retain(&allowed);
         let mut child_config = self.config.clone();
         child_config.models = tc_config::ModelsConfig::default();
         child_config.system_prompt = None;
         child_config.context.repo_map = false;
         child_config.security.redact_secrets = self.redact_secrets;
+        child_config.agents.max_depth = self.max_thread_depth;
         if child_config.budget.session_limit_usd > 0.0 {
             child_config.budget.session_limit_usd =
                 (child_config.budget.session_limit_usd - self.spent.usd).max(0.0);
         }
         let instructions = format!(
-            "You are the `{}` subagent. {}\n\nWhen finished, return a concise report with exact file paths and line numbers. State what you could not find.",
-            def.name, def.instructions
+            "You are the `{}` subagent (thread `{}`, mode `{}`) inside a thread tree. {}\n\nYou can use the `thread` tool to list and read threads, send messages to `parent`, `siblings`, `children` or any thread id, and read stored results. Messages sent to you appear automatically in your context at your next step. When finished, return a concise report with exact file paths and line numbers. State what you could not find. Your final report is stored as this thread's result and delivered to the parent.",
+            def.name,
+            thread_id,
+            mode.label(),
+            def.instructions
         );
-        let mut child = Agent::new(
+        let mut child = Agent::with_thread(
             AgentSetup {
                 provider,
-                hooks: hooks::HookSet::default(),
+                hooks: self.hooks.clone(),
                 tools,
                 tool_ctx: ToolContext::new(self.tool_ctx.root()).with_max_output_bytes(24_000),
                 ledger: tc_tools::Ledger::default(),
                 log: SessionLog::disabled(tc_core::SessionId::new()),
-                approver: Arc::new(DenyAll),
-                mode: PermissionMode::ReadOnly,
+                approver: Arc::clone(&self.approver),
+                mode: child_permission,
                 teaching: false,
                 profile: Profile::default(),
                 instructions,
             },
             &child_config,
+            Some((
+                Arc::clone(&self.threads),
+                thread_id.clone(),
+                self.thread_depth + 1,
+                def.name.clone(),
+            )),
         );
-        child.subagents_enabled = false;
-        child.schemas.retain(|schema| schema.name != "subagent");
 
         let (child_tx, mut child_rx) = mpsc::channel::<AgentEvent>(256);
         let drain = tokio::spawn(async move {
@@ -1135,12 +1449,24 @@ impl Agent {
             }
             (usage, cost)
         });
-        let prompt = format!("Task: {task}");
+        let prompt = if context.is_empty() {
+            format!("Task: {task}")
+        } else {
+            format!("Context from parent or sibling thread:\n{context}\n\nTask: {task}")
+        };
         // Boxed: the subagent path calls back into `run`, so the future needs
         // indirection to have a finite size.
         Box::pin(child.run(&prompt, &child_tx)).await;
+        self.proof.merge(&child.proof);
         drop(child_tx);
-        let (usage, cost) = drain.await.map_err(|err| format!("Subagent task failed: {err}"))?;
+        let (usage, cost) = match drain.await {
+            Ok(values) => values,
+            Err(err) => {
+                let message = format!("Subagent task failed: {err}");
+                let _ = self.threads.fail(&thread_id, &message);
+                return Err(message);
+            }
+        };
         self.spent = self.spent.add(cost);
         self.log.append(EventKind::TurnCompleted { stop_reason: StopReason::EndTurn, usage, cost });
         send(events, AgentEvent::TurnCompleted { usage, cost }).await;
@@ -1154,9 +1480,139 @@ impl Agent {
             .find(|text| !text.trim().is_empty())
             .unwrap_or_default();
         if answer.trim().is_empty() {
-            return Err(format!("Subagent `{}` returned no answer.", def.name));
+            let err = format!("Subagent `{}` returned no answer.", def.name);
+            let _ = self.threads.fail(&thread_id, &err);
+            return Err(err);
         }
-        Ok(format!("[subagent {}]\n{}\n\n(cost {})", def.name, answer.trim(), cost.display()))
+        let tokens = u64::from(usage.total_input()) + u64::from(usage.output_tokens);
+        let _ = self.threads.complete(&thread_id, answer.trim(), cost.usd, tokens);
+        let result_message =
+            format!("Result from thread {thread_id} (`{}`):\n{}", def.name, answer.trim());
+        if let Err(err) = self.threads.send(&thread_id, "parent", "result", &result_message) {
+            tracing::warn!(error = %err, "could not deliver subagent result to parent thread");
+        }
+        let target = format!("thread {thread_id}");
+        match self
+            .run_hooks(
+                hooks::Event::SubagentStop,
+                Some(&def.name),
+                None,
+                None,
+                Some(&target),
+                events,
+            )
+            .await
+        {
+            Ok(context) if !context.trim().is_empty() => {
+                send(events, AgentEvent::Notice { text: context }).await;
+            }
+            Ok(_) => {}
+            Err(detail) => send(events, AgentEvent::Notice { text: detail }).await,
+        }
+        Ok(format!(
+            "[subagent {}]\n{}\n\n(thread {}, mode {}, cost {})",
+            def.name,
+            answer.trim(),
+            thread_id,
+            mode.label(),
+            cost.display()
+        ))
+    }
+
+    /// Handles the `thread` tool: inspect threads, read results and exchange
+    /// messages with parent, siblings, children or the whole tree.
+    fn run_thread_tool(&mut self, input: &serde_json::Value) -> Result<String, String> {
+        let action = input.get("action").and_then(serde_json::Value::as_str).map_or("", str::trim);
+        let target = || {
+            input
+                .get("thread")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+        };
+        match action {
+            "list" => Ok(self.threads.tree()),
+            "read" => {
+                let id = target().unwrap_or(self.thread_id.as_str()).to_owned();
+                let Some(node) = self.threads.node(&id) else {
+                    return Err(format!("Unknown thread `{id}`."));
+                };
+                let mut out = String::new();
+                let _ = writeln!(
+                    out,
+                    "thread {} [{}] agent={} mode={} depth={} parent={}",
+                    node.id,
+                    node.status.label(),
+                    node.agent,
+                    node.mode,
+                    node.depth,
+                    node.parent.as_deref().unwrap_or("none")
+                );
+                let _ = writeln!(out, "title: {}", node.title);
+                let _ = writeln!(out, "task: {}", node.task);
+                if !node.context.trim().is_empty() {
+                    let _ = writeln!(out, "context: {}", node.context);
+                }
+                let _ = writeln!(out, "cost: ${:.4} tokens: {}", node.cost_usd, node.tokens);
+                if let Some(result) = &node.result {
+                    let _ = writeln!(out, "result:\n{result}");
+                }
+                if let Some(error) = &node.error {
+                    let _ = writeln!(out, "error:\n{error}");
+                }
+                if let Ok(unread) = self.threads.inbox(&id, false)
+                    && !unread.is_empty()
+                {
+                    let _ = writeln!(out, "unread messages ({}):", unread.len());
+                    for message in unread {
+                        let _ = writeln!(
+                            out,
+                            "- from {} ({}) at {}: {}",
+                            message.from, message.kind, message.at_ms, message.content
+                        );
+                    }
+                }
+                Ok(out.trim_end().to_owned())
+            }
+            "result" => {
+                let id = target().unwrap_or(self.thread_id.as_str()).to_owned();
+                let Some(node) = self.threads.node(&id) else {
+                    return Err(format!("Unknown thread `{id}`."));
+                };
+                if let Some(result) = node.result {
+                    return Ok(format!("thread {id} result:\n{result}"));
+                }
+                if let Some(error) = node.error {
+                    return Err(format!("thread {id} failed: {error}"));
+                }
+                Ok(format!("thread {id} is {} and has no result yet.", node.status.label()))
+            }
+            "send" => {
+                let to = target().ok_or_else(|| {
+                    "The `thread` send action needs a `thread` target (id, parent, siblings, children or broadcast).".to_owned()
+                })?;
+                let message = input
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|message| !message.is_empty())
+                    .ok_or_else(|| {
+                        "The `thread` send action needs a non-empty `message`.".to_owned()
+                    })?;
+                let kind = input
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|kind| !kind.is_empty())
+                    .unwrap_or("message");
+                let delivered = self.threads.send(&self.thread_id, to, kind, message)?;
+                let ids: Vec<String> = delivered.into_iter().map(|message| message.to).collect();
+                Ok(format!("Sent to {} thread(s): {}", ids.len(), ids.join(", ")))
+            }
+            other => Err(format!(
+                "Unknown thread action `{other}`. Use `list`, `read`, `send` or `result`."
+            )),
+        }
     }
 
     /// Asks one question about the change, if teaching is on and anything changed.
@@ -1254,11 +1710,30 @@ impl Agent {
     async fn finish(&mut self, events: &mpsc::Sender<AgentEvent>, reason: FinishReason) {
         // Before the proof panel, so a stop hook that runs the tests can still
         // be the evidence the panel reports rather than a footnote after it.
-        for outcome in self.hooks.run(hooks::Event::Stop, "", self.tool_ctx.root()).await {
-            if let hooks::Outcome::Failed(detail) | hooks::Outcome::Refused(detail) = outcome {
-                send(events, AgentEvent::Notice { text: detail }).await;
+        match self.run_hooks(hooks::Event::Stop, None, None, None, None, events).await {
+            Ok(context) if !context.trim().is_empty() => {
+                send(events, AgentEvent::Notice { text: context }).await;
             }
+            Ok(_) => {}
+            Err(detail) => send(events, AgentEvent::Notice { text: detail }).await,
         }
+        match self.run_hooks(hooks::Event::SessionEnd, None, None, None, None, events).await {
+            Ok(context) if !context.trim().is_empty() => {
+                send(events, AgentEvent::Notice { text: context }).await;
+            }
+            Ok(_) => {}
+            Err(detail) => send(events, AgentEvent::Notice { text: detail }).await,
+        }
+
+        let summary = self
+            .history
+            .iter()
+            .rev()
+            .filter(|message| message.role == Role::Assistant)
+            .map(Message::text_content)
+            .find(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| reason.message());
+        let _ = self.threads.complete(&self.thread_id, summary.trim(), self.spent.usd, 0);
 
         if !self.proof.is_empty() {
             send(events, AgentEvent::Proven { proof: self.proof.clone() }).await;
@@ -1311,6 +1786,7 @@ impl Agent {
     /// something.
     ///
     /// Returns the effect to proceed with, or the refusal to report.
+    #[allow(clippy::too_many_lines)]
     async fn authorise(
         &mut self,
         call: &tc_core::ToolCall,
@@ -1318,20 +1794,20 @@ impl Agent {
     ) -> Gate {
         // Before the preview: a hook that refuses should cost nothing, and a
         // preview can touch the filesystem.
-        for outcome in self.hooks.run(hooks::Event::PreTool, &call.name, self.tool_ctx.root()).await
+        let hook_context = match self
+            .run_hooks(
+                hooks::Event::PreTool,
+                Some(&call.name),
+                None,
+                Some(call.input.clone()),
+                None,
+                events,
+            )
+            .await
         {
-            match outcome {
-                hooks::Outcome::Refused(reason) => {
-                    return Gate::Failed(format!("refused before it ran: {reason}"));
-                }
-                // A broken hook is reported to the user but does not block: the
-                // agent must stay usable when someone's lint command is missing.
-                hooks::Outcome::Failed(detail) => {
-                    send(events, AgentEvent::Notice { text: detail }).await;
-                }
-                hooks::Outcome::Passed => {}
-            }
-        }
+            Ok(context) => context,
+            Err(reason) => return Gate::Failed(format!("refused before it ran: {reason}")),
+        };
 
         let effect = match self.tools.preview(&call.name, call.input.clone(), &self.tool_ctx).await
         {
@@ -1341,6 +1817,31 @@ impl Agent {
             // so the model can correct itself, and never reach the real call.
             Err(err) => return Gate::Failed(err.to_string()),
         };
+
+        // Capability cannot escalate inside a session: read-only blocks edits,
+        // commands and fetches; write blocks commands and deploys. This is the
+        // second lock behind tool-set selection, so git/deploy/blood cannot run
+        // an execute action merely because their tool is present.
+        match self.mode {
+            PermissionMode::ReadOnly
+                if matches!(
+                    effect,
+                    Effect::Write(_) | Effect::Execute { .. } | Effect::Fetch { .. }
+                ) =>
+            {
+                return Gate::Failed(format!(
+                    "Denied: `{}` needs write or full mode, but this session is read-only.",
+                    call.name
+                ));
+            }
+            PermissionMode::Write if matches!(effect, Effect::Execute { .. }) => {
+                return Gate::Failed(format!(
+                    "Denied: `{}` executes a command, which requires full mode. Switch to full mode to run it.",
+                    call.name
+                ));
+            }
+            _ => {}
+        }
 
         let violations = match &effect {
             Effect::Write(diff) => self.ledger.check_diff(diff),
@@ -1381,25 +1882,25 @@ impl Agent {
                 ));
             }
             RuleEffect::Allow if violations.is_empty() => {
-                return Gate::Run { effect, violations };
+                return Gate::Run { effect, violations, hook_context };
             }
             RuleEffect::Allow | RuleEffect::Ask => {}
         }
 
         if !effect.needs_approval() {
-            return Gate::Run { effect, violations };
+            return Gate::Run { effect, violations, hook_context };
         }
         // A write that changes nothing is not worth a prompt. Prompts people
         // learn to dismiss are prompts that have stopped protecting them.
         if let Effect::Write(diff) = &effect
             && diff.is_empty()
         {
-            return Gate::Run { effect, violations };
+            return Gate::Run { effect, violations, hook_context };
         }
         // A blanket "always allow this tool" does not extend to a change that
         // breaks a stated rule. That is precisely the case worth interrupting for.
         if self.approved_tools.contains(&call.name) && violations.is_empty() {
-            return Gate::Run { effect, violations };
+            return Gate::Run { effect, violations, hook_context };
         }
 
         let request = ApprovalRequest { tool: call.name.clone(), effect, violations };
@@ -1415,11 +1916,11 @@ impl Agent {
 
         match decision {
             Decision::Approve => {
-                Gate::Run { effect: request.effect, violations: request.violations }
+                Gate::Run { effect: request.effect, violations: request.violations, hook_context }
             }
             Decision::ApproveToolForSession => {
                 self.approved_tools.insert(call.name.clone());
-                Gate::Run { effect: request.effect, violations: request.violations }
+                Gate::Run { effect: request.effect, violations: request.violations, hook_context }
             }
             Decision::Deny | Decision::Abort => {
                 send(events, AgentEvent::ToolDeclined { tool: call.name.clone(), summary }).await;
@@ -1478,6 +1979,24 @@ impl Agent {
         // Nothing worth summarising: one exchange is already minimal.
         if self.history.len() <= 2 {
             return Ok("Nothing to compact yet — the conversation is already short.".to_owned());
+        }
+
+        match self
+            .run_hooks(
+                hooks::Event::PreCompact,
+                None,
+                None,
+                None,
+                Some("compacting conversation"),
+                events,
+            )
+            .await
+        {
+            Ok(context) if !context.trim().is_empty() => {
+                send(events, AgentEvent::Notice { text: context }).await;
+            }
+            Ok(_) => {}
+            Err(reason) => return Err(format!("Compaction refused by PreCompact hook: {reason}")),
         }
 
         let mut transcript = String::new();
@@ -1634,6 +2153,37 @@ impl Agent {
                 input: call.input.clone(),
             });
 
+            // Threads are handled by the loop itself: they coordinate the same
+            // runtime that tracks subagent threads.
+            if call.name == "thread" {
+                send(
+                    events,
+                    AgentEvent::ToolStarted {
+                        tool: call.name.clone(),
+                        summary: summarise(&call.input),
+                    },
+                )
+                .await;
+                let started = std::time::Instant::now();
+                let (mut output, is_error) = match self.run_thread_tool(&call.input) {
+                    Ok(output) => (output, false),
+                    Err(err) => (err, true),
+                };
+                if self.redact_secrets {
+                    output = tc_config::redact::redact_with_marker(&output);
+                }
+                self.log.append(EventKind::ToolCompleted {
+                    call_id: call.id.clone(),
+                    is_error,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    output_bytes: output.len(),
+                    exit_code: None,
+                });
+                send(events, AgentEvent::ToolFinished { tool: call.name.clone(), is_error }).await;
+                results.push(ToolResult { call_id: call.id.clone(), output, is_error });
+                continue;
+            }
+
             // Subagents are handled by the loop itself: they need the provider,
             // the budget and the policy, none of which belong to a tool.
             if call.name == "subagent" {
@@ -1666,13 +2216,15 @@ impl Agent {
             }
 
             let mut changed_path: Option<String> = None;
+            let pre_context;
             // Nothing touches the disk before this returns.
             let broken = match self.authorise(call, events).await {
-                Gate::Run { effect, violations } => {
+                Gate::Run { effect, violations, hook_context } => {
                     if let Effect::Write(diff) = &effect {
                         changed_path = Some(diff.path.clone());
                     }
                     self.checkpoint(call, &effect, events).await;
+                    pre_context = hook_context;
                     violations
                 }
                 Gate::Aborted => return ToolsOutcome::Aborted,
@@ -1713,22 +2265,34 @@ impl Agent {
             };
 
             if !is_error {
-                for hook in
-                    self.hooks.run(hooks::Event::PostTool, &call.name, self.tool_ctx.root()).await
+                if !pre_context.trim().is_empty() {
+                    let _ = write!(output, "\n\nHook context:\n{}", pre_context.trim());
+                }
+                // A post-tool hook cannot refuse anything — the tool has
+                // already run. Its findings go to the model, which is the
+                // only party that can act on them.
+                match self
+                    .run_hooks(
+                        hooks::Event::PostTool,
+                        Some(&call.name),
+                        None,
+                        Some(call.input.clone()),
+                        None,
+                        events,
+                    )
+                    .await
                 {
-                    // A post-tool hook cannot refuse anything — the tool has
-                    // already run. Its findings go to the model, which is the
-                    // only party that can act on them.
-                    if let hooks::Outcome::Failed(detail) | hooks::Outcome::Refused(detail) = hook {
-                        let _ = write!(
-                            output,
-                            "
-
-{detail}"
-                        );
+                    Ok(context) if !context.trim().is_empty() => {
+                        let _ = write!(output, "\n\nHook context:\n{}", context.trim());
+                    }
+                    Ok(_) => {}
+                    Err(detail) => {
+                        let _ = write!(output, "\n\n{detail}");
                         send(events, AgentEvent::Notice { text: detail }).await;
                     }
                 }
+            } else if !pre_context.trim().is_empty() {
+                let _ = write!(output, "\n\nHook context:\n{}", pre_context.trim());
             }
 
             // The model is told when a change it made broke a stated rule, even
@@ -1895,6 +2459,8 @@ enum Gate {
         effect: Effect,
         /// Rules this change breaks, if the user allowed it anyway.
         violations: Vec<Violation>,
+        /// Extra context from PreToolUse hooks, appended to the tool result.
+        hook_context: String,
     },
     /// The user said no; the run continues.
     Declined,

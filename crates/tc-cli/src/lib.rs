@@ -52,7 +52,14 @@ const EXAMPLES: &str = "Examples:
   truecode about                           about true-code, the developer and licenses (--json)
   truecode init                            write a starter rule file for this project
   truecode mcp                             check the MCP servers and list their tools
+  truecode mcp install filesystem          install an MCP preset into settings.json
   truecode hooks                           show the shell hooks this project runs
+  truecode hooks add fmt --event PostToolUse --command 'cargo fmt' --matcher write_file
+  truecode threads                         show persistent subagent thread trees
+  truecode labs                            experimental features (off by default)
+  truecode labs enable blood               opt in to a Labs feature
+  truecode settings                        show layered settings.json and resolved config
+  truecode deploy                          detect deployment providers (dry run)
 
   truecode setup                           guided first-time setup: provider, key, checks
   truecode help                            every command, slash command and key at a glance
@@ -250,12 +257,47 @@ enum Command {
     Themes,
     /// Write a starter .truecode/constraints.toml for this project.
     Init,
-    /// Show the shell hooks configured for this project.
-    Hooks,
-    /// Start the configured MCP servers, list what they offer, and stop them.
-    ///
-    /// The way to find out whether a server works without starting a session.
-    Mcp,
+    /// Show, test, add or remove shell hooks (TOML, settings.json and plugins).
+    Hooks {
+        /// list (default), test, add, install or remove.
+        action: Option<String>,
+        /// Hook name for add/install/remove.
+        name: Option<String>,
+        /// Event name, e.g. PreToolUse, PostToolUse or SessionStart.
+        #[arg(long)]
+        event: Option<String>,
+        /// Shell command to run for add/install.
+        #[arg(long = "command", value_name = "SHELL")]
+        shell_command: Option<String>,
+        /// Optional regex matched against the tool name.
+        #[arg(long)]
+        matcher: Option<String>,
+        /// Timeout in seconds.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Write to the per-device settings.json instead of the project.
+        #[arg(long)]
+        global: bool,
+    },
+    /// Check the configured MCP servers, list their tools, or manage servers.
+    Mcp {
+        /// check (default), list, presets, install, add, remove, enable or disable.
+        action: Option<String>,
+        /// Preset id or server name depending on the action.
+        name: Option<String>,
+        /// Executable for `add`.
+        #[arg(long)]
+        command: Option<String>,
+        /// Argument for `add`; repeat for each argument.
+        #[arg(long = "arg", allow_hyphen_values = true)]
+        args: Vec<String>,
+        /// Override the installed name for `install`.
+        #[arg(long = "as")]
+        rename: Option<String>,
+        /// Write to the per-device settings.json instead of the project.
+        #[arg(long)]
+        global: bool,
+    },
     /// Guided first-time setup: pick a provider, store a key and run the checks.
     Setup,
     /// Show the reference: commands, extensions, slash commands and keys.
@@ -263,13 +305,67 @@ enum Command {
         /// A command or topic, e.g. `setup`, `mcp`, `security`.
         topic: Option<String>,
     },
-    /// List the skills in this project, or show one skill's instructions.
+    /// List skills, show one, or install/remove/scaffold a skill.
     Skills {
         /// Show the full instructions of this skill.
         show: Option<String>,
+        /// Install a skill from a directory, .md file or git URL.
+        #[arg(long)]
+        install: Option<String>,
+        /// Remove an installed skill by name.
+        #[arg(long)]
+        remove: Option<String>,
+        /// Scaffold a new skill by name.
+        #[arg(long)]
+        init: Option<String>,
+        /// Override the installed skill name (with --install).
+        #[arg(long)]
+        name: Option<String>,
+        /// Install/remove/init in the per-device skills folder.
+        #[arg(long)]
+        global: bool,
     },
-    /// List the project extensions: skills, commands, hooks and MCP servers.
-    Plugins,
+    /// List, install, remove, scaffold, enable or disable plugins.
+    Plugins {
+        /// Overview (default), list, install, remove, scaffold, enable or disable.
+        action: Option<String>,
+        /// Local folder or git URL for install.
+        source: Option<String>,
+        /// Plugin name for install/remove/scaffold/enable/disable.
+        #[arg(long)]
+        name: Option<String>,
+        /// Use the per-device plugins folder.
+        #[arg(long)]
+        global: bool,
+    },
+    /// Experimental Labs features: list, enable or disable (off by default).
+    Labs {
+        /// list (default), enable or disable.
+        action: Option<String>,
+        /// Feature id, e.g. `blood`.
+        id: Option<String>,
+        /// Read or write the per-device settings.json instead of the project.
+        #[arg(long)]
+        global: bool,
+    },
+    /// Show persistent subagent threads for this project.
+    Threads {
+        /// Session/root thread id; defaults to the newest registry.
+        session: Option<String>,
+        /// Print the raw registry JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show resolved settings layers and what they configure.
+    Settings,
+    /// Inspect the project's deployment providers and plan a deploy (dry run).
+    Deploy {
+        /// Provider id to select, e.g. vercel, netlify, fly, cloudflare, docker.
+        provider: Option<String>,
+        /// Render the shell command without deploying.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Show recorded errors, or clear the log with --clear.
     ///
     /// true-code appends provider, agent and CLI failures to a log file so they
@@ -400,9 +496,28 @@ fn run_inner() -> anyhow::Result<()> {
         Some(Command::About { json }) => print_about(json)?,
         Some(Command::Themes) => print_themes(&config, &cwd),
         Some(Command::Init) => init_project(&cwd)?,
-        Some(Command::Hooks) => print_hooks(&cwd)?,
-        Some(Command::Mcp) => {
-            if !print_mcp(&cwd)? {
+        Some(Command::Hooks { action, name, event, shell_command, matcher, timeout, global }) => {
+            hooks_command(
+                &cwd,
+                action.as_deref(),
+                name.as_deref(),
+                event.as_deref(),
+                shell_command.as_deref(),
+                matcher.as_deref(),
+                timeout,
+                global,
+            )?;
+        }
+        Some(Command::Mcp { action, name, command, args, rename, global }) => {
+            if !mcp_command(
+                &cwd,
+                action.as_deref(),
+                name.as_deref(),
+                command.as_deref(),
+                &args,
+                rename.as_deref(),
+                global,
+            )? {
                 std::process::exit(1);
             }
         }
@@ -412,8 +527,30 @@ fn run_inner() -> anyhow::Result<()> {
             }
         }
         Some(Command::Help { topic }) => print_help(topic.as_deref(), &cwd)?,
-        Some(Command::Skills { show }) => print_skills(&cwd, show.as_deref())?,
-        Some(Command::Plugins) => print_plugins(&cwd)?,
+        Some(Command::Skills { show, install, remove, init, name, global }) => {
+            skills_command(
+                &cwd,
+                show.as_deref(),
+                install.as_deref(),
+                remove.as_deref(),
+                init.as_deref(),
+                name.as_deref(),
+                global,
+            )?;
+        }
+        Some(Command::Plugins { action, source, name, global }) => {
+            plugins_command(&cwd, action.as_deref(), source.as_deref(), name.as_deref(), global)?;
+        }
+        Some(Command::Labs { action, id, global }) => {
+            labs_command(&cwd, action.as_deref(), id.as_deref(), global)?;
+        }
+        Some(Command::Threads { session, json }) => {
+            threads_command(&cwd, session.as_deref(), json)?;
+        }
+        Some(Command::Settings) => print_settings(&cwd),
+        Some(Command::Deploy { provider, dry_run }) => {
+            deploy_command(&cwd, provider.as_deref(), dry_run)?;
+        }
         Some(Command::Logs { clear, limit, json }) => print_errors(clear, limit, json),
         Some(Command::Verify) => {
             if !verify(&cwd)? {
@@ -515,6 +652,13 @@ fn start_session(
         first_run_setup(&mut config, cwd);
     }
 
+    if config.labs.warn && !config.labs.enabled.is_empty() {
+        eprintln!(
+            "Labs enabled: {}. Labs features are experimental, may be unstable or unsafe, and \
+             are not suitable for production-critical work. See docs/LABS.md.",
+            config.labs.enabled.join(", ")
+        );
+    }
     let info = config.model_info()?;
     let api_key = config.api_key()?;
 
@@ -524,10 +668,11 @@ fn start_session(
     let mut tools = ToolSet::for_mode(mode);
     // Skills are only offered when the project has some: an empty index would
     // cost context on every request and teach the model nothing.
-    let skills = tc_tools::SkillTool::load(cwd);
+    let skills = tc_tools::SkillTool::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd));
     if !skills.is_empty() {
         tools.extend(vec![Box::new(skills)]);
     }
+    extend_labs_tools(&mut tools, &config, mode);
     let instructions = tc_config::instructions::load(cwd);
 
     // A malformed permission file must stop the session instead of silently
@@ -571,7 +716,7 @@ fn start_session(
     // Loaded before anything runs: a rule the user wrote down but that does not
     // compile must stop the session, not be silently skipped.
     let ledger = Ledger::load(cwd)?;
-    let mcp_config = tc_mcp::McpConfig::load(cwd)?;
+    let mcp_config = load_mcp_config(cwd)?;
     // Loaded before the runtime starts: a command file that cannot be read is a
     // setup problem, and should say so rather than going missing from /help.
     let commands = tc_agent::commands::load(cwd)?;
@@ -660,10 +805,11 @@ fn simple_agent(
     let provider: Arc<dyn tc_providers::Provider> =
         Arc::from(tc_providers::provider_for(info, api_key));
     let mut tools = ToolSet::for_mode(mode);
-    let skills = tc_tools::SkillTool::load(cwd);
+    let skills = tc_tools::SkillTool::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd));
     if !skills.is_empty() {
         tools.extend(vec![Box::new(skills)]);
     }
+    extend_labs_tools(&mut tools, config, mode);
     let ledger = Ledger::load(cwd)?;
     let log = SessionLog::create_with(cwd, SessionId::new(), config.security.redact_secrets);
     let approver: Arc<dyn Approver> =
@@ -694,13 +840,13 @@ fn permissions_command(
     action: Option<&str>,
     resource: Option<&str>,
 ) -> anyhow::Result<()> {
-    let policy = tc_tools::Policy::load(cwd).map_err(anyhow::Error::msg)?;
+    let policy = tc_tools::Policy::load_with_settings(cwd).map_err(anyhow::Error::msg)?;
     match (action, resource) {
         (None, None) => println!("{}", policy.describe()),
         (Some(action), Some(resource)) => {
             let parsed = tc_tools::PermissionAction::parse(action).ok_or_else(|| {
                 anyhow::anyhow!(
-                    "unknown action `{action}` — use read, edit, shell, fetch or subagent"
+                    "unknown action `{action}` — use read, edit, shell, fetch, subagent, git or deploy"
                 )
             })?;
             let decision = policy.evaluate(parsed.label(), resource);
@@ -1229,9 +1375,50 @@ fn doctor(config: &Config, cwd: &Path) -> bool {
 
     check(
         "permissions",
-        tc_tools::Policy::load(cwd).map(|policy| match policy.rules.len() {
-            0 => "none set (.truecode/permissions.toml)".to_owned(),
-            n => format!("{n} rule(s) in .truecode/permissions.toml"),
+        tc_tools::Policy::load_with_settings(cwd).map(|policy| match policy.rules.len() {
+            0 => "none set (.truecode/permissions.toml or settings.json)".to_owned(),
+            n => format!("{n} rule(s) in .truecode/permissions.toml and settings.json"),
+        }),
+    );
+    check(
+        "settings",
+        tc_config::settings::Settings::load(cwd)
+            .map(|loaded| {
+                let hooks = loaded.settings.hook_entries().len();
+                let mcp = loaded.settings.mcp_servers.len();
+                let plugins = loaded.settings.plugins.enabled.len()
+                    + loaded.settings.plugins.enabled_plugins.len();
+                format!(
+                    "{} layer(s), {hooks} hook(s), {mcp} MCP server(s), {plugins} plugin switch(es)",
+                    loaded.sources.len()
+                )
+            })
+            .map_err(|err| err.to_string()),
+    );
+    check(
+        "plugins",
+        Ok({
+            let catalog = tc_agent::plugins::discover(cwd);
+            let enabled = catalog.plugins.iter().filter(|plugin| plugin.enabled).count();
+            format!("{enabled} of {} plugin(s) enabled", catalog.plugins.len())
+        }),
+    );
+    check(
+        "threads",
+        Ok({
+            let dir = cwd.join(tc_config::PROJECT_DIR).join("threads");
+            let count = std::fs::read_dir(&dir).map_or(0, |entries| {
+                entries.flatten().filter(|entry| entry.path().is_file()).count()
+            });
+            format!("{count} thread tree(s) recorded — `truecode threads`")
+        }),
+    );
+    check(
+        "labs",
+        Ok(if config.labs.enabled.is_empty() {
+            "none enabled (experimental features are opt-in)".to_owned()
+        } else {
+            format!("enabled: {}", config.labs.enabled.join(", "))
         }),
     );
     check(
@@ -1253,10 +1440,13 @@ fn doctor(config: &Config, cwd: &Path) -> bool {
     );
     check(
         "project skills",
-        Ok(match tc_tools::skills::load(cwd).len() {
-            0 => "none in .truecode/skills".to_owned(),
-            n => format!("{n} in .truecode/skills"),
-        }),
+        Ok(
+            match tc_tools::skills::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd)).len()
+            {
+                0 => "none in .truecode/skills, .claude/skills or plugins".to_owned(),
+                n => format!("{n} discovered"),
+            },
+        ),
     );
 
     // Written to on every session; a read-only checkout degrades to no log, which
@@ -1515,8 +1705,531 @@ fn print_config(config: &Config, cwd: &Path) {
     } else {
         println!("project notes      {}", instructions.sources.join(", "));
     }
-    let skills = tc_tools::skills::load(cwd);
-    println!("project skills     {} in .truecode/skills", skills.len());
+    let skills = tc_tools::skills::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd));
+    println!("project skills     {} discovered", skills.len());
+    println!(
+        "agents             max_depth={} write_subagents={}",
+        config.agents.max_depth, config.agents.write_subagents
+    );
+    println!(
+        "labs               {}",
+        if config.labs.enabled.is_empty() {
+            "none enabled (experimental features are opt-in)".to_owned()
+        } else {
+            format!("enabled: {}", config.labs.enabled.join(", "))
+        }
+    );
+    println!(
+        "settings           {} ({} layer(s))",
+        tc_config::settings::project_settings_path(cwd).display(),
+        tc_config::settings::Settings::load(cwd).map_or(0, |loaded| loaded.sources.len())
+    );
+}
+
+/// Adds tools for enabled Labs features. Blood needs full mode and explicit
+/// opt-in; it never appears in read-only or write sessions.
+fn extend_labs_tools(tools: &mut ToolSet, config: &Config, mode: PermissionMode) {
+    if config.labs_enabled("blood") && mode == PermissionMode::Full {
+        tools.extend(vec![Box::new(tc_tools::BloodTool)]);
+    }
+}
+
+/// Loads MCP configuration and merges servers contributed by plugins.
+fn load_mcp_config(cwd: &Path) -> anyhow::Result<tc_mcp::McpConfig> {
+    let mut config = tc_mcp::McpConfig::load(cwd)?;
+    for (name, server) in tc_agent::plugins::collect_mcp_servers(cwd) {
+        config.servers.entry(name).or_insert_with(|| tc_mcp::ServerConfig::from_settings(&server));
+    }
+    Ok(config)
+}
+
+/// Returns the project or per-device settings.json path.
+fn settings_path(cwd: &Path, global: bool) -> anyhow::Result<PathBuf> {
+    if global {
+        tc_config::settings::user_settings_path()
+            .ok_or_else(|| anyhow::anyhow!("cannot determine the global settings directory"))
+    } else {
+        Ok(tc_config::settings::project_settings_path(cwd))
+    }
+}
+
+/// Manages shell hooks in settings.json (list, test, add, install, remove).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn hooks_command(
+    cwd: &Path,
+    action: Option<&str>,
+    name: Option<&str>,
+    event: Option<&str>,
+    command: Option<&str>,
+    matcher: Option<&str>,
+    timeout: Option<u64>,
+    global: bool,
+) -> anyhow::Result<()> {
+    match action.unwrap_or("list") {
+        "list" => print_hooks(cwd),
+        "test" => {
+            let hooks = tc_agent::HookSet::load(cwd)?;
+            let event_name = event.unwrap_or("PreToolUse");
+            let Some(parsed) = tc_agent::hooks::Event::parse(event_name) else {
+                anyhow::bail!(
+                    "unknown hook event `{event_name}` — use PreToolUse, PostToolUse, Stop, UserPromptSubmit, SessionStart, SessionEnd, Notification, SubagentStop or PreCompact"
+                );
+            };
+            let payload = tc_agent::hooks::HookPayload {
+                tool: Some(matcher.unwrap_or("write_file").to_owned()),
+                tool_input: Some(serde_json::json!({"path": "src/main.rs"})),
+                prompt: Some("hook test".to_owned()),
+                session_id: "hook-test".to_owned(),
+                thread_id: Some("root".to_owned()),
+                event_detail: None,
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let runs = runtime.block_on(hooks.run_rich(parsed, cwd, &payload));
+            if runs.is_empty() {
+                println!("No hooks matched {event_name}.");
+                return Ok(());
+            }
+            for run in runs {
+                let state = match &run.outcome {
+                    tc_agent::hooks::Outcome::Passed => "passed".to_owned(),
+                    tc_agent::hooks::Outcome::Refused(reason) => {
+                        format!("refused: {reason}")
+                    }
+                    tc_agent::hooks::Outcome::Failed(detail) => format!("failed: {detail}"),
+                };
+                println!("  {state}");
+                if !run.output.trim().is_empty() {
+                    println!("    {}", run.output.trim());
+                }
+            }
+            Ok(())
+        }
+        "add" | "install" => {
+            let name = name
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("hooks add needs a name: truecode hooks add <name> --event PreToolUse --command 'cargo fmt --check'"))?;
+            let event_raw =
+                event.ok_or_else(|| anyhow::anyhow!("hooks add needs --event <name>"))?;
+            let Some(parsed) = tc_agent::hooks::Event::parse(event_raw) else {
+                anyhow::bail!("unknown hook event `{event_raw}`");
+            };
+            let shell = command
+                .map(str::trim)
+                .filter(|command| !command.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("hooks add needs --command '<shell command>'"))?;
+            let path = settings_path(cwd, global)?;
+            let mut root = tc_config::settings::read_json_object(&path)?;
+            let hooks = root.entry("hooks".to_owned()).or_insert_with(|| serde_json::json!({}));
+            let Some(hooks) = hooks.as_object_mut() else {
+                anyhow::bail!("`hooks` in {} must be an object", path.display());
+            };
+            let key = parsed.claude_name().to_owned();
+            let groups = hooks.entry(key.clone()).or_insert_with(|| serde_json::json!([]));
+            let Some(groups) = groups.as_array_mut() else {
+                anyhow::bail!("`hooks.{key}` in {} must be an array", path.display());
+            };
+            if groups
+                .iter()
+                .any(|group| group.get("name").and_then(serde_json::Value::as_str) == Some(name))
+            {
+                anyhow::bail!("hook `{name}` already exists in {key} in {}", path.display());
+            }
+            let mut hook = serde_json::json!({
+                "type": "command",
+                "command": shell,
+            });
+            if let Some(seconds) = timeout {
+                hook["timeout"] = serde_json::json!(seconds);
+            }
+            let mut group = serde_json::json!({
+                "name": name,
+                "hooks": [hook],
+            });
+            if let Some(pattern) = matcher {
+                group["matcher"] = serde_json::json!(pattern);
+            }
+            groups.push(group);
+            tc_config::settings::write_json_object(&path, &root)?;
+            println!("Installed hook `{name}` for {key} in {}", path.display());
+            Ok(())
+        }
+        "remove" => {
+            let name = name.map(str::trim).filter(|name| !name.is_empty()).ok_or_else(|| {
+                anyhow::anyhow!("hooks remove needs a name: truecode hooks remove <name>")
+            })?;
+            let path = settings_path(cwd, global)?;
+            let mut root = tc_config::settings::read_json_object(&path)?;
+            let Some(hooks) = root.get_mut("hooks").and_then(serde_json::Value::as_object_mut)
+            else {
+                anyhow::bail!("no settings hooks found in {}", path.display());
+            };
+            let mut removed = false;
+            for groups in hooks.values_mut() {
+                if let Some(groups) = groups.as_array_mut() {
+                    let before = groups.len();
+                    groups.retain(|group| {
+                        group.get("name").and_then(serde_json::Value::as_str) != Some(name)
+                    });
+                    removed |= groups.len() != before;
+                }
+            }
+            if !removed {
+                anyhow::bail!("hook `{name}` is not installed in {}", path.display());
+            }
+            tc_config::settings::write_json_object(&path, &root)?;
+            println!("Removed hook `{name}` from {}", path.display());
+            Ok(())
+        }
+        other => {
+            anyhow::bail!("unknown hooks action `{other}` — use list, test, add, install or remove")
+        }
+    }
+}
+
+/// Manages MCP servers through presets and layered settings.json.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn mcp_command(
+    cwd: &Path,
+    action: Option<&str>,
+    name: Option<&str>,
+    command: Option<&str>,
+    args: &[String],
+    rename: Option<&str>,
+    global: bool,
+) -> anyhow::Result<bool> {
+    match action.unwrap_or("check") {
+        "check" => print_mcp(cwd),
+        "list" => {
+            let config = load_mcp_config(cwd)?;
+            if config.servers.is_empty() {
+                println!("No MCP servers configured.");
+                return Ok(true);
+            }
+            for (name, server) in &config.servers {
+                println!(
+                    "  {:<24} {:<9} {} {}",
+                    name,
+                    if server.enabled { "enabled" } else { "disabled" },
+                    server.command,
+                    server.args.join(" ")
+                );
+            }
+            Ok(true)
+        }
+        "presets" => {
+            println!("{}", tc_mcp::registry::render_presets());
+            Ok(true)
+        }
+        "install" => {
+            let preset = name.ok_or_else(|| {
+                anyhow::anyhow!("mcp install needs a preset: truecode mcp install filesystem")
+            })?;
+            let path = tc_mcp::registry::install(preset, cwd, global, rename)
+                .map_err(anyhow::Error::msg)?;
+            println!("Installed MCP preset `{preset}` into {}", path.display());
+            Ok(true)
+        }
+        "add" => {
+            let name = name.ok_or_else(|| {
+                anyhow::anyhow!("mcp add needs a name: truecode mcp add myserver --command npx --arg -y --arg pkg")
+            })?;
+            let command = command.ok_or_else(|| anyhow::anyhow!("mcp add needs --command"))?;
+            let path = tc_mcp::registry::add_custom(
+                name,
+                command,
+                args,
+                &std::collections::BTreeMap::new(),
+                cwd,
+                global,
+            )
+            .map_err(anyhow::Error::msg)?;
+            println!("Added MCP server `{name}` to {}", path.display());
+            Ok(true)
+        }
+        "remove" => {
+            let name = name.ok_or_else(|| anyhow::anyhow!("mcp remove needs a server name"))?;
+            let path = tc_mcp::registry::remove(name, cwd, global).map_err(anyhow::Error::msg)?;
+            println!("Removed MCP server `{name}` from {}", path.display());
+            Ok(true)
+        }
+        "enable" | "disable" => {
+            let name =
+                name.ok_or_else(|| anyhow::anyhow!("mcp enable/disable needs a server name"))?;
+            let enabled = action == Some("enable");
+            let path = tc_mcp::registry::set_enabled(name, cwd, global, enabled)
+                .map_err(anyhow::Error::msg)?;
+            println!(
+                "{} MCP server `{name}` in {}",
+                if enabled { "Enabled" } else { "Disabled" },
+                path.display()
+            );
+            Ok(true)
+        }
+        other => anyhow::bail!(
+            "unknown mcp action `{other}` — use check, list, presets, install, add, remove, enable or disable"
+        ),
+    }
+}
+
+/// Lists, shows, installs, removes or scaffolds skills.
+fn skills_command(
+    cwd: &Path,
+    show: Option<&str>,
+    install: Option<&str>,
+    remove: Option<&str>,
+    init: Option<&str>,
+    name: Option<&str>,
+    global: bool,
+) -> anyhow::Result<()> {
+    if let Some(source) = install {
+        let path =
+            tc_tools::skills::install(source, cwd, global, name).map_err(anyhow::Error::msg)?;
+        println!("Installed skill into {}", path.display());
+        return Ok(());
+    }
+    if let Some(name) = remove {
+        let path = tc_tools::skills::remove(name, cwd, global).map_err(anyhow::Error::msg)?;
+        println!("Removed skill `{name}` from {}", path.display());
+        return Ok(());
+    }
+    if let Some(name) = init {
+        let path = tc_tools::skills::scaffold(name, cwd, global).map_err(anyhow::Error::msg)?;
+        println!("Created skill scaffold at {}", path.display());
+        return Ok(());
+    }
+    print_skills(cwd, show)
+}
+
+/// Lists, installs, removes, scaffolds, enables or disables plugins.
+fn plugins_command(
+    cwd: &Path,
+    action: Option<&str>,
+    source: Option<&str>,
+    name: Option<&str>,
+    global: bool,
+) -> anyhow::Result<()> {
+    match action.unwrap_or("list") {
+        "list" => print_plugins(cwd),
+        "install" => {
+            let source = source
+                .ok_or_else(|| anyhow::anyhow!("plugins install needs a folder or git URL"))?;
+            let path = tc_agent::plugins::install(source, cwd, global, name)
+                .map_err(anyhow::Error::msg)?;
+            println!("Installed plugin into {}", path.display());
+            Ok(())
+        }
+        "remove" => {
+            let name = name
+                .or(source)
+                .ok_or_else(|| anyhow::anyhow!("plugins remove needs a plugin name"))?;
+            let path = tc_agent::plugins::remove(name, cwd, global).map_err(anyhow::Error::msg)?;
+            println!("Removed plugin `{name}` from {}", path.display());
+            Ok(())
+        }
+        "scaffold" | "init" => {
+            let name = name
+                .or(source)
+                .ok_or_else(|| anyhow::anyhow!("plugins scaffold needs a plugin name"))?;
+            let path =
+                tc_agent::plugins::scaffold(name, cwd, global).map_err(anyhow::Error::msg)?;
+            println!("Scaffolded plugin `{name}` at {}", path.display());
+            Ok(())
+        }
+        "enable" | "disable" => {
+            let name = name
+                .or(source)
+                .ok_or_else(|| anyhow::anyhow!("plugins enable/disable needs a plugin name"))?;
+            let path = settings_path(cwd, global)?;
+            let mut root = tc_config::settings::read_json_object(&path)?;
+            let plugins = root.entry("plugins".to_owned()).or_insert_with(|| serde_json::json!({}));
+            let Some(plugins) = plugins.as_object_mut() else {
+                anyhow::bail!("`plugins` in {} must be an object", path.display());
+            };
+            let enabled_now = action == Some("enable");
+            let enabled_plugins =
+                plugins.entry("enabledPlugins".to_owned()).or_insert_with(|| serde_json::json!({}));
+            if let Some(map) = enabled_plugins.as_object_mut() {
+                map.insert(name.to_owned(), serde_json::Value::Bool(enabled_now));
+            }
+            let disabled =
+                plugins.entry("disabled".to_owned()).or_insert_with(|| serde_json::json!([]));
+            if let Some(list) = disabled.as_array_mut() {
+                list.retain(|item| item.as_str() != Some(name));
+                if !enabled_now {
+                    list.push(serde_json::Value::String(name.to_owned()));
+                }
+            }
+            tc_config::settings::write_json_object(&path, &root)?;
+            println!(
+                "{} plugin `{name}` in {}",
+                if enabled_now { "Enabled" } else { "Disabled" },
+                path.display()
+            );
+            Ok(())
+        }
+        other => anyhow::bail!(
+            "unknown plugins action `{other}` — use list, install, remove, scaffold, enable or disable"
+        ),
+    }
+}
+
+/// Lists Labs features or toggles one in project or global settings.json.
+fn labs_command(
+    cwd: &Path,
+    action: Option<&str>,
+    id: Option<&str>,
+    global: bool,
+) -> anyhow::Result<()> {
+    match action.unwrap_or("list") {
+        "list" => {
+            let config = Config::load(cwd)?;
+            println!("{}\n", tc_config::labs::describe_catalogue());
+            let enabled = config.labs.enabled.clone();
+            if enabled.is_empty() {
+                println!(
+                    "Enabled in this project: none (all Labs features are opted out by default)."
+                );
+            } else {
+                println!("Enabled in this project: {}", enabled.join(", "));
+            }
+            println!(
+                "Enable with `truecode labs enable blood`. Labs features are experimental, \
+                 may be unstable and are not for production-critical work."
+            );
+            Ok(())
+        }
+        "enable" | "disable" => {
+            let id = id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("labs enable/disable needs a feature id"))?;
+            if tc_config::labs::find(id).is_none() {
+                anyhow::bail!(
+                    "unknown Labs feature `{id}` — available: {}",
+                    tc_config::labs::ids().join(", ")
+                );
+            }
+            let path = settings_path(cwd, global)?;
+            let mut root = tc_config::settings::read_json_object(&path)?;
+            let labs = root.entry("labs".to_owned()).or_insert_with(|| serde_json::json!({}));
+            let Some(labs) = labs.as_object_mut() else {
+                anyhow::bail!("`labs` in {} must be an object", path.display());
+            };
+            let enabled = labs.entry("enabled".to_owned()).or_insert_with(|| serde_json::json!([]));
+            let Some(list) = enabled.as_array_mut() else {
+                anyhow::bail!("`labs.enabled` in {} must be an array", path.display());
+            };
+            let enable = action == Some("enable");
+            list.retain(|item| item.as_str() != Some(id));
+            if enable {
+                list.push(serde_json::Value::String(id.to_owned()));
+            }
+            tc_config::settings::write_json_object(&path, &root)?;
+            println!(
+                "{} Labs feature `{id}` in {}. Labs features are experimental; review docs/LABS.md.",
+                if enable { "Enabled" } else { "Disabled" },
+                path.display()
+            );
+            Ok(())
+        }
+        other => anyhow::bail!("unknown labs action `{other}` — use list, enable or disable"),
+    }
+}
+
+/// Shows persistent subagent threads for a session or the newest registry.
+fn threads_command(cwd: &Path, session: Option<&str>, json: bool) -> anyhow::Result<()> {
+    let runtime = match session {
+        Some(id) => tc_agent::threads::ThreadRuntime::load(cwd, id),
+        None => tc_agent::threads::ThreadRuntime::latest(cwd),
+    };
+    let Some(runtime) = runtime else {
+        println!("No subagent threads recorded yet.");
+        return Ok(());
+    };
+    if json {
+        println!("{}", runtime.to_json().map_err(anyhow::Error::msg)?);
+    } else {
+        println!("{}", runtime.tree());
+    }
+    Ok(())
+}
+
+/// Shows the resolved layered settings and their sources.
+fn print_settings(cwd: &Path) {
+    match tc_config::settings::Settings::load(cwd) {
+        Ok(loaded) => {
+            println!("Settings layers:");
+            if loaded.sources.is_empty() {
+                println!("  (no settings.json files found)");
+            }
+            for source in &loaded.sources {
+                println!("  {}", source.display());
+            }
+            if !loaded.warnings.is_empty() {
+                println!("Warnings:");
+                for warning in &loaded.warnings {
+                    println!("  {warning}");
+                }
+            }
+            let settings = &loaded.settings;
+            println!("\nHooks: {}", settings.hook_entries().len());
+            println!("MCP servers: {}", settings.mcp_servers.len());
+            println!(
+                "Permissions: {} allow, {} ask, {} deny",
+                settings.permissions.allow.len(),
+                settings.permissions.ask.len(),
+                settings.permissions.deny.len()
+            );
+            println!(
+                "Plugins: {} enabled, {} disabled",
+                settings.plugins.enabled.len(),
+                settings.plugins.disabled.len()
+            );
+            if settings.labs.enabled.is_empty() {
+                println!("Labs: none enabled");
+            } else {
+                println!("Labs: {}", settings.labs.enabled.join(", "));
+            }
+        }
+        Err(err) => println!("Could not load settings: {err}"),
+    }
+    if let Ok(config) = Config::load(cwd) {
+        println!("\nResolved configuration:");
+        println!("  provider: {}", config.provider);
+        println!("  model: {}", config.model);
+        println!("  effort: {}", config.effort.label());
+        println!(
+            "  agents: max_depth {}, write_subagents {}",
+            config.agents.max_depth, config.agents.write_subagents
+        );
+        println!(
+            "  labs: {}",
+            if config.labs.enabled.is_empty() {
+                "none".to_owned()
+            } else {
+                config.labs.enabled.join(", ")
+            }
+        );
+    }
+}
+
+/// Detects deployment providers and renders the dry-run plan.
+fn deploy_command(cwd: &Path, provider: Option<&str>, _dry_run: bool) -> anyhow::Result<()> {
+    let plan = tc_tools::deploy::detect(cwd);
+    if let Some(provider) = provider {
+        if !plan.providers.iter().any(|entry| entry.provider == provider) {
+            let names: Vec<&str> =
+                plan.providers.iter().map(|entry| entry.provider.as_str()).collect();
+            anyhow::bail!(
+                "provider `{provider}` was not detected — detected: {}",
+                if names.is_empty() { "none".to_owned() } else { names.join(", ") }
+            );
+        }
+        println!("Selected provider: {provider}\n");
+    }
+    print!("{}", tc_tools::deploy::render_plan(&plan));
+    Ok(())
 }
 
 /// Shows the configured hooks.
@@ -1545,11 +2258,7 @@ fn print_hooks(cwd: &Path) -> anyhow::Result<()> {
     }
 
     for hook in hooks.iter() {
-        let event = match hook.event {
-            tc_agent::hooks::Event::PreTool => "pre-tool ",
-            tc_agent::hooks::Event::PostTool => "post-tool",
-            tc_agent::hooks::Event::Stop => "stop     ",
-        };
+        let event = hook.event.label();
         let scope = match (&hook.matches, hook.event) {
             (_, tc_agent::hooks::Event::Stop) => "at the end of a run".to_owned(),
             (Some(pattern), _) => format!("tools matching /{pattern}/"),
@@ -1703,16 +2412,21 @@ fn help_text(cwd: &Path) -> String {
          \x20 fix [--yes] [INSTRUCTION]  run checks, repair failures, retry (bounded)\n\
          \x20 --continue   resume the latest session; --session ID resumes; --fork ID forks\n\n\
          EXTENSIONS\n\
-         \x20 skills     list project skills; `truecode skills <name>` shows one\n\
-         \x20 plugins    skills, commands, hooks and MCP servers in one overview\n\
-         \x20 mcp        start the configured MCP servers and list their tools\n\
-         \x20 hooks      show the shell hooks this project runs\n\n\
+         \x20 skills     list skills; --install <source>, --remove <name>, --init <name> (--global)\n\
+         \x20 plugins    plugins, skills, commands, hooks, MCP; install/remove/scaffold/enable/disable\n\
+         \x20 mcp        check servers; list, presets, install, add, remove, enable, disable\n\
+         \x20 hooks      list; test, add, install, remove (stored in settings.json)\n\
+         \x20 settings   show layered settings.json sources and resolved configuration\n\
+         \x20 threads    show persistent subagent threads; --session ID, --json\n\
+         \x20 deploy     detect deployment providers and show the dry-run plan\n\
+         \x20 labs       experimental features, off by default; enable/disable <id>\n\n\
          SLASH COMMANDS (inside a session)\n\
          \x20 /help  /model  /effort  /chats  /spent  /limit  /settings  /about\n\
          \x20 /undo  /compact  /handoff  /new  /clear  /status  /export  /init\n\
          \x20 /sessions  /logs  /quit  /agents  /context  /permissions  /lsp\n\
-         \x20 /fix  /review  /report\n\
-         \x20 Project commands live in .truecode/commands/<name>.md and show up in /help.\n\n\
+         \x20 /fix  /review  /report  /threads  /labs  /deploy  /hooks  /mcp  /skills\n\
+         \x20 /plugins  /git\n\
+         \x20 Project commands live in .truecode/commands/<name>.md (or .claude/commands) and show up in /help.\n\n\
          KEYS\n\
          \x20 Enter  send     Shift+Enter  new line     Tab  complete a slash command\n\
          \x20 ←/→ move     Ctrl+←/→ by word     Shift+←/→ select     Home/End line ends\n\
@@ -1723,7 +2437,7 @@ fn help_text(cwd: &Path) -> String {
          \x20 Esc  stop a run or close a dialog     Ctrl+C  quit\n\n\
          `truecode help <topic>` shows one topic: setup, auth, mcp, skills, plugins, hooks,\n\
          rules, security, desktop, config, logs, effort, agents, permissions, lsp,\n\
-         context, report, review, fix.\n\
+         context, report, review, fix, labs, threads, settings, hooks, mcp, plugins, skills.\n\
          Docs: https://github.com/philppplik/true-code#readme · https://github.com/philppplik/true-code/blob/master/docs/INSTALL.md\n",
     );
     match tc_agent::commands::load(cwd) {
@@ -1757,31 +2471,63 @@ fn help_topic(topic: &str) -> Option<&'static str> {
              An environment variable always wins over the keyring. The variable names per\n\
              provider are listed in docs/INSTALL.md.\n"
         }
+        "settings" => {
+            "truecode settings\n\n\
+             Settings merge from Claude-compatible and native JSON layers: per-device\n             ~/.claude/settings.json and true-code settings.json, then project\n             .claude/settings.json and .truecode/settings.json. `truecode settings` prints\n             which layers were found and what they configure (permissions, hooks, MCP\n             servers, plugins, labs). `truecode settings --help` is not a file editor; edit\n             the JSON or use the focused commands (hooks add, mcp install, labs enable).\n"
+        }
         "mcp" => {
             "truecode mcp\n\n\
-             Starts every enabled server from .truecode/mcp.toml, lists the tools each one\n\
-             offers and stops them again. Exit code 1 if a server failed, so CI can check it.\n\
-             Every MCP tool call is confirmed before it runs: the protocol's read-only hint\n\
-             is a claim by the server, not a guarantee.\n"
+             Servers load from .mcp.json, project/global settings.json, plugins and\n\
+             .truecode/mcp.toml. `truecode mcp` starts enabled servers, lists their tools\n\
+             and stops them. Manage with `truecode mcp list|presets|install <preset>|\n\
+             add <name> --command <exe> --arg <arg>|remove <name>|enable|disable <name>`\n\
+             (add --global for the per-device settings.json). Every MCP tool call is\n\
+             confirmed before it runs: the protocol's read-only hint is a server claim.\n"
         }
         "skills" => {
             "truecode skills\n\n\
-             A skill is .truecode/skills/<name>/SKILL.md with a short front matter (name,\n\
-             description) and a body of instructions. Only descriptions sit in the prompt;\n\
-             the body is loaded when the task matches. `truecode skills` lists them,\n\
-             `truecode skills <name>` prints one. Skills are text only: no scripts, no includes.\n"
+             Skills are text instructions in .truecode/skills, .claude/skills,\n\
+             .agents/skills, plugins and per-device skill folders. `truecode skills` lists\n\
+             them, `truecode skills <name>` prints one, `truecode skills --install <dir|file|git-url>`\n\
+             installs, `--remove <name>` removes and `--init <name>` scaffolds one. Add --global\n\
+             for the per-device folder. Skills are text only: no scripts, no includes.\n"
         }
         "plugins" => {
             "truecode plugins\n\n\
-             One overview of everything this project adds to true-code: skills, slash\n\
-             commands, hooks and MCP servers. Each entry names the file it comes from, so\n\
-             the list is also an audit. Extensions are plain project files, not packages.\n"
+             Discovers plugins in .truecode/plugins, .claude/plugins and per-device\n\
+             folders (plugin.json or .claude-plugin/plugin.json). Each plugin can add\n\
+             commands, agents, skills, hooks and MCP servers. Manage with\n\
+             `truecode plugins install <folder|git-url> --name <name>`, `remove`,\n\
+             `scaffold`, `enable` and `disable` (add --global for the per-device scope).\n"
         }
         "hooks" => {
             "truecode hooks\n\n\
-             Hooks live in .truecode/hooks.toml and run shell commands with your privileges.\n\
-             Events: pre-tool (exit code 2 refuses the call), post-tool, stop. A broken hook\n\
-             is reported but does not block. Hooks are project files — review them like code.\n"
+             Hooks load from .truecode/hooks.toml, project/global settings.json and\n\
+             plugins. Events: PreToolUse (exit code 2 refuses), PostToolUse, Stop,\n\
+             UserPromptSubmit, SessionStart, SessionEnd, Notification, SubagentStop and\n\
+             PreCompact. Hooks receive Claude-style JSON on stdin. Install your own with\n\
+             `truecode hooks add <name> --event PreToolUse --command '<cmd>' [--matcher regex]\n\
+             [--timeout seconds] [--global]`, test with `truecode hooks test`, remove with\n\
+             `truecode hooks remove <name>`. Hooks run shell commands with your privileges.\n"
+        }
+        "labs" => {
+            "truecode labs\n\n\
+             true-code Labs holds experimental features that may be unstable or unsafe and\n\
+             are not for production-critical work. They are off by default. List them with\n\
+             `truecode labs`, opt in with `truecode labs enable blood` (or --global), and\n\
+             opt out with `truecode labs disable blood`. Blood is early pre-alpha: we do\n\
+             not limit development because of that, we adapt early and put experimental\n\
+             work behind explicit opt-in. See docs/LABS.md and docs/LABS-IDEAS.md.\n"
+        }
+        "threads" => {
+            "truecode threads\n\n\
+             Subagents run in persistent threads stored under .truecode/threads/<root>.json.\n\
+             `truecode threads` renders the newest tree; `truecode threads <session>` picks a\n\
+             registry; `--json` prints raw state. Subagents can message parent, siblings,\n\
+             children or broadcast via the `thread` tool; reports are always returned to\n\
+             the parent. Built-ins: explore/reviewer (read-only), builder (write), tester\n\
+             (full, capped by session mode and approvals), orchestrator. Add agents in\n\
+             .truecode/agents/<name>.md or .claude/agents/<name>.md.\n"
         }
         "rules" | "constraints" => {
             "truecode constraints\n\n\
@@ -1827,12 +2573,17 @@ fn help_topic(topic: &str) -> Option<&'static str> {
         }
         "agents" | "subagents" => {
             "truecode agents\n\n\
-             Subagents are read-only helpers the model can call through the `subagent` tool\n\
-             with a fresh context window. Built in: explore and reviewer. Add your own in\n\
-             .truecode/agents/<name>.md with frontmatter `description:` and optional\n\
-             `tools:` (only read_file, list_dir, glob, grep, todo, repo_map and\n\
-             lsp_diagnostics are allowed). Subagents cannot edit files, run shell commands,\n\
-             fetch URLs or start further subagents. In the TUI: `/agents`.\n"
+             Subagents are helpers the model can call through the `subagent` tool with a\n\
+             fresh context window and an optional persistent thread. Built in: explore and\n\
+             reviewer (read-only), builder (write) and tester (full), plus orchestrator\n\
+             (read-only tools and delegation). A subagent can never exceed the parent's\n\
+             mode: a write subagent in a read-only session is clamped to read-only, and\n\
+             approvals are always shared with the parent. Add your own in\n\
+             .truecode/agents/<name>.md or .claude/agents/<name>.md with frontmatter\n\
+             `description:`, optional `mode:` (read-only, write, full, orchestrator) and\n\
+             `tools:`. Threads live in .truecode/threads/<root>.json; subagents can talk\n\
+             to parent, siblings, children or broadcast via the `thread` tool, and every\n\
+             result is returned to the parent inbox. In the TUI: `/agents`, `/threads`.\n"
         }
         "permissions" => {
             "truecode permissions\n\n\
@@ -1895,7 +2646,7 @@ fn print_help(topic: Option<&str>, cwd: &Path) -> anyhow::Result<()> {
     if let Some(topic) = topic {
         let Some(text) = help_topic(topic) else {
             anyhow::bail!(
-                "unknown help topic `{topic}` — try one of: setup, auth, mcp, skills, plugins, hooks, rules, security, desktop, config, logs, effort, agents, permissions, lsp, context, report, review, fix"
+                "unknown help topic `{topic}` — try one of: setup, auth, mcp, skills, plugins, hooks, rules, security, desktop, config, logs, effort, agents, permissions, lsp, context, report, review, fix, labs, threads, settings"
             );
         };
         print!("{text}");
@@ -1956,7 +2707,7 @@ fn clip_chars(text: &str, limit: usize) -> String {
 
 /// Lists project skills, or prints one skill's instructions.
 fn print_skills(cwd: &Path, show: Option<&str>) -> anyhow::Result<()> {
-    let skills = tc_tools::skills::load(cwd);
+    let skills = tc_tools::skills::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd));
 
     if let Some(name) = show {
         let Some(skill) = skills.iter().find(|skill| skill.name == name) else {
@@ -2003,15 +2754,45 @@ fn print_skills(cwd: &Path, show: Option<&str>) -> anyhow::Result<()> {
 /// them together makes it obvious what a checkout can ask the agent to do —
 /// including the hooks and MCP servers that run code on your machine.
 fn print_plugins(cwd: &Path) -> anyhow::Result<()> {
-    let skills = tc_tools::skills::load(cwd);
+    let skills = tc_tools::skills::load_with_extra(cwd, &tc_agent::plugins::skill_dirs(cwd));
     let commands = tc_agent::commands::load(cwd)?;
     let hooks = tc_agent::HookSet::load(cwd)?;
-    let mcp = tc_mcp::McpConfig::load(cwd)?;
+    let mcp = load_mcp_config(cwd)?;
     let mcp_enabled = mcp.enabled().count();
+    let catalog = tc_agent::plugins::discover(cwd);
 
     println!("Extensions in {}\n", cwd.display());
 
-    println!("  Skills ({} in .truecode/skills)", skills.len());
+    println!("  Plugins ({} discovered)", catalog.plugins.len());
+    if catalog.plugins.is_empty() {
+        println!("    none");
+    }
+    for plugin in &catalog.plugins {
+        let state = if plugin.error.is_some() {
+            "error"
+        } else if plugin.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        println!(
+            "    {:<24} {:<9} {} {} (commands {}, agents {}, skills {}, hooks {}, mcp {})",
+            plugin.name,
+            state,
+            plugin.scope,
+            plugin.version,
+            plugin.commands.len(),
+            plugin.agents.len(),
+            plugin.skill_dirs.len(),
+            plugin.hook_count,
+            plugin.mcp_servers.len()
+        );
+    }
+    for warning in &catalog.warnings {
+        println!("    warning: {warning}");
+    }
+
+    println!("\n  Skills ({} discovered)", skills.len());
     if skills.is_empty() {
         println!("    none");
     }
@@ -2019,7 +2800,7 @@ fn print_plugins(cwd: &Path) -> anyhow::Result<()> {
         println!("    {:<24} {}", skill.name, clip_chars(&skill.description, 68));
     }
 
-    println!("\n  Commands ({} in .truecode/commands)", commands.len());
+    println!("\n  Commands ({} discovered)", commands.len());
     if commands.is_empty() {
         println!("    none");
     }
@@ -2031,21 +2812,16 @@ fn print_plugins(cwd: &Path) -> anyhow::Result<()> {
         );
     }
 
-    println!("\n  Hooks ({} in .truecode/hooks.toml)", hooks.iter().count());
+    println!("\n  Hooks ({} from hooks.toml, settings.json and plugins)", hooks.iter().count());
     if hooks.is_empty() {
         println!("    none");
     }
     for hook in hooks.iter() {
-        let event = match hook.event {
-            tc_agent::hooks::Event::PreTool => "pre-tool",
-            tc_agent::hooks::Event::PostTool => "post-tool",
-            tc_agent::hooks::Event::Stop => "stop",
-        };
-        println!("    {:<24} $ {}", event, clip_chars(&hook.command, 68));
+        println!("    {:<24} $ {}", hook.event.label(), clip_chars(&hook.command, 68));
     }
 
     println!(
-        "\n  MCP servers ({} configured, {} enabled, in .truecode/mcp.toml)",
+        "\n  MCP servers ({} configured, {} enabled, from .mcp.json, settings.json, plugins and mcp.toml)",
         mcp.servers.len(),
         mcp_enabled
     );
@@ -2070,7 +2846,7 @@ fn print_plugins(cwd: &Path) -> anyhow::Result<()> {
 /// Returns false if any configured server failed, so a setup check can be a CI
 /// step rather than something a human has to read.
 fn print_mcp(cwd: &Path) -> anyhow::Result<bool> {
-    let config = tc_mcp::McpConfig::load(cwd)?;
+    let config = load_mcp_config(cwd)?;
     if config.servers.is_empty() {
         println!(
             "No MCP servers configured.
@@ -2205,7 +2981,7 @@ mod tests {
         let cli = Cli::try_parse_from(["truecode", "skills", "review"]).expect("parses");
         assert!(matches!(cli.command, Some(Command::Skills { .. })));
         let cli = Cli::try_parse_from(["truecode", "plugins"]).expect("parses");
-        assert!(matches!(cli.command, Some(Command::Plugins)));
+        assert!(matches!(cli.command, Some(Command::Plugins { .. })));
     }
 
     #[test]
@@ -2263,8 +3039,68 @@ mod tests {
     }
 
     #[test]
+    fn labs_threads_settings_and_extension_commands_parse() {
+        for args in [
+            vec!["truecode", "labs"],
+            vec!["truecode", "labs", "enable", "blood"],
+            vec!["truecode", "labs", "disable", "blood", "--global"],
+            vec!["truecode", "threads"],
+            vec!["truecode", "threads", "abc", "--json"],
+            vec!["truecode", "settings"],
+            vec!["truecode", "deploy"],
+            vec!["truecode", "deploy", "vercel", "--dry-run"],
+            vec!["truecode", "hooks"],
+            vec!["truecode", "hooks", "test", "--event", "PreToolUse"],
+            vec![
+                "truecode",
+                "hooks",
+                "add",
+                "fmt",
+                "--event",
+                "PostToolUse",
+                "--command",
+                "cargo fmt",
+                "--matcher",
+                "write_file",
+                "--timeout",
+                "10",
+            ],
+            vec!["truecode", "hooks", "remove", "fmt", "--global"],
+            vec!["truecode", "mcp", "list"],
+            vec!["truecode", "mcp", "presets"],
+            vec!["truecode", "mcp", "install", "filesystem"],
+            vec!["truecode", "mcp", "add", "demo", "--command", "npx", "--arg", "-y"],
+            vec!["truecode", "mcp", "disable", "demo"],
+            vec!["truecode", "plugins", "list"],
+            vec!["truecode", "plugins", "install", "./p", "--name", "demo"],
+            vec!["truecode", "plugins", "enable", "demo"],
+            vec!["truecode", "plugins", "scaffold", "my-plugin"],
+            vec!["truecode", "skills", "--install", "owner/repo", "--global"],
+            vec!["truecode", "skills", "--remove", "review"],
+            vec!["truecode", "skills", "--init", "my-skill"],
+        ] {
+            Cli::try_parse_from(args).expect("new command parses");
+        }
+    }
+
+    #[test]
     fn wave_one_help_topics_exist() {
-        for topic in ["agents", "permissions", "lsp", "context", "report", "review", "fix"] {
+        for topic in [
+            "agents",
+            "permissions",
+            "lsp",
+            "context",
+            "report",
+            "review",
+            "fix",
+            "labs",
+            "threads",
+            "settings",
+            "hooks",
+            "mcp",
+            "plugins",
+            "skills",
+        ] {
             assert!(help_topic(topic).is_some(), "missing help topic {topic}");
         }
     }

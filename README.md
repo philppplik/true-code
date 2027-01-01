@@ -352,31 +352,64 @@ truecode verify   # run this project's build, tests and lint
 It works out the commands from the project's shape, so it needs no configuration.
 In headless mode an alarming verdict exits non-zero.
 
-### Subagents
+### Subagents, threads and the orchestrator
 
-Subagents are read-only helpers the model can call through the `subagent` tool.
-Each one gets a fresh context window, a capped budget and only read-only tools:
-it cannot edit files, run shell commands, fetch URLs or start other subagents.
+Subagents run through the `subagent` tool in their own persistent **thread**,
+with a fresh context window, capped budget and the same approval path as the
+parent. Threads are stored under `.truecode/threads/<root-id>.json` and form a
+tree: every child has a parent, siblings and children, and the tree survives the
+session.
 
-Built in: `explore` (locate files, symbols and architecture) and `reviewer`
-(concrete review findings with file and line references). Add your own:
+Built-ins:
+
+| Agent | Mode | What it does |
+|---|---|---|
+| `explore` | read-only | locate files, symbols and architecture |
+| `reviewer` | read-only | concrete review findings with file and line references |
+| `builder` | write | focused file edits, no shell |
+| `tester` | full | edits and runs project checks/commands |
+| `orchestrator` | orchestrator | plans, delegates to threads, exchanges messages and collects every result |
+
+Capability is capped by the session mode, never escalated: a read-only session
+keeps every subagent read-only; write mode allows `builder`; only a full session
+with `[agents] write_subagents = true` allows `tester` to execute commands. Every
+sensitive call still goes through approval, permission rules and checkpoints.
+
+Subagents talk to each other with the `thread` tool: `list` (tree + status),
+`read` (one thread), `send` (to a thread id, `parent`, `siblings`, `children` or
+`broadcast`) and `result` (stored result). Unread messages are injected into the
+recipient's context at its next step. Every subagent's final report is stored as
+its thread result, sent to its parent's inbox **and** returned as the tool result,
+so an orchestrator always gets results back. Nesting is bounded by
+`[agents] max_depth` (default 4).
+
+Add your own in `.truecode/agents/<name>.md` or Claude-compatible
+`.claude/agents/<name>.md` (plugins and per-device folders are read too):
 
 ```markdown
 ---
 description: Finds where authentication is implemented
+mode: read-only
 tools: read_file, grep, glob, repo_map
 ---
 You are a code explorer. Find the relevant files and report exact paths and line
 numbers. Do not guess.
 ```
 
-Allowed tools are `read_file`, `list_dir`, `glob`, `grep`, `todo`, `repo_map`
-and `lsp_diagnostics`; anything else in `tools:` is ignored. Subagent cost is
-added to the session total and shown as a normal turn.
+`mode` is `read-only` (default), `write`, `full` or `orchestrator`. Tools are
+filtered to the mode's allowed set: read-only gets `read_file`, `list_dir`,
+`glob`, `grep`, `todo`, `repo_map`, `lsp_diagnostics`; write adds `write_file`,
+`patch`, `multi_edit`; full adds `shell`, `web_fetch`, `git` and `deploy`.
+Defaults when `tools:` is omitted follow the mode. Subagent cost is added to the
+session total and shown as a normal turn.
 
 ```bash
-truecode agents   # list available subagents and their tools
+truecode agents            # list available subagents, modes and tools
+truecode threads           # render the newest thread tree
+truecode threads --json    # raw thread registry
 ```
+
+Inside the TUI: `/threads` shows the live tree and `/agents` lists definitions.
 
 ### LSP diagnostics
 
@@ -544,8 +577,122 @@ Run the checks, update CHANGELOG.md, tag vX.Y.Z ...
 
 ```bash
 truecode constraints   # what is in force, and what is only a reminder
+truecode settings      # layered settings.json sources and resolved configuration
 truecode hooks         # shell hooks this project runs
-truecode mcp           # MCP servers and the tools they offer
+```
+
+### Configuration, hooks, MCP, plugins and skills
+
+true-code reads both its native `.truecode/` layout and Claude-Code-style
+`.claude/` files. JSON settings are layered lowest to highest:
+
+1. `~/.claude/settings.json` (read-only compatibility)
+2. per-device `<config_dir>/settings.json`
+3. project `.claude/settings.json` (read-only compatibility)
+4. project `.truecode/settings.json`
+
+Settings support model/provider/effort overrides, permissions
+(`allow`/`ask`/`deny`, with deny winning), hooks, `mcpServers`, plugin switches
+and Labs opt-ins. Permissions merge as: settings allow/ask → project
+`.truecode/permissions.toml` → settings deny last.
+
+**Hooks** work in `.truecode/hooks.toml`, in `settings.json` (Claude JSON shape)
+and in plugins. Events: `PreToolUse`, `PostToolUse`, `Stop`, `UserPromptSubmit`,
+`SessionStart`, `SessionEnd`, `Notification`, `SubagentStop`, `PreCompact`. Each
+hook gets Claude-compatible JSON on stdin; stdout/JSON context is added to the
+model or result, and non-zero exit is reported. `PreToolUse` can refuse with
+exit code 2. Install and remove your own named hooks in `settings.json`:
+
+```bash
+truecode hooks                                      # list all configured hooks
+truecode hooks add fmt --event PostToolUse --command 'cargo fmt' --matcher write_file
+truecode hooks test --event PreToolUse --matcher write_file
+truecode hooks remove fmt                           # add --global for per-device
+```
+
+**MCP servers** load from `.mcp.json`, project/global `settings.json`, plugins
+and `.truecode/mcp.toml`; higher layers override by name. Manage presets and
+custom servers:
+
+```bash
+truecode mcp                       # start enabled servers and list their tools
+truecode mcp presets               # filesystem, memory, sequential-thinking, fetch, git, sqlite
+truecode mcp install filesystem    # writes project settings.json
+truecode mcp add myserver --command npx --arg -y --arg some-mcp-package
+truecode mcp list                  # configured servers and state
+truecode mcp enable myserver       # or disable / remove
+```
+
+**Plugins** are folders with `plugin.json` (or `.claude-plugin/plugin.json`)
+that contribute commands, agents, skills, hooks and MCP servers:
+
+```bash
+truecode plugins                         # overview of plugins and extensions
+truecode plugins scaffold my-plugin     # starter plugin in .truecode/plugins
+truecode plugins install <folder|git-url> --as my-plugin
+truecode plugins enable my-plugin       # or disable / remove
+```
+
+**Skills** load from `.truecode/skills`, `.claude/skills`, `.agents/skills`,
+plugins and per-device skill folders:
+
+```bash
+truecode skills                         # list available skills
+truecode skills release                 # show one skill
+truecode skills --install owner/repo    # from folder, .md file or git URL
+truecode skills --init my-skill         # scaffold (--global for per-device)
+truecode skills --remove my-skill
+```
+
+Commands load from `.truecode/commands`, `.claude/commands`, plugins and
+global command folders.
+
+### Git and deployment tools
+
+In write and full modes the model gets bounded `git` and `deploy` tools:
+
+- `git` supports read actions (`status`, `diff`, `log`, `show`, `branch_list`,
+  `remote_list`, `stash_list`, `worktree_list`) and mutating actions (`stage`,
+  `unstage`, `commit`, `branch_create`, `checkout`, `stash_push`, `stash_pop`,
+  `merge`, `rebase`, `push`, `worktree_add`, `worktree_remove`). Arguments are
+  validated, paths cannot leave the workspace, no shell is used, and every
+  mutating action is confirmed. Merge, rebase and push are high risk.
+- `deploy` detects common providers (Vercel, Netlify, Fly, Cloudflare, Railway,
+  Render, Docker), plans steps and warns before production. `run` defaults to a
+  dry run; real deploys need `dry_run: false`, full mode and approval.
+
+Read-only git actions work in write mode too; executing a git mutation or a real
+deploy requires full mode. Try `/git status`, `/git log` or `/deploy` in the TUI,
+or `truecode deploy` on the CLI for a dry-run plan.
+
+### true-code Labs and Blood
+
+**Blood is early pre-alpha.** It is very young, may be unstable and may be
+unsafe. We do not limit our development because of that: we do not shy away
+from young software, we adapt early and aim to be first to build with it.
+
+**true-code Labs** is where experimental features live that may not be suitable
+for production-critical work because of uncertainty or instability. Labs
+features are **opted out by default** — a fresh install has none active.
+
+```bash
+truecode labs                  # available Labs features and current state
+truecode labs enable blood     # opt in per project (--global for per-device)
+truecode labs disable blood
+```
+
+Blood is the first Labs feature: a local `blood` tool (`version`, `check`,
+`lint`, `test`, `guide`) that only appears in full mode after opt-in and never
+downloads or installs anything. Nothing in Labs bypasses permission rules,
+approval prompts, workspace boundaries or secret redaction.
+
+Read [docs/LABS.md](docs/LABS.md) for the stance and safety model, and
+[docs/LABS-IDEAS.md](docs/LABS-IDEAS.md) for 50 precise Labs feature ideas
+across UI/UX (human and AI), security, functionality/technical depth, and
+compatibility/intuitiveness.
+
+```bash
+truecode deploy   # dry-run deployment provider plan for this project
 ```
 
 ### Taking a change back
@@ -600,7 +747,19 @@ redact_secrets = true    # redact secrets in logs, tool output, diffs and report
 
 [repair]
 attempts = 3             # maximum model attempts in one /fix run
+
+[agents]
+max_depth = 4            # maximum subagent thread nesting depth (1-8)
+write_subagents = true   # allow write/full subagents (still capped by session mode)
+
+[labs]
+enabled = []             # experimental features, opted out by default; e.g. ["blood"]
+warn = true              # show the Labs notice when features are enabled
 ```
+
+Labs can also be enabled in `settings.json` (`"labs": {"enabled": ["blood"]}`)
+and permission/hook/MCP/plugin settings live there too; see
+[Configuration, hooks, MCP, plugins and skills](#configuration-hooks-mcp-plugins-and-skills).
 
 Run `truecode config` to see what actually took effect, which project notes were
 loaded and how many skills were found. `truecode doctor` also checks permission

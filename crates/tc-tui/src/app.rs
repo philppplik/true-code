@@ -120,6 +120,22 @@ pub enum Submission {
     Review(Option<String>),
     /// Write a proof report for the current session.
     Report(Option<String>),
+    /// Show persistent subagent threads and their status.
+    Threads,
+    /// Show experimental Labs features and their stance.
+    Labs,
+    /// Show deployment providers and the dry-run plan.
+    Deploy(Option<String>),
+    /// List configured hooks from TOML, settings.json and plugins.
+    Hooks,
+    /// List configured MCP servers.
+    Mcp,
+    /// List available skills.
+    Skills,
+    /// List discovered plugins.
+    Plugins,
+    /// Run a read-only git inspection action.
+    Git(Option<String>),
     /// Leave the TUI.
     Quit,
 }
@@ -589,6 +605,14 @@ impl App {
                 Some(Submission::Review(None))
             }
             "/report" => Some(Submission::Report(None)),
+            "/threads" => Some(Submission::Threads),
+            "/labs" => Some(Submission::Labs),
+            "/deploy" => Some(Submission::Deploy(None)),
+            "/hooks" => Some(Submission::Hooks),
+            "/mcp" => Some(Submission::Mcp),
+            "/skills" => Some(Submission::Skills),
+            "/plugins" => Some(Submission::Plugins),
+            "/git" => Some(Submission::Git(None)),
             "/quit" | "/exit" => Some(Submission::Quit),
             other if other.starts_with("/effort ") => {
                 Some(Submission::Effort(Some(other["/effort ".len()..].trim().to_owned())))
@@ -627,6 +651,12 @@ impl App {
             }
             other if other.starts_with("/report ") => {
                 Some(Submission::Report(Some(other["/report ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/deploy ") => {
+                Some(Submission::Deploy(Some(other["/deploy ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/git ") => {
+                Some(Submission::Git(Some(other["/git ".len()..].trim().to_owned())))
             }
             // A user command expands to a prompt. The transcript keeps what was
             // typed, not the expansion: the short form is what they will look
@@ -1132,6 +1162,14 @@ impl App {
             ("/fix", "run checks, repair failures and retry (needs write/full)"),
             ("/review", "read-only review of the current diff"),
             ("/report", "write a proof report (md, html or json)"),
+            ("/threads", "subagent thread tree and results"),
+            ("/labs", "experimental Labs features and how to opt in"),
+            ("/deploy", "deployment providers and dry-run plan"),
+            ("/hooks", "configured hooks from TOML, settings and plugins"),
+            ("/mcp", "configured MCP servers"),
+            ("/skills", "available skills"),
+            ("/plugins", "installed plugins and what they add"),
+            ("/git", "read-only git status, diff or log"),
             ("/quit", "leave true-code"),
         ];
         let mut out: Vec<(String, String)> = builtin
@@ -1225,6 +1263,14 @@ This project's commands:
   /fix       run project checks, repair failures and retry (needs write or full mode)
   /review    read-only review of the current diff; /review <base> for base...HEAD
   /report    write a proof report to .truecode/reports (md, html or json)
+  /threads   subagent thread tree, status and results
+  /labs      experimental Labs features and how to opt in (off by default)
+  /deploy    deployment providers and dry-run plan; /deploy <provider>
+  /hooks     configured hooks from hooks.toml, settings.json and plugins
+  /mcp       configured MCP servers
+  /skills    available skills
+  /plugins   installed plugins and what they add
+  /git       read-only git status, diff or log; /git status|diff|log
   /about     about true-code, the developer, licenses and updates
   /settings  themes, colours, fonts, chat and spend settings
   /quit      leave true-code

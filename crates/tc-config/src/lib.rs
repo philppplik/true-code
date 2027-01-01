@@ -17,8 +17,10 @@ pub mod about;
 pub mod catalog;
 pub mod errorlog;
 pub mod instructions;
+pub mod labs;
 pub mod redact;
 pub mod secrets;
+pub mod settings;
 pub mod spend;
 pub mod theme;
 
@@ -100,6 +102,10 @@ pub enum ConfigError {
         /// The underlying error.
         source: std::io::Error,
     },
+
+    /// A JSON settings file or Labs feature list is invalid.
+    #[error("settings are invalid: {0}")]
+    Settings(String),
 }
 
 /// Spending limits for a session.
@@ -422,6 +428,84 @@ impl Default for RepairConfig {
     }
 }
 
+/// Subagent thread settings under `[agents]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentsConfig {
+    /// Maximum nesting depth for subagent threads (1 = children only).
+    pub max_depth: usize,
+    /// Whether subagents may request write or full capability (still capped by
+    /// the session's own permission mode and approvals).
+    pub write_subagents: bool,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self { max_depth: 4, write_subagents: true }
+    }
+}
+
+/// Experimental Labs features under `[labs]`.
+///
+/// Every feature is off by default. `enabled` lists the ids explicitly opted
+/// into; `warn` prints a short experimental-feature notice when a session
+/// starts. Unknown ids are rejected by [`Config::load`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LabsConfig {
+    /// Feature ids explicitly enabled by the user.
+    pub enabled: Vec<String>,
+    /// Whether to show the experimental-feature notice.
+    pub warn: bool,
+}
+
+impl Default for LabsConfig {
+    fn default() -> Self {
+        Self { enabled: Vec::new(), warn: true }
+    }
+}
+
+impl LabsConfig {
+    /// Whether `id` is enabled, ignoring case and whitespace.
+    #[must_use]
+    pub fn is_enabled(&self, id: &str) -> bool {
+        let needle = id.trim();
+        !needle.is_empty()
+            && self.enabled.iter().any(|item| item.trim().eq_ignore_ascii_case(needle))
+    }
+
+    /// Merges a higher layer: feature lists are unioned and a warning stays on
+    /// only if both layers want it.
+    pub fn merge(&mut self, other: &Self) {
+        for id in &other.enabled {
+            push_lab_id(&mut self.enabled, id);
+        }
+        self.warn = self.warn && other.warn;
+    }
+
+    /// Canonicalises every id and rejects unknown features.
+    pub fn normalize(&mut self) -> Result<(), String> {
+        let mut normalized = Vec::new();
+        for id in std::mem::take(&mut self.enabled) {
+            let canonical = labs::validate(&id)?;
+            push_lab_id(&mut normalized, &canonical);
+        }
+        self.enabled = normalized;
+        Ok(())
+    }
+}
+
+fn push_lab_id(list: &mut Vec<String>, id: &str) {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if list.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+        return;
+    }
+    list.push(trimmed.to_owned());
+}
+
 /// Resolved configuration for a true-code session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -471,6 +555,10 @@ pub struct Config {
     pub security: SecurityConfig,
     /// Repair-loop settings under `[repair]`.
     pub repair: RepairConfig,
+    /// Experimental Labs features under `[labs]`.
+    pub labs: LabsConfig,
+    /// Subagent thread settings under `[agents]`.
+    pub agents: AgentsConfig,
 }
 
 impl Default for Config {
@@ -493,6 +581,8 @@ impl Default for Config {
             lsp: LspConfig::default(),
             security: SecurityConfig::default(),
             repair: RepairConfig::default(),
+            labs: LabsConfig::default(),
+            agents: AgentsConfig::default(),
         }
     }
 }
@@ -507,7 +597,14 @@ impl Config {
         if let Some(path) = user_config_path() {
             config = merge(config, &path)?;
         }
+
+        // JSON settings sit between the global TOML config and the project TOML
+        // config: a project `config.toml` still wins when both name the same key.
+        let loaded = settings::load(cwd).map_err(|err| ConfigError::Settings(err.to_string()))?;
+        config.apply_settings(&loaded.settings)?;
+
         config = merge(config, &cwd.join(PROJECT_DIR).join(CONFIG_FILE))?;
+        config.labs.normalize().map_err(ConfigError::Settings)?;
 
         // An empty variable means "not set" here, not "select the empty model".
         if let Ok(model) = std::env::var(ENV_MODEL)
@@ -516,6 +613,72 @@ impl Config {
             config.model = model;
         }
         Ok(config)
+    }
+
+    /// Whether an experimental Labs feature was explicitly enabled.
+    #[must_use]
+    pub fn labs_enabled(&self, id: &str) -> bool {
+        self.labs.is_enabled(id)
+    }
+
+    /// Applies supported overrides from JSON settings layers.
+    #[allow(clippy::too_many_lines)]
+    fn apply_settings(&mut self, loaded: &settings::Settings) -> Result<(), ConfigError> {
+        if let Some(value) = loaded.provider.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            value.clone_into(&mut self.provider);
+        }
+        if let Some(value) = loaded.model.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            value.clone_into(&mut self.model);
+        }
+        if let Some(value) = loaded.system_prompt.as_ref() {
+            self.system_prompt = Some(value.clone());
+        }
+        if let Some(value) = loaded.effort.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            self.effort = Effort::parse(value).ok_or_else(|| {
+                ConfigError::Settings(format!(
+                    "unknown effort `{value}` in settings.json — use off, low, medium, high or ultra"
+                ))
+            })?;
+        }
+        if let Some(budget) = loaded.budget {
+            if let Some(limit) = budget.session_limit_usd {
+                self.budget.session_limit_usd = limit;
+            }
+            if let Some(percent) = budget.warn_at_percent {
+                self.budget.warn_at_percent = percent;
+            }
+        }
+        if let Some(limits) = loaded.limits {
+            if let Some(limit) = limits.daily_limit_usd {
+                self.limits.daily_limit_usd = limit;
+            }
+            if let Some(limit) = limits.monthly_limit_usd {
+                self.limits.monthly_limit_usd = limit;
+            }
+        }
+        if let Some(ui) = &loaded.ui {
+            if let Some(value) = &ui.transcript_detail {
+                self.ui.transcript_detail.clone_from(value);
+            }
+            if let Some(value) = ui.loader {
+                self.ui.loader = value;
+            }
+            if let Some(value) = &ui.loader_style {
+                self.ui.loader_style.clone_from(value);
+            }
+            if let Some(value) = ui.timestamps {
+                self.ui.timestamps = value;
+            }
+            if let Some(value) = ui.tool_args {
+                self.ui.tool_args = value;
+            }
+        }
+        for id in &loaded.labs.enabled {
+            let canonical = labs::validate(id).map_err(ConfigError::Settings)?;
+            push_lab_id(&mut self.labs.enabled, &canonical);
+        }
+        self.labs.warn = self.labs.warn && loaded.labs.warn;
+        Ok(())
     }
 
     /// The configured provider.
@@ -760,6 +923,14 @@ fn merge(base: Config, path: &Path) -> Result<Config, ConfigError> {
         lsp: layer.lsp.unwrap_or(base.lsp),
         security: layer.security.unwrap_or(base.security),
         repair: layer.repair.unwrap_or(base.repair),
+        labs: {
+            let mut labs = base.labs;
+            if let Some(layer_labs) = layer.labs {
+                labs.merge(&layer_labs);
+            }
+            labs
+        },
+        agents: layer.agents.unwrap_or(base.agents),
     })
 }
 
@@ -785,6 +956,8 @@ struct ConfigLayer {
     lsp: Option<LspConfig>,
     security: Option<SecurityConfig>,
     repair: Option<RepairConfig>,
+    labs: Option<LabsConfig>,
+    agents: Option<AgentsConfig>,
 }
 
 #[cfg(test)]

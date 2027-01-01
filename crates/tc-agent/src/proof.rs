@@ -147,6 +147,26 @@ impl Proof {
         }
     }
 
+    /// Merges evidence from a nested subagent thread into this proof.
+    pub fn merge(&mut self, other: &Self) {
+        for path in &other.changed {
+            self.record_change(path.clone());
+        }
+        for check in &other.checks {
+            if !self.checks.contains(check) {
+                self.checks.push(check.clone());
+            }
+        }
+        for violation in &other.violations {
+            if !self.violations.contains(violation) {
+                self.violations.push(violation.clone());
+            }
+        }
+        for diagnostics in &other.diagnostics {
+            self.record_diagnostics(diagnostics.clone());
+        }
+    }
+
     /// Whether there is anything worth showing.
     #[must_use]
     pub fn is_empty(&self) -> bool {

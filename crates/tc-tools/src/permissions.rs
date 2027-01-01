@@ -49,8 +49,12 @@ pub enum PermissionAction {
     Shell,
     /// Fetching a URL.
     Fetch,
-    /// Invoking a subagent.
+    /// Invoking a subagent or thread.
     Subagent,
+    /// Inspecting or changing a git repository.
+    Git,
+    /// Building or deploying a project.
+    Deploy,
 }
 
 impl PermissionAction {
@@ -63,6 +67,8 @@ impl PermissionAction {
             Self::Shell => "shell",
             Self::Fetch => "fetch",
             Self::Subagent => "subagent",
+            Self::Git => "git",
+            Self::Deploy => "deploy",
         }
     }
 
@@ -74,7 +80,9 @@ impl PermissionAction {
             "edit" | "write" => Some(Self::Edit),
             "shell" | "execute" => Some(Self::Shell),
             "fetch" | "web" => Some(Self::Fetch),
-            "subagent" => Some(Self::Subagent),
+            "subagent" | "thread" | "agents" => Some(Self::Subagent),
+            "git" => Some(Self::Git),
+            "deploy" | "deployment" | "release" => Some(Self::Deploy),
             _ => None,
         }
     }
@@ -234,9 +242,56 @@ impl Policy {
         match effect {
             Effect::ReadOnly => (PermissionAction::Read, tool.to_owned()),
             Effect::Write(diff) => (PermissionAction::Edit, diff.path.clone()),
-            Effect::Execute { command, .. } => (PermissionAction::Shell, command.clone()),
+            Effect::Execute { command, .. } => {
+                let action = match tool {
+                    "git" => PermissionAction::Git,
+                    "deploy" => PermissionAction::Deploy,
+                    _ => PermissionAction::Shell,
+                };
+                (action, command.clone())
+            }
             Effect::Fetch { url } => (PermissionAction::Fetch, url.clone()),
         }
+    }
+
+    /// Loads `.truecode/permissions.toml` and merges JSON settings rules.
+    ///
+    /// Order is settings allow, settings ask, project file rules, then settings
+    /// deny. A `deny` in settings is therefore absolute, while a project's own
+    /// file rules can still narrow broader settings allows.
+    pub fn load_with_settings(root: &Path) -> Result<Self, String> {
+        let file = Self::load(root)?;
+        let loaded = tc_config::settings::Settings::load(root).map_err(|err| err.to_string())?;
+        let (allow, ask, deny) = loaded.settings.permissions.permission_specs();
+        let mut merged = Self::empty();
+        for spec in allow {
+            merged.push_spec(&spec.action, &spec.resource, RuleEffect::Allow, "settings.json")?;
+        }
+        for spec in ask {
+            merged.push_spec(&spec.action, &spec.resource, RuleEffect::Ask, "settings.json")?;
+        }
+        merged.rules.extend(file.rules);
+        for spec in deny {
+            merged.push_spec(&spec.action, &spec.resource, RuleEffect::Deny, "settings.json")?;
+        }
+        Ok(merged)
+    }
+
+    fn push_spec(
+        &mut self,
+        action: &str,
+        resource: &str,
+        effect: RuleEffect,
+        origin: &str,
+    ) -> Result<(), String> {
+        let Some(action) = PermissionAction::parse(action) else {
+            return Ok(());
+        };
+        GlobBuilder::new(resource).literal_separator(false).build().map_err(|err| {
+            format!("Invalid glob `{resource}` in rule for {} in {origin}: {err}", action.label())
+        })?;
+        self.rules.push(Rule { action, resource: resource.to_owned(), effect });
+        Ok(())
     }
 }
 

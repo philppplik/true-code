@@ -25,7 +25,8 @@
 //! file that a pull request can turn into a backdoor, and the whole point of
 //! these is that they are cheap to read before you trust one.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// Directory inside `.truecode/` holding command files.
 pub const COMMANDS_DIR: &str = "commands";
@@ -112,21 +113,21 @@ pub enum CommandError {
 ///
 /// Returns an error if the directory exists but cannot be read.
 pub fn load(root: &Path) -> Result<Vec<UserCommand>, CommandError> {
-    let dir = root.join(tc_config::PROJECT_DIR).join(COMMANDS_DIR);
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(CommandError::Read { path: dir.display().to_string(), source });
-        }
-    };
+    let mut files: Vec<PathBuf> = Vec::new();
 
-    let mut commands = Vec::new();
-    for entry in entries {
-        let path = entry
-            .map_err(|source| CommandError::Read { path: dir.display().to_string(), source })?
-            .path();
+    // Lowest priority first; later files replace earlier commands with the same name.
+    if let Some(dir) = tc_config::settings::user_dir() {
+        push_markdown_dir(&mut files, &dir.join(COMMANDS_DIR));
+    }
+    if let Some(home) = tc_config::settings::home_dir() {
+        push_markdown_dir(&mut files, &home.join(".claude").join(COMMANDS_DIR));
+    }
+    files.extend(crate::plugins::command_files(root));
+    push_markdown_dir(&mut files, &root.join(".claude").join(COMMANDS_DIR));
+    push_markdown_dir(&mut files, &root.join(tc_config::PROJECT_DIR).join(COMMANDS_DIR));
 
+    let mut commands: BTreeMap<String, UserCommand> = BTreeMap::new();
+    for path in files {
         if path.extension().is_none_or(|ext| ext != "md") {
             continue;
         }
@@ -139,15 +140,22 @@ pub fn load(root: &Path) -> Result<Vec<UserCommand>, CommandError> {
             tracing::warn!(?path, "skipping command file: the name cannot be typed");
             continue;
         }
-
-        let text = std::fs::read_to_string(&path)
-            .map_err(|source| CommandError::Read { path: path.display().to_string(), source })?;
-
-        commands.push(parse(name, &text));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        commands.insert(name.to_owned(), parse(name, &text));
     }
+    Ok(commands.into_values().collect())
+}
 
-    commands.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(commands)
+fn push_markdown_dir(files: &mut Vec<PathBuf>, dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> =
+        entries.flatten().map(|entry| entry.path()).filter(|path| path.is_file()).collect();
+    paths.sort();
+    files.extend(paths);
 }
 
 /// Splits optional YAML frontmatter from the body.
