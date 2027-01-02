@@ -6,6 +6,61 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the version is `0.x`, breaking changes can land in a minor release.
 
+## [0.5.0] - 2027-01-02
+
+### Added
+
+- **Labs wave.** 26 opt-in Labs features: the 25 highest-value ideas from
+  `docs/LABS-IDEAS.md` plus `blood`. Security helpers (`secret-gate` blocks
+  commits and real deploys containing secrets, `tripwire` confirms sensitive
+  files, `policy-guard` warns on weakened rules, `prompt-shield`, `net-ledger`),
+  extension and prompt tools (`extension-inspector`, `plugin-preview`,
+  `hook-debugger`, `hook-templates`, `skill-linter`, `prompt-compat`,
+  `prompt-playground`, `mcp-catalog`, `labs-manifest`, `tool-hints`), delivery
+  helpers (`deploy-canary`, `release-notes`, `ci-triage`, `format-changed`,
+  `deps-diff`, `docker-preflight`, `diff-summary`, `blood-probe`) and thread
+  controls (`thread-budget`, `thread-mailbox`). `truecode labs enable all`,
+  `labs run <id>` and `labs manifest [json]` manage them; every feature stays
+  off by default.
+- **Persistent subagent threads and orchestrator.** Subagents keep durable
+  thread trees under `.truecode/threads/`, exchange typed messages and return
+  results to their parent. Built-in agents: explore, reviewer, builder, tester
+  and orchestrator. `truecode threads [--json]` renders the tree.
+- **Extensions, Git and deploy tools.** `git` and `deploy` tools with bounded
+  arguments and approval on every mutation or real deploy; MCP presets now
+  explain capabilities, environment requirements and risk; plugins, skills,
+  hooks and extension sources are inspectable with `plugins explain`,
+  `plugins preview`, `skills --lint`, `hooks add --template` and
+  `mcp explain`.
+- **`/settings` wave 1.** Five new TUI tabs — Models, Context, LSP, Security
+  and Repair — with visible defaults, editing and user-config persistence
+  (`save_models`, `save_context`, `save_lsp`, `save_security`, `save_repair`).
+  The settings screen now has eleven tabs and a two-row tab bar.
+- **Thread persistence hardening.** Cross-process lock file plus reload-merge,
+  unique temp files and atomic replace, last-good `.bak`, corrupt-registry
+  quarantine (max 5), normalization on load/save, and hard growth caps (500
+  messages, 256 nodes, 64 children per node, 2 MiB registry). Thread budget
+  snapshots and a mailbox digest are exposed to the agent.
+- **Documentation.** New `docs/LABS.md` feature guide and safety model; the
+  ranked top-25 table and implementation notes in `docs/LABS-IDEAS.md`;
+  README and `docs/INSTALL.md` updated for Labs, hardened threads and the
+  eleven settings tabs.
+
+### Fixed
+
+- Thread registries survive concurrent subagent writers instead of losing
+  updates, recover from truncated or corrupt JSON via `.bak`, and stay bounded
+  in size.
+- Hook post-tool failures are appended to output, `.mcp.json` rejects non-object
+  documents, and `mcp add --arg -y` no longer fails on hyphenated arguments.
+
+### Tests
+
+- Release suites pass on Windows: tc-agent 156 tests (including 25 thread
+  tests), tc-tools labs and git tests, tc-tui 89 tests and tc-config 93 tests.
+- CI passed on Ubuntu, Windows and macOS with format, clippy, docs, MSRV and
+  dependency-advisory checks.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
@@ -231,5 +286,8 @@ command, and read about inside the program.
   metadata range) and URLs with embedded credentials.
 - Project instruction and skill files are capped in size and never executed.
 
-[Unreleased]: https://github.com/philppplik/true-code/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/philppplik/true-code/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/philppplik/true-code/releases/tag/v0.5.0
+[0.4.0]: https://github.com/philppplik/true-code/releases/tag/v0.4.0
+[0.3.0]: https://github.com/philppplik/true-code/releases/tag/v0.3.0
 [0.2.0]: https://github.com/philppplik/true-code/releases/tag/v0.2.0

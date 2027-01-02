@@ -36,12 +36,12 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 
 ## Status
 
-**v0.4.0 — a coding agent you can trust with your repository, in a terminal
-UI, the CLI and a native desktop app.** New in this release: a project
-website, downloadable desktop apps for Windows, macOS and Linux, reasoning
-effort that maps to every provider, a local error log, a richer TUI (history,
-selection, word navigation, mouse scrolling, more slash commands) and a
-desktop sidebar built around recent chats. What works today:
+**v0.5.0 — a coding agent you can trust with your repository, in a terminal
+UI, the CLI and a native desktop app.** New in this release: 26 opt-in Labs
+features (the 25 highest-value ideas from `docs/LABS-IDEAS.md` plus Blood),
+hardened persistent subagent threads with an orchestrator, project extensions
+overview, the `git` and `deploy` tools, and `/settings` with eleven tabs that
+also cover model routing, context, LSP, secrets and repair. What works today:
 
 - **Agent loop with tools.** The agent reads your actual code before answering:
   `read_file`, `list_dir`, `glob`, `grep`, `todo`, `webfetch` — and in write mode
@@ -90,14 +90,17 @@ desktop sidebar built around recent chats. What works today:
   need no key; tool calls and prompt-cache accounting work on every one
   ([ADR 0015](docs/adr/0015-providers-themes-and-boot.md)).
 - **Themes and deep customisation.** Thirteen built-in themes (including the
-  `brand` Mesh palette) and a `/settings` screen with six tabs — Theme, Colors,
-  Style, Boot, Chat, Spend — that applies live: accent, alternate, mint, warn,
+  `brand` Mesh palette) and a `/settings` screen with eleven tabs — Theme, Colors,
+  Style, Boot, Chat, Spend, Models, Context, LSP, Security, Repair — that
+  applies live within the session: accent, alternate, mint, warn,
   danger, text, muted, border, surface, on-accent, background and logo colours,
   border style, ASCII glyphs, bold, italic, logo style, the true-code wordmark
   font (gradient, mono, block), boot timing, transcript detail, loader style,
   timestamps, tool arguments, and session, daily and monthly spend limits.
   Custom themes load from `.truecode/themes/<name>.toml` or the user config;
-  settings are saved to your user config, never the repository.
+  settings are saved to your user config, never the repository. Models, context,
+  LSP, security and repair settings are persisted there and loaded on the next
+  start.
 - **A TUI with a session sidebar** — model, mode, spend, cache hit rate, context
   gauge, active theme, the model's plan and the proof verdict at a glance,
   slash-command suggestions, and an About screen with the licences.
@@ -241,7 +244,8 @@ In the TUI: `Enter` sends · `Esc` aborts the running turn · `/` lists commands
 `/handoff` writes a session summary · `/model` picks a model with live
 suggestions · `/chats` resumes an earlier conversation · `/spent` shows spend
 totals with a 14-day sparkline · `/limit` sets session, daily and monthly spend
-caps · `/settings` opens themes, colours, style, boot, chat and spend · `/agents`
+caps · `/settings` opens themes, colours, style, boot, chat, spend, models,
+context, LSP, security and repair · `/agents`
 lists subagents · `/context` shows the live context report · `/permissions` shows
 or tests permission rules · `/lsp` lists local language servers · `/fix` runs the
 repair loop · `/review` reviews the current diff read-only · `/report` writes a
@@ -358,7 +362,10 @@ Subagents run through the `subagent` tool in their own persistent **thread**,
 with a fresh context window, capped budget and the same approval path as the
 parent. Threads are stored under `.truecode/threads/<root-id>.json` and form a
 tree: every child has a parent, siblings and children, and the tree survives the
-session.
+session. Concurrent writers merge under a lock file, writes use a unique temp
+file and atomic replace, the last valid copy is kept as `.bak`, corrupt files
+are quarantined, and history growth is capped (500 messages, 256 nodes, 64
+children per node, 2 MiB per registry).
 
 Built-ins:
 
@@ -673,23 +680,38 @@ from young software, we adapt early and aim to be first to build with it.
 
 **true-code Labs** is where experimental features live that may not be suitable
 for production-critical work because of uncertainty or instability. Labs
-features are **opted out by default** — a fresh install has none active.
+features are **opted out by default** — a fresh install has none active. The
+current build ships 26 opt-in features: the 25 prioritized ideas from
+`docs/LABS-IDEAS.md` plus `blood`.
 
 ```bash
-truecode labs                  # available Labs features and current state
-truecode labs enable blood     # opt in per project (--global for per-device)
-truecode labs disable blood
+truecode labs                        # available Labs features and current state
+truecode labs enable secret-gate     # opt in per project (--global for per-device)
+truecode labs enable all             # opt in to every implemented feature
+truecode labs disable all
+truecode labs manifest [json]        # machine-readable capability manifest
+truecode labs run <id> [args]        # run a feature on demand
 ```
 
-Blood is the first Labs feature: a local `blood` tool (`version`, `check`,
+Implemented Labs features include `secret-gate` (blocks commits and deploys that
+contain secrets), `tripwire` (confirms sensitive-file edits), `policy-guard`
+(warns on weakened permission rules), `prompt-shield` (warns on suspicious tool
+output), `net-ledger` (redacted network log), `deploy-canary` (rollout plan),
+`release-notes`, `ci-triage`, `format-changed`, `deps-diff`,
+`docker-preflight`, `diff-summary`, `hook-templates`, `hook-debugger`,
+`skill-linter`, `extension-inspector`, `plugin-preview`, `mcp-catalog`,
+`prompt-compat`, `prompt-playground`, `tool-hints`, `blood-probe`, `labs-manifest`,
+`thread-budget` and `thread-mailbox`. Every feature is listed by `truecode labs`
+and documented in [docs/LABS.md](docs/LABS.md).
+
+Blood stays a separate Labs feature: a local `blood` tool (`version`, `check`,
 `lint`, `test`, `guide`) that only appears in full mode after opt-in and never
 downloads or installs anything. Nothing in Labs bypasses permission rules,
 approval prompts, workspace boundaries or secret redaction.
 
-Read [docs/LABS.md](docs/LABS.md) for the stance and safety model, and
-[docs/LABS-IDEAS.md](docs/LABS-IDEAS.md) for 50 precise Labs feature ideas
-across UI/UX (human and AI), security, functionality/technical depth, and
-compatibility/intuitiveness.
+Read [docs/LABS.md](docs/LABS.md) for the stance, safety model and feature
+guide, and [docs/LABS-IDEAS.md](docs/LABS-IDEAS.md) for all 50 Labs feature
+ideas and the top-25 ranking.
 
 ```bash
 truecode deploy   # dry-run deployment provider plan for this project
@@ -820,7 +842,9 @@ Thirteen themes ship built in: `midnight` (default), `aurora`, `sunset`,
 Everything applies immediately and is saved to the **user** config
 (`~/.config/true-code/config.toml` on Unix,
 `%APPDATA%	rue-code\config\config.toml` on Windows), never into the
-repository. To make a theme
+repository. The extra tabs edit model routing (`models`), repository-map limits
+(`context`), LSP diagnostics (`lsp`), secret redaction (`security`) and repair
+attempts (`repair`). To make a theme
 for a project, drop a TOML file in `.truecode/themes/<name>.toml`: set `name` to
 the built-in theme it starts from and override any colour or style field.
 
@@ -926,6 +950,8 @@ Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 ## Documentation
 
 - [docs/INSTALL.md](docs/INSTALL.md) — install, update, providers, commands, hooks, MCP, CI, troubleshooting, desktop app
+- [docs/LABS.md](docs/LABS.md) — Labs stance, safety model and feature guide
+- [docs/LABS-IDEAS.md](docs/LABS-IDEAS.md) — all 50 Labs ideas and the top-25 ranking
 - [design/index.html](design/index.html) — live design-system documentation
 - [docs/UX-AUDIT-2026-12.md](docs/UX-AUDIT-2026-12.md) — user-journey, human-centred-design and UI/UX audit
 - [docs/adr/](docs/adr/) — architecture decision records
