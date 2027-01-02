@@ -373,7 +373,7 @@ const ULTRA_STEP_TICKS: u64 = 24;
 
 /// Animated gradient for ultra effort: cycles coral -> amber -> jade -> azure.
 ///
-/// The step is intentionally slow (see [`ULTRA_STEP_TICKS`]); ultra effort should
+/// The step is intentionally slow (see `ULTRA_STEP_TICKS`); ultra effort should
 /// signal depth, not blink at the user.
 #[must_use]
 pub fn ultra_colour(index: usize, width: usize, tick: u64) -> Color {
