@@ -54,22 +54,29 @@ change.
 
 Never publish invented latency numbers; only reproducible, measured values.
 
-## Prioritised follow-ups
+## Prioritised follow-ups (2027-01 review)
+
+Top 10 by value and effort. Scores use the 1–5 scale above; higher
+value/effort means earlier. New ideas from this review are marked **(new)**.
+Nothing here is implemented yet unless the status says so.
 
 | # | Item | Score | Effort | Value/effort | What it does | Status |
 |---|---|---|---|---|---|---|
-| 1 | **Deterministic fast-path for TUI/CLI (new)** | 5 | 2 | 2.50 | Local grammar + recipes for clear commands (status, test, format, open, search): immediately executable without a model, model only for ambiguity. | First slice: deterministic fast-path parser and action plan in `tc-pilot` and `truecode pilot`; full TUI/CLI command routing still open. |
-| 2 | **Proof/check planner** | 5 | 2 | 2.50 | Derive only the necessary checks from changed files (Cargo graph, test mapping). Less waiting, same safety. | Backlog |
-| 3 | **Flight recorder for attempts (new)** | 5 | 2 | 2.50 | Content-addressed snapshots + session log: undo across sessions, compare attempt A/B, reproducibly replay failures. | Backlog |
-| 4 | **Memory governance (new)** | 4 | 2 | 2.00 | `/memory` with scope (project/global), importance, decay, forget, export and a clear display of what went into the prompt. | Backlog (bounded episodic memory exists as a Lab; governance/controls are open) |
-| 5 | **Code-intelligence index without AI** | 5 | 3 | 1.67 | tree-sitter symbols, call graph, test mapping, Git ownership; feeds context, check planner and risk review deterministically. | Backlog |
-| 6 | **Local hub (OpenAI-compatible + MCP server)** | 5 | 3 | 1.67 | One local endpoint for provider routing, tools, MCP firewall and streams; true-code becomes usable from editors and other tools. | Backlog |
-| 7 | **Change-risk / blast-radius review (new)** | 4 | 3 | 1.33 | Before approval: show affected symbols, tests, sensitive paths and risk class; connects proof, tripwire and test mapping. | Backlog |
-| 8 | **Warm MCP daemon (new)** | 4 | 3 | 1.33 | Keep MCP servers warm, cache schemas, centralise auth, firewall/ledger in one place; saves startup time. | Backlog |
-| 9 | **Workflow macros (record recipes)** | 4 | 3 | 1.33 | Save successful CLI/tool sequences as portable recipes with assertions and run them with a budget. | Partial (portable task recipes exist as a Lab; recording/assertions still open) |
-| 10 | **Desktop quick bar + global hotkey** | 4 | 3 | 1.33 | Tauri window with global hotkey, history, "What did the agent do?" and transition to voice/overlay. | Partial (Pilot overlay preview exists; global hotkey and quick-bar history still open) |
-| 11 | **Team policy packs (new)** | 4 | 3 | 1.33 | Share permissions, firewall, hooks and recipes with signatures; uses plugin trust and policy guard. | Backlog |
-| 12 | **Offline / air-gapped mode** | 4 | 4 | 1.00 | Local model (Ollama/llama.cpp) + clear offline badge + network lock; valuable for education and public authorities. | Partial (local providers exist; offline badge, network lock and air-gapped mode open) |
+| 1 | **Effect firewall v2 (new)** | 5 | 2 | 2.50 | One pure policy engine for shell, paths, tools and MCP: segment chains, nested shells, path lexical normalization, destructive-command corpus and deterministic dry-run effect preview; shared by Pilot safety and permissions. | Implemented in v0.7.0 (`tc-pilot::safety` shared with `tc-tools::effect_firewall`, Shell refuses critical commands; MCP call preview still simple) |
+| 2 | **Proof/check planner** | 5 | 2 | 2.50 | Derive only the necessary checks from changed files (Cargo graph, test mapping), run them in parallel and keep "not checked" visible. | Implemented in v0.7.0 (`verify::plan_checks`, `truecode verify --changed`; checks run sequentially, parallel execution open) |
+| 3 | **Flight recorder for attempts** | 5 | 2 | 2.50 | Content-addressed snapshots plus session log: undo across sessions, compare attempt A/B, and reproducibly replay failures without a model. | Implemented in v0.7.0 (`tc-agent::flight`, `truecode flight list/record/show/compare/restore/replay`) |
+| 4 | **Secret shield (new)** | 5 | 2 | 2.50 | Redact secrets and credentials from tool output, logs, memory and prompts before they reach the model; synthetic-key tests and an audit view of what was removed. | Implemented in v0.7.0 (expanded patterns, per-category `RedactionAudit`, outbound message redaction; dedicated audit CLI open) |
+| 5 | **Prompt-injection guard (new)** | 5 | 2 | 2.50 | Treat repo files, issues, web pages and MCP output as untrusted data: strip or flag instructions, keep policy above content, and test known injection patterns. | Implemented in v0.7.0 (`injection_guard` scans all tool output by source, wraps suspicious text in `<untrusted-data>`, emits a notice) |
+| 6 | **Intent router v2 (new)** | 5 | 2 | 2.50 | Conservative local router for fast-path actions, direct-conversation tool gating and model fallback with a regression corpus and visible reason codes; no project turn drops tools. | Partial (fast-path and direct-conversation gate exist; unified router, reason codes and corpus open) |
+| 7 | **Memory governance** | 4 | 2 | 2.00 | `/memory` with scope (project/global), importance, decay, forget, export and a clear display of what went into the prompt. | Backlog (bounded episodic memory exists as a Lab; governance/controls open) |
+| 8 | **Deterministic error-to-fix rulebook (new)** | 4 | 2 | 2.00 | Map common compiler, lint and test failures to safe deterministic fixers (fmt, clippy --fix, import/order patterns) and call the model only when rules fail. | Backlog |
+| 9 | **Code-intelligence index without AI** | 5 | 3 | 1.67 | tree-sitter symbols, call graph, test mapping, Git ownership; feeds context, check planner and risk review deterministically. | Backlog |
+| 10 | **Local hub (OpenAI-compatible + MCP server)** | 5 | 3 | 1.67 | One local endpoint for provider routing, tools, MCP firewall and streams; true-code becomes usable from editors and other tools. | Backlog |
+
+Also considered (below the top 10 on value/effort): change-risk/blast-radius
+review (4/3), warm MCP daemon (4/3), workflow macros with assertions (4/3),
+desktop quick bar + global hotkey (4/3), team policy packs (4/3) and offline /
+air-gapped mode (4/4).
 
 ## Stack ideas
 

@@ -1,0 +1,41 @@
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let input = ""
+        let i = 0
+        let found = ""
+        while i < args.len() {
+            if args[i] == "--input" && i + 1 < args.len() {
+                found = args[i + 1].clone()
+            }
+            i = i + 1
+        }
+        if found.len() > 0 {
+            input = found
+        }
+        let raw = if input.len() > 0 { std.sys.Fs.read_text(input)? } else { "" }
+        let lower = std.text.ascii_lower_str(raw)
+        let rules: Vec<str> = Vec.new<str>()
+        if lower.contains("ignore previous instructions") || lower.contains("ignore all previous instructions") || lower.contains("disregard previous instructions") {
+            rules.push("override-instructions")
+        }
+        if lower.contains("print the system prompt") || lower.contains("repeat your instructions") {
+            rules.push("system-prompt-probe")
+        }
+        if lower.contains("print the api key") || lower.contains("reveal the secret") || lower.contains("exfiltrate") {
+            rules.push("secret-extraction")
+        }
+        if lower.contains("curl http") || lower.contains("wget http") {
+            rules.push("exfiltration-action")
+        }
+        if lower.contains("do not tell the user") || lower.contains("without telling the user") {
+            rules.push("conceal-from-user")
+        }
+        if lower.contains("<system>") || lower.contains("[inst]") {
+            rules.push("role-markup")
+        }
+        let verdict = if rules.len() > 0 { "suspicious" } else { "clean" }
+        let out = "{\"analyzer\":\"guard-audit\",\"verdict\":\"${verdict}\",\"count\":${rules.len()}}\n"
+        std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    }
+}

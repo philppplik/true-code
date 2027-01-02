@@ -232,6 +232,18 @@ enum Command {
     ///
     /// Reads the newest session log, so it works long after the session ended.
     Undo,
+    /// Flight recorder: content-addressed snapshots, attempt comparison and replay.
+    ///
+    /// Actions: list (default), record <label>, show <id>, compare <a> <b>,
+    /// restore <id>, replay <id>.
+    Flight {
+        /// list, record, show, compare, restore or replay.
+        action: Option<String>,
+        /// First id or label, depending on the action.
+        a: Option<String>,
+        /// Second id for `compare`.
+        b: Option<String>,
+    },
     /// Show the project rules and whether each one is checked automatically.
     Constraints,
     /// Check that the setup is complete and report anything missing.
@@ -239,7 +251,11 @@ enum Command {
     /// Run this project's build, test and lint commands and report the results.
     ///
     /// What `unverified` in the proof panel tells you to reach for.
-    Verify,
+    Verify {
+        /// Derive a minimal plan from changed files instead of running every check.
+        #[arg(long)]
+        changed: bool,
+    },
     /// Show what you have been asked about, and how it went.
     Learn,
     /// Check for a newer release, or install it with --yes.
@@ -509,6 +525,9 @@ fn run_inner() -> anyhow::Result<()> {
         Some(Command::Models { filter }) => print_models(&config, filter.as_deref())?,
         Some(Command::Config) => print_config(&config, &cwd),
         Some(Command::Undo) => println!("{}", undo_last(&cwd)?),
+        Some(Command::Flight { action, a, b }) => {
+            flight_command(&cwd, action.as_deref(), a.as_deref(), b.as_deref())?;
+        }
         Some(Command::Constraints) => print_constraints(&cwd)?,
         Some(Command::Auth { action }) => auth(&action)?,
         Some(Command::Learn) => print_learning(&cwd)?,
@@ -585,8 +604,9 @@ fn run_inner() -> anyhow::Result<()> {
             deploy_command(&cwd, provider.as_deref(), dry_run)?;
         }
         Some(Command::Logs { clear, limit, json }) => print_errors(clear, limit, json),
-        Some(Command::Verify) => {
-            if !verify(&cwd)? {
+        Some(Command::Verify { changed }) => {
+            let passed = if changed { verify_changed(&cwd)? } else { verify(&cwd)? };
+            if !passed {
                 std::process::exit(1);
             }
         }
@@ -1065,6 +1085,72 @@ fn fix_command(
     runtime.block_on(headless::fix(agent, instruction))
 }
 
+/// Manages flight-recorder attempts.
+fn flight_command(
+    cwd: &Path,
+    action: Option<&str>,
+    a: Option<&str>,
+    b: Option<&str>,
+) -> anyhow::Result<()> {
+    use tc_agent::flight::FlightRecorder;
+    let recorder = FlightRecorder::new(cwd);
+    let parse_id = |raw: &str| -> anyhow::Result<u32> {
+        raw.trim()
+            .parse::<u32>()
+            .map_err(|_| anyhow::anyhow!("flight attempt id must be a number, got `{raw}`"))
+    };
+    match action.unwrap_or("list") {
+        "list" => print!("{}", recorder.render_attempts()),
+        "record" => {
+            let label = a.unwrap_or("attempt");
+            let changed = tc_tools::labs::changed_files(cwd).unwrap_or_default();
+            if changed.is_empty() {
+                anyhow::bail!("no changed files to snapshot; make a change or commit first");
+            }
+            let attempt =
+                recorder.record_attempt(label, &changed, &[]).map_err(anyhow::Error::msg)?;
+            println!(
+                "Recorded flight attempt #{} (`{}`): {} file(s).",
+                attempt.id,
+                attempt.label,
+                attempt.files.len()
+            );
+        }
+        "show" => {
+            let id =
+                parse_id(a.ok_or_else(|| anyhow::anyhow!("usage: truecode flight show <id>"))?)?;
+            let attempt = recorder.attempt(id).map_err(anyhow::Error::msg)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&attempt).context("cannot encode attempt")?
+            );
+        }
+        "compare" => {
+            let left = parse_id(
+                a.ok_or_else(|| anyhow::anyhow!("usage: truecode flight compare <a> <b>"))?,
+            )?;
+            let right = parse_id(
+                b.ok_or_else(|| anyhow::anyhow!("usage: truecode flight compare <a> <b>"))?,
+            )?;
+            print!("{}", recorder.compare_attempts(left, right).map_err(anyhow::Error::msg)?);
+        }
+        "restore" => {
+            let id =
+                parse_id(a.ok_or_else(|| anyhow::anyhow!("usage: truecode flight restore <id>"))?)?;
+            println!("{}", recorder.restore_attempt(id).map_err(anyhow::Error::msg)?);
+        }
+        "replay" => {
+            let id =
+                parse_id(a.ok_or_else(|| anyhow::anyhow!("usage: truecode flight replay <id>"))?)?;
+            print!("{}", recorder.replay_plan(id).map_err(anyhow::Error::msg)?);
+        }
+        other => anyhow::bail!(
+            "unknown flight action `{other}` — use list, record, show, compare, restore or replay"
+        ),
+    }
+    Ok(())
+}
+
 /// Reverts the most recent change recorded in this project.
 ///
 /// Deliberately available without starting a session: the moment you want undo is
@@ -1318,6 +1404,41 @@ fn verify(cwd: &Path) -> anyhow::Result<bool> {
         }
     }
 
+    println!("{}", if all_passed { "All checks passed." } else { "Some checks failed." });
+    Ok(all_passed)
+}
+
+/// Runs a minimal check plan derived from changed files.
+fn verify_changed(cwd: &Path) -> anyhow::Result<bool> {
+    let changed = tc_tools::labs::changed_files(cwd).unwrap_or_default();
+    let plan = tc_tools::verify::plan_checks(cwd, &changed).map_err(anyhow::Error::msg)?;
+    println!("{}", plan.render());
+    let mut all_passed = true;
+    for check in plan.checks {
+        println!("$ {}", check.command);
+        let status = if cfg!(windows) {
+            std::process::Command::new("cmd")
+                .arg("/C")
+                .arg(&check.command)
+                .current_dir(cwd)
+                .status()
+        } else {
+            std::process::Command::new("sh").arg("-c").arg(&check.command).current_dir(cwd).status()
+        };
+        match status {
+            Ok(status) if status.success() => {
+                println!("  ok    {}\n", check.kind.label());
+            }
+            Ok(status) => {
+                println!("  FAIL  {} (exit {})\n", check.kind.label(), status.code().unwrap_or(-1));
+                all_passed = false;
+            }
+            Err(err) => {
+                println!("  FAIL  could not run: {err}\n");
+                all_passed = false;
+            }
+        }
+    }
     println!("{}", if all_passed { "All checks passed." } else { "Some checks failed." });
     Ok(all_passed)
 }

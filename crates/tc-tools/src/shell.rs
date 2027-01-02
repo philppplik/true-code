@@ -102,6 +102,8 @@ impl Tool for Shell {
     ) -> Result<Effect, ToolError> {
         let command = required_str(&input, self.name(), "command")?;
         refuse_if_catastrophic(&command)?;
+        crate::effect_firewall::ensure_shell_allowed(&command)
+            .map_err(|detail| ToolError::InvalidInput { tool: "shell".to_owned(), detail })?;
         let shown = match profile_plan(&input, ctx, &command)? {
             Some(plan) => plan.display,
             None => command.clone(),
@@ -113,6 +115,8 @@ impl Tool for Shell {
     async fn run(&self, input: serde_json::Value, ctx: &ToolContext) -> Result<String, ToolError> {
         let command = required_str(&input, self.name(), "command")?;
         refuse_if_catastrophic(&command)?;
+        crate::effect_firewall::ensure_shell_allowed(&command)
+            .map_err(|detail| ToolError::InvalidInput { tool: "shell".to_owned(), detail })?;
         let plan = profile_plan(&input, ctx, &command)?;
 
         let child = match plan {
@@ -403,7 +407,7 @@ mod tests {
         let (_dir, ctx) = project();
 
         let effect = Shell
-            .preview(serde_json::json!({ "command": "git push --force origin main" }), &ctx)
+            .preview(serde_json::json!({ "command": "git push origin main" }), &ctx)
             .await
             .expect("the preview succeeds");
 

@@ -13,6 +13,7 @@
 //! [`CheckKind::Other`], which contributes nothing to a verdict — over-claiming
 //! evidence would defeat the entire point.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 /// What kind of assurance a command provides.
@@ -206,6 +207,252 @@ pub fn run_checks(root: &Path) -> Result<Vec<CommandOutcome>, String> {
     Ok(outcomes)
 }
 
+/// One check selected by the proof/check planner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedCheck {
+    /// What the check proves.
+    pub kind: CheckKind,
+    /// The command line.
+    pub command: String,
+    /// Why the planner selected it.
+    pub reason: String,
+}
+
+/// A minimal check plan derived from changed files.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CheckPlan {
+    /// Detected project type.
+    pub project: String,
+    /// Affected Rust packages, when a mapping was possible.
+    pub affected: Vec<String>,
+    /// Checks to run, cheapest first.
+    pub checks: Vec<PlannedCheck>,
+    /// Areas deliberately not covered, kept visible in the output.
+    pub not_checked: Vec<String>,
+}
+
+impl CheckPlan {
+    /// Plain-text plan for CLI output and proof reports.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut out = format!("Check plan ({} project)", self.project);
+        if !self.affected.is_empty() {
+            let _ = write!(out, ", affected: {}", self.affected.join(", "));
+        }
+        out.push('\n');
+        if self.checks.is_empty() {
+            out.push_str("\nChecks:\n  none needed\n");
+        } else {
+            out.push_str("\nChecks:\n");
+            for check in &self.checks {
+                let _ = writeln!(
+                    out,
+                    "  - [{}] {}  ({})",
+                    check.kind.label(),
+                    check.command,
+                    check.reason
+                );
+            }
+        }
+        if !self.not_checked.is_empty() {
+            out.push_str("\nNot checked:\n");
+            for note in &self.not_checked {
+                let _ = writeln!(out, "  - {note}");
+            }
+        }
+        out
+    }
+}
+
+fn has_extension(path: &str, extensions: &[&str]) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| extensions.iter().any(|wanted| ext.eq_ignore_ascii_case(wanted)))
+}
+
+fn rust_relevant(path: &str) -> bool {
+    has_extension(path, &["rs", "toml", "lock"])
+        || path.ends_with("build.rs")
+        || path.starts_with(".cargo/")
+}
+
+fn package_name(manifest: &Path, fallback: &str) -> String {
+    let Ok(raw) = std::fs::read_to_string(manifest) else {
+        return fallback.to_owned();
+    };
+    let mut in_package = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some((key, value)) = trimmed.split_once('=')
+            && key.trim() == "name"
+        {
+            return value.trim().trim_matches('"').to_owned();
+        }
+    }
+    fallback.to_owned()
+}
+
+#[allow(clippy::too_many_lines)]
+fn rust_plan(root: &Path, changed: &[String]) -> CheckPlan {
+    let mut plan = CheckPlan {
+        project: "Rust".to_owned(),
+        affected: Vec::new(),
+        checks: Vec::new(),
+        not_checked: Vec::new(),
+    };
+    let has_rs = changed.iter().any(|path| has_extension(path, &["rs"]));
+    if changed.is_empty() {
+        plan.checks.push(PlannedCheck {
+            kind: CheckKind::Build,
+            command: "cargo build --workspace".to_owned(),
+            reason: "no changed files detected; full project check".to_owned(),
+        });
+        plan.checks.push(PlannedCheck {
+            kind: CheckKind::Test,
+            command: "cargo test --workspace".to_owned(),
+            reason: "no changed files detected; full project check".to_owned(),
+        });
+        plan.checks.push(PlannedCheck {
+            kind: CheckKind::Lint,
+            command: "cargo clippy --workspace -- -D warnings".to_owned(),
+            reason: "no changed files detected; full project check".to_owned(),
+        });
+        return plan;
+    }
+    if !changed.iter().any(|path| rust_relevant(path)) {
+        plan.not_checked =
+            vec!["build, lint and tests: only documentation or non-code files changed".to_owned()];
+        return plan;
+    }
+    let mut workspace_wide = false;
+    for path in changed {
+        if !rust_relevant(path) {
+            continue;
+        }
+        if matches!(path.as_str(), "Cargo.toml" | "Cargo.lock" | "build.rs")
+            || path.starts_with(".cargo/")
+        {
+            workspace_wide = true;
+            continue;
+        }
+        if let Some(rest) = path.strip_prefix("crates/")
+            && let Some((dir, _)) = rest.split_once('/')
+        {
+            let manifest = root.join("crates").join(dir).join("Cargo.toml");
+            if manifest.is_file() {
+                let name = package_name(&manifest, dir);
+                if !plan.affected.contains(&name) {
+                    plan.affected.push(name);
+                }
+                continue;
+            }
+        }
+        if has_extension(path, &["rs"]) || path.ends_with("Cargo.toml") {
+            workspace_wide = true;
+        }
+    }
+    plan.affected.sort();
+    if workspace_wide
+        || (plan.affected.is_empty() && changed.iter().any(|path| rust_relevant(path)))
+    {
+        if has_rs {
+            plan.checks.push(PlannedCheck {
+                kind: CheckKind::Lint,
+                command: "cargo fmt --all -- --check".to_owned(),
+                reason: "Rust sources changed".to_owned(),
+            });
+        }
+        plan.checks.push(PlannedCheck {
+            kind: CheckKind::Test,
+            command: "cargo test --workspace".to_owned(),
+            reason: "root manifest or shared Rust source changed".to_owned(),
+        });
+        plan.checks.push(PlannedCheck {
+            kind: CheckKind::Lint,
+            command: "cargo clippy --workspace --all-targets -- -D warnings".to_owned(),
+            reason: "root manifest or shared Rust source changed".to_owned(),
+        });
+        plan.not_checked.push("platforms other than the current host".to_owned());
+        plan.not_checked.push("behaviour not covered by the project's tests".to_owned());
+    } else {
+        if has_rs {
+            plan.checks.push(PlannedCheck {
+                kind: CheckKind::Lint,
+                command: "cargo fmt --all -- --check".to_owned(),
+                reason: "Rust sources changed".to_owned(),
+            });
+        }
+        for package in &plan.affected {
+            plan.checks.push(PlannedCheck {
+                kind: CheckKind::Test,
+                command: format!("cargo test -p {package}"),
+                reason: format!("changed files are in package {package}"),
+            });
+            plan.checks.push(PlannedCheck {
+                kind: CheckKind::Lint,
+                command: format!("cargo clippy -p {package} --all-targets -- -D warnings"),
+                reason: format!("changed files are in package {package}"),
+            });
+        }
+        plan.not_checked.push(format!(
+            "workspace-wide tests outside affected crates ({})",
+            plan.affected.join(", ")
+        ));
+        plan.not_checked.push("platforms other than the current host".to_owned());
+        plan.not_checked.push("behaviour not covered by the project's tests".to_owned());
+    }
+    plan
+}
+
+/// Plans the smallest useful set of checks from changed files.
+///
+/// The plan is deterministic and read-only. Rust changes map to affected
+/// workspace packages; root manifest changes widen to the workspace. Docs-only
+/// changes plan no build or tests. `not_checked` always states what the plan
+/// does not prove.
+pub fn plan_checks(root: &Path, changed: &[String]) -> Result<CheckPlan, String> {
+    let profile = detect(root).ok_or_else(|| {
+        "No known project type detected. Add a Cargo.toml, go.mod, pyproject.toml or package.json."
+            .to_owned()
+    })?;
+    if profile.name == "Rust" {
+        return Ok(rust_plan(root, changed));
+    }
+    let mut plan = CheckPlan {
+        project: profile.name.to_owned(),
+        affected: Vec::new(),
+        checks: Vec::new(),
+        not_checked: Vec::new(),
+    };
+    let code_changed = changed.is_empty()
+        || changed
+            .iter()
+            .any(|path| !has_extension(path, &["md", "txt", "rst", "adoc", "png", "jpg", "svg"]));
+    if code_changed {
+        for check in profile.checks {
+            plan.checks.push(PlannedCheck {
+                kind: check.kind,
+                command: check.command.to_owned(),
+                reason: if changed.is_empty() {
+                    "no changed files detected; full project check".to_owned()
+                } else {
+                    "changed files may affect the project".to_owned()
+                },
+            });
+        }
+        plan.not_checked
+            .push("targeted test mapping for this ecosystem is not available yet".to_owned());
+        plan.not_checked.push("platforms other than the current host".to_owned());
+    } else {
+        plan.not_checked.push("build, lint and tests: only documentation files changed".to_owned());
+    }
+    Ok(plan)
+}
+
 /// Patterns that identify a lint. Checked first: `cargo clippy --tests` contains
 /// "test" but proves nothing about behaviour.
 const LINT_PATTERNS: &[&str] =
@@ -312,6 +559,53 @@ mod tests {
     #[test]
     fn classification_ignores_case() {
         assert_eq!(classify("CARGO TEST"), CheckKind::Test);
+    }
+
+    #[test]
+    fn rust_planner_maps_changed_crates_and_keeps_unchecked_visible() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("Cargo.toml"), "[workspace]\n").expect("file");
+        let crate_dir = dir.path().join("crates").join("demo");
+        std::fs::create_dir_all(&crate_dir).expect("dir");
+        std::fs::write(crate_dir.join("Cargo.toml"), "[package]\nname = \"tc-demo\"\n")
+            .expect("manifest");
+
+        let plan = plan_checks(
+            dir.path(),
+            &["crates/demo/src/lib.rs".to_owned(), "docs/guide.md".to_owned()],
+        )
+        .expect("plan");
+        assert_eq!(plan.affected, vec!["tc-demo".to_owned()]);
+        let commands: Vec<&str> = plan.checks.iter().map(|check| check.command.as_str()).collect();
+        assert!(commands.contains(&"cargo fmt --all -- --check"), "{commands:?}");
+        assert!(commands.contains(&"cargo test -p tc-demo"), "{commands:?}");
+        assert!(
+            commands.contains(&"cargo clippy -p tc-demo --all-targets -- -D warnings"),
+            "{commands:?}"
+        );
+        assert!(!commands.iter().any(|cmd| cmd.contains("--workspace")), "{commands:?}");
+        assert!(plan.not_checked.iter().any(|note| note.contains("outside affected crates")));
+        let rendered = plan.render();
+        assert!(rendered.contains("Not checked:"), "{rendered}");
+        assert!(rendered.contains("cargo test -p tc-demo"), "{rendered}");
+    }
+
+    #[test]
+    fn rust_planner_widens_for_manifest_changes_and_skips_docs_only() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("Cargo.toml"), "[workspace]\n").expect("file");
+        let plan = plan_checks(dir.path(), &["Cargo.lock".to_owned()]).expect("plan");
+        let commands: Vec<&str> = plan.checks.iter().map(|check| check.command.as_str()).collect();
+        assert!(commands.contains(&"cargo test --workspace"), "{commands:?}");
+        assert!(plan.checks.iter().any(|check| check.reason.contains("root manifest")));
+
+        let docs = plan_checks(dir.path(), &["README.md".to_owned(), "docs/a.md".to_owned()])
+            .expect("plan");
+        assert!(docs.checks.is_empty(), "docs only should not run tests: {docs:?}");
+        assert!(docs.not_checked.iter().any(|note| note.contains("documentation")));
+
+        let empty = plan_checks(dir.path(), &[]).expect("plan");
+        assert!(!empty.checks.is_empty(), "no diff falls back to the standard checks");
     }
 
     #[test]

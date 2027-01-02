@@ -52,7 +52,10 @@ pub use protocol::{
 pub use replay::{
     Card, LessonRecipe, RecipeAssertion, RecipeStep, ReplayError, ReplayPlan, ReplayStep,
 };
-pub use safety::{SafetyDecision, SafetyOutcome, evaluate};
+pub use safety::{
+    CriticalRisk, SafetyDecision, SafetyOutcome, evaluate, is_critical_delete_target,
+    normalize_path, sensitive_path_risk, shell_critical_risk,
+};
 pub use voice::{
     PrivacyState, STOP_LATENCY_BUDGET_MS, StopEvent, StopReason, StopSignal, TakeoverState,
     VoiceSession, VoiceState, detect_mouse_shake, is_stop_phrase,
