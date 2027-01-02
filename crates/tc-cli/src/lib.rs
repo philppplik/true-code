@@ -11,6 +11,7 @@
 
 mod headless;
 mod labs_extra;
+mod pilot;
 mod remote;
 mod sha256;
 mod update;
@@ -71,6 +72,7 @@ const EXAMPLES: &str = "Examples:
   truecode sessions                        list saved sessions for this project
   truecode agents                          list subagents available to the model
   truecode permissions [ACTION RESOURCE]   show or test .truecode/permissions.toml rules
+  truecode pilot \"scroll down\"          TrueCode Pilot local fast path, safety gate and modes
   truecode lsp [FILE]                      list local language servers or get diagnostics
   truecode context                         repository map and what the latest session sent
   truecode report [ID] [--format md|html|json] [--out FILE]   proof report
@@ -406,6 +408,17 @@ enum Command {
         /// Resource to test: a path, command line, URL or agent name.
         resource: Option<String>,
     },
+    /// TrueCode Pilot: deterministic fast path, safety gate and local action ledger.
+    Pilot {
+        /// Mode: guide, assist, drive or dry-run.
+        #[arg(long, default_value = "assist")]
+        mode: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Words to compile, or a subcommand: repl, replay <recipe.json>, modes.
+        words: Vec<String>,
+    },
     /// Show local language servers, or get diagnostics for one file.
     Lsp {
         /// File to ask the language server about; omit to list servers.
@@ -587,6 +600,7 @@ fn run_inner() -> anyhow::Result<()> {
         Some(Command::Permissions { action, resource }) => {
             permissions_command(&cwd, action.as_deref(), resource.as_deref())?;
         }
+        Some(Command::Pilot { mode, json, words }) => pilot::run(&mode, json, &words)?,
         Some(Command::Lsp { path }) => lsp_command(&cwd, path.as_deref())?,
         Some(Command::Context) => print_context(&config, &cwd),
         Some(Command::Report { session, format, out }) => {
@@ -1400,9 +1414,16 @@ fn doctor(config: &Config, cwd: &Path) -> bool {
 
     check(
         "permissions",
-        tc_tools::Policy::load_with_settings(cwd).map(|policy| match policy.rules.len() {
-            0 => "none set (.truecode/permissions.toml or settings.json)".to_owned(),
-            n => format!("{n} rule(s) in .truecode/permissions.toml and settings.json"),
+        tc_tools::Policy::load_with_settings(cwd).map(|policy| {
+            let built_in = policy.built_in_rule_count();
+            let user = policy.user_rule_count();
+            if user == 0 {
+                format!("{built_in} built-in default deny rule(s), no custom rules")
+            } else {
+                format!(
+                    "{built_in} built-in default deny rule(s), {user} user rule(s) in .truecode/permissions.toml and settings.json"
+                )
+            }
         }),
     );
     check(
@@ -2225,15 +2246,7 @@ fn labs_command(
     match action.unwrap_or("list") {
         "list" => {
             let config = Config::load(cwd)?;
-            println!("{}\n", tc_config::labs::describe_catalogue());
-            let enabled = config.labs.enabled.clone();
-            if enabled.is_empty() {
-                println!(
-                    "Enabled in this project: none (all Labs features are opted out by default)."
-                );
-            } else {
-                println!("Enabled in this project: {}", enabled.join(", "));
-            }
+            println!("{}\n", tc_config::labs::describe_status(&config.labs.enabled));
             println!(
                 "Enable with `truecode labs enable <id>` or `truecode labs enable all`. \
                  Run one with `truecode labs run <id> [args]`. Labs features are experimental, \
@@ -2334,11 +2347,12 @@ fn render_labs_manifest(manifest: &serde_json::Value) -> String {
             let on = feature["enabled"].as_bool().unwrap_or(false);
             let _ = writeln!(
                 out,
-                "  [{}] {:<20} {}  ({})",
+                "  [{}] {:<20} {}  ({})\n       Agent intervention: {}",
                 if on { "on" } else { "off" },
                 id,
                 feature["summary"].as_str().unwrap_or(""),
-                feature["required_mode"].as_str().unwrap_or("read-only")
+                feature["required_mode"].as_str().unwrap_or("read-only"),
+                feature["intervention"].as_str().unwrap_or("")
             );
         }
     }
@@ -2947,6 +2961,7 @@ fn help_text(cwd: &Path) -> String {
          \x20 sessions   list saved sessions (--continue, --session ID, --fork ID)\n\
          \x20 agents     list subagents available to the model\n\
          \x20 permissions [ACTION RESOURCE]  show or test .truecode/permissions.toml\n\
+         \x20 pilot      TrueCode Pilot deterministic commands, safety gate and modes\n\
          \x20 lsp [FILE]   list local language servers or get diagnostics for a file\n\
          \x20 context    repository map and what the latest session sent to the model\n\
          \x20 report [ID] [--format md|html|json] [--out FILE]   proof report\n\
@@ -3131,10 +3146,25 @@ fn help_topic(topic: &str) -> Option<&'static str> {
             "truecode permissions\n\n\
              Rules live in .truecode/permissions.toml as ordered [[rules]] entries with\n\
              action (read, edit, shell, fetch, subagent), resource (glob matched against a\n\
-             path, command line, URL or agent name) and effect (allow, ask, deny). The last\n\
-             matching rule wins; default is ask. Deny cannot be overridden by --yes or a\n\
-             session approval. Allow still respects constraints.toml. Test one case with\n\
-             `truecode permissions edit docs/guide.md`, or `/permissions` in the TUI.\n"
+             path, command line, URL or agent name) and effect (allow, ask, deny). Built-in\n\
+             default-deny rules protect secrets/credentials, critical config and destructive\n\
+             shell/git commands without configuration; they are listed first and labelled\n\
+             `[built-in default]`. The last matching rule wins; unmatched actions default\n\
+             to ask. Deny cannot be overridden by --yes or a session approval. Allow still\n\
+             respects constraints.toml. Test one case with `truecode permissions read .env`,\n\
+             or `/permissions` in the TUI.\n"
+        }
+        "pilot" => {
+            "truecode pilot\n\n\
+             TrueCode Pilot is the local deterministic desktop-agent base. `truecode pilot\n\
+             \"<utterance>\"` compiles clear English/German commands without a model,\n\
+             checks the mode and safety gate and prints the plan. Modes: guide (show/draw\n\
+             only), assist (asks before changes), drive (executes inside the gate) and\n\
+             dry-run (plan only). Use `truecode pilot repl` for a line-by-line session\n\
+             with a local action ledger, `truecode pilot modes` for the mode badges and\n\
+             `truecode pilot replay <recipe.json>` for a replay plan. This CLI slice\n\
+             previews and records plans; OS capture, clicks, typing and shell execution\n\
+             remain in the desktop runtime.\n"
         }
         "lsp" | "diagnostics" => {
             "truecode lsp\n\n\

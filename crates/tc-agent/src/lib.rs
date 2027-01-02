@@ -85,8 +85,27 @@ pub const LOOP_THRESHOLD: usize = 3;
 pub const SYSTEM_PROMPT: &str = "\
 You are true-code, a coding assistant working inside the user's project directory.
 
-Use the tools to look at the real code before answering. Do not guess at file
-contents, and do not describe code you have not read.
+When to use tools:
+- If the request depends on this project's files, code, commands, configuration,
+  or current state, use the tools to look at the real code before answering. Do
+  not guess at file contents, and do not describe code you have not read.
+- For general conversation, greetings, explanations of general concepts, or
+  creative writing (for example a poem, story, joke or translation) that do not
+  depend on the project, answer directly from your own knowledge and do not call
+  tools or read files. Do not inspect the repository unless the request needs it.
+- Use tools only when they add evidence you need, not as a routine first step.
+
+Output format (plain text for the CLI and TUI):
+- Reply in plain text. The CLI and TUI do not render rich text reliably: do not
+  use ANSI escapes, HTML, bold/italic markers such as ** or __, or Markdown
+  tables.
+- Keep lines short: aim for at most 78 characters and wrap at word boundaries.
+  Write short paragraphs of two to four sentences.
+- Use simple headings on their own line and bullets with '- ' or numbers.
+  Never use wide tables, box-drawing tables, multi-column layouts or ASCII art.
+- Put code and commands in fenced blocks with a language tag. Keep file paths
+  and identifiers inline.
+- Lead with the answer or the next action; skip preamble and filler.
 
 How to work:
 
@@ -316,6 +335,326 @@ const THREAD_TOOL_DESCRIPTION: &str = "Inspect and coordinate subagent threads. 
      and `result` (stored result of a thread). A subagent can talk to its parent and siblings while it \
      runs; unread messages are injected into its context at the next step, and its final report is always \
      delivered back to the parent.";
+
+/// Keywords that mean a request probably depends on the project and its tools.
+const PROJECT_MARKERS: &[&str] = &[
+    "file",
+    "files",
+    "folder",
+    "folders",
+    "directory",
+    "directories",
+    "path",
+    "paths",
+    "src",
+    "repo",
+    "repository",
+    "project",
+    "workspace",
+    "codebase",
+    "code",
+    "function",
+    "functions",
+    "class",
+    "struct",
+    "module",
+    "crate",
+    "package",
+    "cargo",
+    "test",
+    "tests",
+    "build",
+    "compile",
+    "git",
+    "commit",
+    "branch",
+    "diff",
+    "patch",
+    "edit",
+    "modify",
+    "save",
+    "write_file",
+    "read_file",
+    "search",
+    "grep",
+    "debug",
+    "bug",
+    "traceback",
+    "refactor",
+    "implement",
+    "docs",
+    "documentation",
+    "readme",
+    "config",
+    "terminal",
+    "shell",
+    "command",
+    "script",
+    "database",
+    "api",
+    "endpoint",
+    "server",
+    "install",
+    "delete",
+    "remove",
+    "rename",
+    "subagent",
+    "thread",
+    "tool",
+    "datei",
+    "dateien",
+    "ordner",
+    "verzeichnis",
+    "projekt",
+    "funktion",
+    "klasse",
+    "modul",
+    "bauen",
+    "kompilieren",
+    "bearbeiten",
+    "ändern",
+    "speichern",
+    "ausführen",
+    "befehl",
+    "suche",
+    "debuggen",
+    "doku",
+    "dokumentation",
+    "konfiguration",
+    "skript",
+    "datenbank",
+    "schnittstelle",
+    "installieren",
+    "löschen",
+    "entfernen",
+    "programm",
+];
+
+/// File-extension and path cues that also mark a project request.
+const PATH_CUES: &[&str] = &[
+    ".rs",
+    ".toml",
+    ".md",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".py",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".go",
+    ".java",
+    ".c",
+    ".h",
+    ".cpp",
+    ".sql",
+    ".sh",
+    ".html",
+    ".css",
+    "src/",
+    "./",
+    "../",
+    ".truecode",
+    ".github",
+];
+
+const CONVERSATION_GREETINGS: &[&str] = &[
+    "hi",
+    "hello",
+    "hey",
+    "hiya",
+    "yo",
+    "thanks",
+    "thank you",
+    "thx",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "how are you",
+    "who are you",
+    "what can you do",
+    "hallo",
+    "servus",
+    "moin",
+    "danke",
+    "guten morgen",
+    "guten abend",
+    "wer bist du",
+    "wie geht",
+];
+
+const CREATIVE_WORDS: &[&str] = &[
+    "poem",
+    "haiku",
+    "limerick",
+    "sonnet",
+    "rhyme",
+    "verse",
+    "story",
+    "joke",
+    "riddle",
+    "song",
+    "lyrics",
+    "fable",
+    "tale",
+    "gedicht",
+    "geschichte",
+    "witz",
+    "rätsel",
+    "lied",
+    "reim",
+    "erzählung",
+];
+
+const CREATIVE_PREFIXES: &[&str] = &[
+    "write a ",
+    "write me a ",
+    "write us a ",
+    "compose a ",
+    "tell me a ",
+    "tell a ",
+    "schreib ein ",
+    "schreib mir ein ",
+    "schreibe ein ",
+    "schreibe mir ein ",
+    "verfasse ",
+    "erzähl mir ",
+    "erzähle mir ",
+];
+
+const DIRECT_PREFIXES: &[&str] = &[
+    "translate",
+    "übersetze",
+    "explain",
+    "erklär",
+    "erkläre",
+    "define",
+    "definiere",
+    "what is",
+    "what are",
+    "who is",
+    "who was",
+    "why is",
+    "why does",
+    "how does",
+    "how do",
+    "how are you",
+    "was ist",
+    "was sind",
+    "wer ist",
+    "warum ist",
+    "warum",
+    "wie funktioniert",
+    "wie funktionieren",
+];
+
+const DEICTIC_WORDS: &[&str] = &[
+    "this", "that", "these", "those", "it", "above", "das", "dies", "diese", "dieser", "diesen",
+    "diesem", "es", "oben",
+];
+
+/// Latest real user prompt, skipping injected hook/thread context.
+fn latest_user_prompt(history: &[Message]) -> Option<String> {
+    history
+        .iter()
+        .rev()
+        .filter(|message| message.role == Role::User)
+        .map(Message::text_content)
+        .map(|text| text.trim().to_owned())
+        .find(|text| {
+            !text.is_empty()
+                && !text.starts_with("[SessionStart hook context]")
+                && !text.starts_with("[UserPromptSubmit hook context]")
+                && !text.starts_with("[Thread messages delivered")
+        })
+}
+
+/// Whether the conversation already contains tool activity. Once tools were
+/// used, later turns keep them: the task is evidently project work.
+fn history_has_tool_activity(history: &[Message]) -> bool {
+    history.iter().any(|message| {
+        message
+            .content
+            .iter()
+            .any(|block| matches!(block, Content::ToolCall(_) | Content::ToolResult(_)))
+    })
+}
+
+/// Deterministic guard for requests that need no project tools: greetings,
+/// general-knowledge questions and creative writing. Anything project-related
+/// or uncertain keeps the full tool set.
+fn is_direct_conversation(prompt: &str) -> bool {
+    let lower = prompt.trim().to_lowercase();
+    if lower.is_empty() || lower.chars().count() > 600 {
+        return false;
+    }
+    let words: Vec<&str> = lower
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '-'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let project_related = words.iter().any(|word| PROJECT_MARKERS.contains(word))
+        || PATH_CUES.iter().any(|cue| lower.contains(cue));
+    if project_related {
+        return false;
+    }
+
+    let greeting = CONVERSATION_GREETINGS.iter().any(|greeting| {
+        lower == *greeting
+            || lower.strip_prefix(greeting).is_some_and(|rest| {
+                rest.chars().next().is_some_and(|ch| ch == ' ' || "!,.:?".contains(ch))
+            })
+    });
+    if greeting {
+        return true;
+    }
+    if words.iter().any(|word| CREATIVE_WORDS.contains(word)) {
+        return true;
+    }
+    if CREATIVE_PREFIXES.iter().any(|prefix| lower.starts_with(prefix)) {
+        return true;
+    }
+    if DIRECT_PREFIXES.iter().any(|prefix| lower.starts_with(prefix)) {
+        let deictic = words.iter().any(|word| DEICTIC_WORDS.contains(word));
+        if !deictic {
+            return true;
+        }
+    }
+    false
+}
+
+/// Chooses the schemas to send on the next request. Direct-conversation turns
+/// omit tools so a short poem or greeting does not pay for thousands of tokens
+/// of tool descriptions; project turns keep every schema.
+fn tools_for_request(schemas: &[ToolSchema], history: &[Message]) -> Vec<ToolSchema> {
+    if history_has_tool_activity(history) {
+        return schemas.to_vec();
+    }
+    if let Some(prompt) = latest_user_prompt(history)
+        && is_direct_conversation(&prompt)
+    {
+        return Vec::new();
+    }
+    schemas.to_vec()
+}
+
+/// Rough token estimate used by the context report (about 4 chars per token).
+fn estimate_tokens(chars: usize) -> usize {
+    chars.div_ceil(4)
+}
+
+/// Characters occupied by the JSON schemas sent to the provider.
+fn tool_schema_chars(schemas: &[ToolSchema]) -> usize {
+    schemas
+        .iter()
+        .map(|schema| {
+            schema.name.chars().count()
+                + schema.description.chars().count()
+                + serde_json::to_string(&schema.input_schema).map_or(0, |json| json.chars().count())
+                + 24
+        })
+        .sum()
+}
 
 /// Runs prompts against a provider, with tools and guard rails.
 #[derive(Debug)]
@@ -583,8 +922,7 @@ impl Agent {
 
         let repo_map_section = if config.context.repo_map {
             let summary = if config.labs_enabled("repo-map-focus") {
-                let ranked = tc_tools::labs_context::rank_repo_map(tool_ctx.root(), "", 40);
-                tc_tools::labs::redacted_preview(&ranked, 4_000)
+                tc_tools::labs_context::repo_map_prompt_section(tool_ctx.root())
             } else {
                 let map = repomap::load_or_build(tool_ctx.root(), config.context.max_files);
                 map.summary(4_000)
@@ -739,9 +1077,7 @@ impl Agent {
         if self.config.system_prompt.is_none() {
             let repo_map_section = if context.repo_map {
                 let summary = if self.config.labs_enabled("repo-map-focus") {
-                    let ranked =
-                        tc_tools::labs_context::rank_repo_map(self.tool_ctx.root(), "", 40);
-                    tc_tools::labs::redacted_preview(&ranked, 4_000)
+                    tc_tools::labs_context::repo_map_prompt_section(self.tool_ctx.root())
                 } else {
                     let map =
                         tc_tools::repomap::load_or_build(self.tool_ctx.root(), context.max_files);
@@ -1111,17 +1447,21 @@ impl Agent {
     /// `truecode context`.
     #[must_use]
     pub fn context_report(&self) -> String {
-        let mut text_chars = self.system_prompt.chars().count();
+        let system_chars = self.system_prompt.chars().count();
+        let mut message_chars = 0usize;
         let mut tool_calls = 0usize;
         let mut tool_counts: HashMap<String, usize> = HashMap::new();
         let mut files: Vec<String> = Vec::new();
         for message in &self.history {
             for block in &message.content {
                 match block {
-                    Content::Text { text } => text_chars += text.chars().count(),
+                    Content::Text { text } => message_chars += text.chars().count(),
                     Content::ToolCall(call) => {
                         tool_calls += 1;
                         *tool_counts.entry(call.name.clone()).or_insert(0) += 1;
+                        message_chars += call.name.chars().count()
+                            + serde_json::to_string(&call.input)
+                                .map_or(0, |json| json.chars().count());
                         if let Some(path) = call
                             .input
                             .get("path")
@@ -1132,38 +1472,58 @@ impl Agent {
                             files.push(path.to_owned());
                         }
                     }
-                    Content::ToolResult(_) => {}
+                    Content::ToolResult(result) => {
+                        message_chars +=
+                            result.call_id.chars().count() + result.output.chars().count();
+                    }
                 }
             }
         }
-        let estimated_tokens = text_chars / 4;
+        let schema_chars = tool_schema_chars(&self.schemas);
+        let system_tokens = estimate_tokens(system_chars);
+        let message_tokens = estimate_tokens(message_chars);
+        let schema_tokens = estimate_tokens(schema_chars);
+        let estimated_tokens = system_tokens + message_tokens + schema_tokens;
         let window = self.context_window().max(1);
         let percent = (f64::from(u32::try_from(estimated_tokens).unwrap_or(u32::MAX))
-            / f64::from(window))
-            * 100.0;
+            / f64::from(window)
+            * 100.0)
+            .min(100.0);
         let map = repomap::load_or_build(self.tool_ctx.root(), self.config.context.max_files);
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "Context — {estimated_tokens} of {window} tokens (~{percent:.1}% estimated)"
+            "Context — ~{estimated_tokens} of {window} tokens (~{percent:.1}% estimated)"
         );
         let model = self.model_id();
         let _ = writeln!(out, "  model        {model}");
-        let _ =
-            writeln!(out, "  messages     {} ({} tool call(s))", self.history.len(), tool_calls);
-        let _ = writeln!(out, "  system       {} chars", self.system_prompt.chars().count());
+        let _ = writeln!(
+            out,
+            "  messages     {} ({} tool call(s), ~{message_tokens} tokens)",
+            self.history.len(),
+            tool_calls
+        );
+        let _ = writeln!(
+            out,
+            "  system       {system_chars} chars (~{system_tokens} tokens, includes instructions and repo map)"
+        );
         let _ = writeln!(
             out,
             "  repo map     {} files, {} symbols",
             map.files.len(),
             map.symbol_count()
         );
+        let _ = writeln!(
+            out,
+            "  schemas      {} available (~{schema_tokens} tokens); direct-conversation turns send none",
+            self.schemas.len()
+        );
         if !tool_counts.is_empty() {
             let mut counts: Vec<(String, usize)> = tool_counts.into_iter().collect();
             counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             let rendered: Vec<String> =
                 counts.iter().map(|(tool, count)| format!("{tool}×{count}")).collect();
-            let _ = writeln!(out, "  tools        {}", rendered.join(", "));
+            let _ = writeln!(out, "  calls        {}", rendered.join(", "));
         }
         if files.is_empty() {
             out.push_str("  files read   none\n");
@@ -1176,7 +1536,7 @@ impl Agent {
                 if files.len() > 12 { " …" } else { "" }
             );
         }
-        out.push_str("\nContext is estimated from characters (about 4 chars per token); the provider reports exact usage per turn.");
+        out.push_str("\nContext is estimated from characters (about 4 chars per token); the provider reports exact usage per turn. The TUI context gauge uses the latest turn's prompt tokens, while session totals are cumulative and shown separately.");
         out
     }
 
@@ -1495,7 +1855,7 @@ impl Agent {
                 approved: false,
             });
             return Err(format!(
-                "Denied by project permission rule ({}): subagent {}.",
+                "Denied by permission policy ({}): subagent {}.",
                 permission.describe(),
                 def.name
             ));
@@ -1958,9 +2318,12 @@ impl Agent {
     /// Streams a single model turn and collects what it produced.
     async fn one_turn(&mut self, events: &mpsc::Sender<AgentEvent>) -> Result<Turn, String> {
         self.apply_pending_live_settings();
-        let request = Request::new(Some(self.system_prompt.clone()), self.history.clone())
-            .with_tools(self.schemas.clone())
+        let tools = tools_for_request(&self.schemas, &self.history);
+        let mut request = Request::new(Some(self.system_prompt.clone()), self.history.clone())
             .with_effort(self.effort);
+        if !tools.is_empty() {
+            request = request.with_tools(tools);
+        }
 
         let mut stream = self.provider.stream(request).await.map_err(|err| err.explain())?;
 
@@ -2103,11 +2466,15 @@ impl Agent {
         // prompt. A deny is final: neither --yes nor a session approval can
         // override it. An allow skips the prompt only when no project rule is
         // broken; constraints always keep their say.
-        let (action, resource) = Policy::classify(&effect, &call.name);
+        let (action, resource) = Policy::classify_call(&effect, &call.name, &call.input);
         let permission = self.policy.evaluate(action.label(), &resource);
         match permission.effect {
             RuleEffect::Deny => {
-                let summary = format!("{} — denied by project permission rule", effect.summary());
+                let summary = format!(
+                    "{} — denied by permission policy ({})",
+                    effect.summary(),
+                    permission.describe()
+                );
                 self.log.append(EventKind::ApprovalDecided {
                     call_id: call.id.clone(),
                     tool: call.name.clone(),
@@ -2115,7 +2482,7 @@ impl Agent {
                     approved: false,
                 });
                 return Gate::Failed(format!(
-                    "Denied by project permission rule ({}): {}. Do not retry this call; ask the user to adjust .truecode/permissions.toml if it should be allowed.",
+                    "Denied by permission policy ({}): {}. Do not retry this call; ask the user to adjust permissions if it should be allowed.",
                     permission.describe(),
                     effect.summary()
                 ));
@@ -3013,6 +3380,100 @@ mod tests {
         assert_eq!(
             instructions_section("# Project instructions\nBe brief."),
             "# Project instructions\nBe brief."
+        );
+    }
+
+    #[test]
+    fn the_system_prompt_asks_for_plain_short_text_in_the_cli() {
+        assert!(SYSTEM_PROMPT.contains("Output format (plain text for the CLI and TUI)"));
+        assert!(SYSTEM_PROMPT.contains("do not\n  use ANSI escapes"));
+        assert!(SYSTEM_PROMPT.contains("at most 78 characters"));
+        assert!(SYSTEM_PROMPT.contains("Markdown\n  tables") || SYSTEM_PROMPT.contains("Markdown"));
+        assert!(SYSTEM_PROMPT.contains("answer directly from your own knowledge"));
+    }
+
+    #[test]
+    fn direct_conversation_prompts_are_detected_without_project_keywords() {
+        for prompt in [
+            "Write a short poem about the sea.",
+            "hi",
+            "Hello!",
+            "Tell me a joke.",
+            "Explain what recursion is.",
+            "What is a monad?",
+            "Schreib mir ein kurzes Gedicht über den Herbst.",
+            "Was ist ein Monad?",
+            "Translate 'good morning' to German.",
+        ] {
+            assert!(is_direct_conversation(prompt), "expected direct conversation: {prompt}");
+        }
+        for prompt in [
+            "Fix the bug in src/lib.rs",
+            "write the docs guide",
+            "use a missing subagent",
+            "explain this error",
+            "rewrite src/lib.rs",
+            "write a function that sorts numbers",
+            "run the tests",
+            "read_file README.md",
+            "schreibe die Datei um",
+            "hello, please fix the build",
+            "explain this",
+        ] {
+            assert!(!is_direct_conversation(prompt), "expected project request: {prompt}");
+        }
+    }
+
+    #[test]
+    fn direct_conversation_requests_omit_tool_schemas_and_code_requests_keep_them() {
+        let tools = ToolSet::read_only();
+        let schemas: Vec<ToolSchema> = tools
+            .tools()
+            .iter()
+            .map(|tool| ToolSchema {
+                name: tool.name().to_owned(),
+                description: tool.description().to_owned(),
+                input_schema: tool.input_schema(),
+            })
+            .collect();
+        assert!(!schemas.is_empty());
+        let schema_chars = tool_schema_chars(&schemas);
+        let schema_tokens = estimate_tokens(schema_chars);
+        println!("read-only schemas: {schema_chars} chars ~{schema_tokens} tokens");
+        assert!(
+            schema_tokens > 500,
+            "tool schemas are a measurable part of the prompt: {schema_tokens} tokens"
+        );
+
+        let poem = [Message::user("Write a short poem about the sea.")];
+        assert!(
+            tools_for_request(&schemas, &poem).is_empty(),
+            "a poem should not pay for tool schemas"
+        );
+        let code = [Message::user("Fix the bug in src/lib.rs")];
+        assert_eq!(tools_for_request(&schemas, &code).len(), schemas.len());
+
+        let after_tool = [
+            Message::user("read src/lib.rs"),
+            Message {
+                role: Role::Assistant,
+                content: vec![Content::ToolCall(tc_core::ToolCall {
+                    id: "call-1".to_owned(),
+                    name: "read_file".to_owned(),
+                    input: serde_json::json!({"path": "src/lib.rs"}),
+                })],
+            },
+            Message::tool_results(vec![ToolResult {
+                call_id: "call-1".to_owned(),
+                output: "fn main() {}".to_owned(),
+                is_error: false,
+            }]),
+            Message::user("Write a short poem about the sea."),
+        ];
+        assert_eq!(
+            tools_for_request(&schemas, &after_tool).len(),
+            schemas.len(),
+            "tool activity in history keeps tools available"
         );
     }
 }

@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
-    EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+    EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -249,10 +249,72 @@ pub async fn run(
                             app.insert_char(ch);
                         }
                     }
-                    // Mouse wheel scrolls whatever is in front of the user:
-                    // the transcript, a proposed diff, or the About screen.
+                    // The suggestion popup takes hover, click and wheel first;
+                    // otherwise the wheel scrolls whatever is in front of the user.
                     Event::Mouse(mouse) => {
                         const WHEEL: u16 = 3;
+                        let completion_active = answer.is_none()
+                            && app.pending.is_none()
+                            && app.question.is_none()
+                            && app.settings.is_none()
+                            && app.about.is_none()
+                            && app.model_picker.is_none()
+                            && app.chats.is_none()
+                            && !labs_modal_open(&app)
+                            && app.completion_navigation_active();
+                        if completion_active {
+                            let size = terminal.inner.size()?;
+                            let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+                            let [_, input_area] = ratatui::layout::Layout::vertical([
+                                ratatui::layout::Constraint::Min(6),
+                                ratatui::layout::Constraint::Length(3),
+                            ])
+                            .areas(area);
+                            let total = app.completions().len();
+                            if let Some(popup) = crate::ui::completion_popup_rect(input_area, total) {
+                                let window = app.completion_window_start(crate::ui::COMPLETION_ROWS);
+                                match mouse.kind {
+                                    MouseEventKind::Moved => {
+                                        if let Some(row) = crate::ui::completion_row_at(
+                                            popup, mouse.column, mouse.row,
+                                        ) {
+                                            app.completion_set(window + row);
+                                            dirty = true;
+                                        }
+                                        continue;
+                                    }
+                                    MouseEventKind::Down(MouseButton::Left) => {
+                                        if let Some(row) = crate::ui::completion_row_at(
+                                            popup, mouse.column, mouse.row,
+                                        ) {
+                                            app.completion_set(window + row);
+                                            app.complete_slash();
+                                            dirty = true;
+                                            continue;
+                                        }
+                                    }
+                                    MouseEventKind::ScrollUp
+                                        if crate::ui::completion_popup_contains(
+                                            popup, mouse.column, mouse.row,
+                                        ) =>
+                                    {
+                                        app.completion_move(-1);
+                                        dirty = true;
+                                        continue;
+                                    }
+                                    MouseEventKind::ScrollDown
+                                        if crate::ui::completion_popup_contains(
+                                            popup, mouse.column, mouse.row,
+                                        ) =>
+                                    {
+                                        app.completion_move(1);
+                                        dirty = true;
+                                        continue;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
                         match mouse.kind {
                             MouseEventKind::ScrollUp => {
                                 if answer.is_some() {
@@ -900,6 +962,16 @@ fn handle_key(
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
 
+    // Enter accepts the highlighted suggestion until the input already equals it;
+    // an exact command still submits, so `/help` + Enter keeps working.
+    if key.code == KeyCode::Enter
+        && app.completion_navigation_active()
+        && app.selected_completion().is_some_and(|(name, _)| name != app.input.trim())
+    {
+        app.complete_slash();
+        return;
+    }
+
     match key.code {
         KeyCode::Char('c' | 'd') if ctrl => app.should_quit = true,
 
@@ -934,10 +1006,14 @@ fn handle_key(
         // Dropping the task drops the HTTP stream, which aborts the request.
         // One cancellation mechanism, no half-cancelled state to reason about.
         KeyCode::Esc => {
-            if let Some(handle) = run.take() {
-                handle.abort();
+            // Esc closes the suggestion popup first while idle; a running turn
+            // still aborts with the same key.
+            if app.status == Status::Working || !app.dismiss_completions() {
+                if let Some(handle) = run.take() {
+                    handle.abort();
+                }
+                app.abort();
             }
-            app.abort();
         }
 
         KeyCode::Enter => match app.submit() {
@@ -1005,12 +1081,8 @@ fn handle_key(
                 });
             }
             Some(Submission::Labs) => {
-                app.note(format!(
-                    "{}\n\nLabs features are experimental and may be unstable or unsuitable for \
-                     production-critical work. They are off by default; opt in per project with \
-                     `truecode labs enable <id>` (or [labs] in .truecode/config.toml).",
-                    tc_config::labs::describe_catalogue()
-                ));
+                let report = app.labs_report();
+                app.note(report);
             }
             Some(Submission::Deploy(provider)) => {
                 let plan = tc_tools::deploy::detect(&app.cwd);
@@ -1160,6 +1232,8 @@ fn handle_key(
         // character must never steal their meaning.
         KeyCode::Up if shift => app.scroll_up(1),
         KeyCode::Down if shift => app.scroll_down(1),
+        KeyCode::Up if app.completion_navigation_active() => app.completion_move(-1),
+        KeyCode::Down if app.completion_navigation_active() => app.completion_move(1),
         KeyCode::Up => app.history_prev(),
         KeyCode::Down => app.history_next(),
         KeyCode::Left if ctrl && shift => app.select_word_left(),
@@ -1186,6 +1260,8 @@ fn handle_key(
             app.note(format!("Transcript detail: {level}."));
         }
         KeyCode::Backspace => app.backspace(),
+        KeyCode::PageUp if app.completion_navigation_active() => app.completion_move(-5),
+        KeyCode::PageDown if app.completion_navigation_active() => app.completion_move(5),
         KeyCode::PageUp => app.scroll_up(PAGE_SCROLL),
         KeyCode::PageDown => app.scroll_down(PAGE_SCROLL),
         KeyCode::Char(ch) if !ctrl => app.insert_char(ch),
@@ -1264,7 +1340,7 @@ fn skills_text(cwd: &std::path::Path) -> String {
 }
 
 fn permissions_text(cwd: &std::path::Path, request: Option<&str>) -> String {
-    let policy = match tc_tools::Policy::load(cwd) {
+    let policy = match tc_tools::Policy::load_with_settings(cwd) {
         Ok(policy) => policy,
         Err(err) => return err,
     };
@@ -1277,7 +1353,10 @@ fn permissions_text(cwd: &std::path::Path, request: Option<&str>) -> String {
             .to_owned();
     }
     let Some(action) = tc_tools::PermissionAction::parse(parts[0]) else {
-        return format!("Unknown action `{}`. Use read, edit, shell, fetch or subagent.", parts[0]);
+        return format!(
+            "Unknown action `{}`. Use read, edit, shell, fetch, subagent, git or deploy.",
+            parts[0]
+        );
     };
     let decision = policy.evaluate(action.label(), parts[1]);
     format!("{} `{}` → {}", action.label(), parts[1], decision.describe())
@@ -1924,4 +2003,38 @@ impl Drop for TerminalGuard {
 fn restore() {
     let _ = disable_raw_mode();
     let _ = execute!(stdout(), LeaveAlternateScreen, DisableBracketedPaste, DisableMouseCapture);
+}
+
+#[cfg(test)]
+mod permission_text_tests {
+    use super::permissions_text;
+
+    #[test]
+    fn permissions_text_shows_built_in_denies_and_evaluates_requests() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let text = permissions_text(dir.path(), None);
+        assert!(text.contains("Built-in defaults"), "{text}");
+        assert!(text.contains("`**/.env`"), "{text}");
+        assert!(text.contains("`sudo *`"), "{text}");
+
+        let denied = permissions_text(dir.path(), Some("read .env"));
+        assert!(denied.contains("deny (built-in default)"), "{denied}");
+        let normal = permissions_text(dir.path(), Some("read src/lib.rs"));
+        assert!(normal.contains("ask (default)"), "{normal}");
+    }
+
+    #[test]
+    fn permissions_text_applies_project_settings_allow_rules() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = dir.path().join(".truecode");
+        std::fs::create_dir_all(&project).expect("project dir");
+        std::fs::write(
+            project.join("settings.json"),
+            r#"{"permissions":{"allow":[{"action":"edit","resource":"docs/tc-tui-permission-check.md"}]}}"#,
+        )
+        .expect("write settings");
+        let decision = permissions_text(dir.path(), Some("edit docs/tc-tui-permission-check.md"));
+        assert!(decision.contains("→ allow"), "{decision}");
+        assert!(!decision.contains("ask (default)"), "{decision}");
+    }
 }

@@ -48,7 +48,7 @@ fn a_deny_rule_blocks_an_edit_even_with_approve_all() {
         );
         assert_eq!(common::lib_contents(&dir), "pub fn answer() -> u32 { 42 }\n");
         let history = format!("{:?}", agent.history());
-        assert!(history.contains("Denied by project permission rule"), "{history}");
+        assert!(history.contains("Denied by permission policy"), "{history}");
     });
 }
 

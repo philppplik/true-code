@@ -485,6 +485,10 @@ pub struct App {
     pub cursor: usize,
     /// Selection anchor in [`Self::input`], when a selection is active.
     pub selection: Option<usize>,
+    /// Highlighted row in the slash-command suggestion popup.
+    pub completion_selected: usize,
+    /// True after Esc dismissed the suggestion popup until the input changes.
+    pub completion_dismissed: bool,
     /// Earlier prompts, oldest first, for Up/Down recall.
     pub history: Vec<String>,
     /// Position while browsing [`Self::history`].
@@ -513,8 +517,12 @@ pub struct App {
     pub context_window: u32,
     /// Price of the active model.
     pub price: Price,
-    /// Accumulated token usage for the session.
+    /// Accumulated token usage for the session (all turns, for cost totals).
     pub usage: Usage,
+    /// Prompt tokens reported for the most recent completed turn. This is what
+    /// currently occupies the context window; `usage` is the session sum and
+    /// must never be used for the context gauge.
+    pub last_context_tokens: u32,
     /// Accumulated cost for the session.
     pub cost: Cost,
     /// Spending limits.
@@ -611,6 +619,8 @@ impl App {
             input: String::new(),
             cursor: 0,
             selection: None,
+            completion_selected: 0,
+            completion_dismissed: false,
             history: Vec::new(),
             history_index: None,
             history_draft: String::new(),
@@ -626,6 +636,7 @@ impl App {
             context_window,
             price,
             usage: Usage::default(),
+            last_context_tokens: 0,
             cost: Cost::default(),
             budget,
             scroll: 0,
@@ -674,6 +685,54 @@ impl App {
         }
     }
 
+    /// Compact Labs state for the TUI sidebar: count plus active feature ids.
+    #[must_use]
+    pub fn labs_status_line(&self) -> String {
+        let active = tc_config::labs::enabled_features(&self.labs_enabled);
+        let total = tc_config::labs::FEATURES.len();
+        if active.is_empty() {
+            return format!("0/{total} active");
+        }
+        let shown: Vec<&str> = active.iter().take(3).map(|feature| feature.id).collect();
+        let extra = active.len().saturating_sub(shown.len());
+        let suffix = if extra > 0 { format!(" +{extra}") } else { String::new() };
+        format!("{}/{total}: {}{suffix}", active.len(), shown.join(", "))
+    }
+
+    /// Full `/labs` report with active state and every running-agent intervention.
+    #[must_use]
+    pub fn labs_report(&self) -> String {
+        let status = tc_config::labs::describe_status(&self.labs_enabled);
+        let active = tc_config::labs::enabled_features(&self.labs_enabled);
+        let mut out = String::from("Labs in this session:\n");
+        if active.is_empty() {
+            out.push_str("  No Labs feature is active; the running agent is unchanged.\n\n");
+        } else {
+            for feature in active {
+                let _ = writeln!(
+                    out,
+                    "  [ON] {}: {}",
+                    feature.id,
+                    tc_config::labs::intervention(feature.id)
+                );
+            }
+            out.push('\n');
+        }
+        out.push_str(&status);
+        out.push_str(
+            "\nLabs features are experimental and may be unstable or unsuitable for \
+             production-critical work. They are off by default; opt in per project with \
+             `truecode labs enable <id>` (or [labs] in .truecode/config.toml).",
+        );
+        out
+    }
+
+    /// Resets the suggestion highlight and dismissal after any input edit.
+    fn reset_completion_state(&mut self) {
+        self.completion_selected = 0;
+        self.completion_dismissed = false;
+    }
+
     /// Whether the accessible glyph/text mode should override presentation.
     #[must_use]
     pub fn ascii_ui(&self) -> bool {
@@ -709,6 +768,12 @@ impl App {
             }
 
             AgentEvent::TurnCompleted { usage, cost } => {
+                // The latest request's prompt size, not the session total: the
+                // cumulative input keeps growing across turns and is not a
+                // share of the context window.
+                if usage.total_input() > 0 {
+                    self.last_context_tokens = usage.total_input();
+                }
                 self.usage = self.usage.saturating_add(usage);
                 self.cost = self.cost.add(cost);
                 self.turn_costs.push(cost.usd);
@@ -1599,6 +1664,7 @@ impl App {
         self.input.clear();
         self.cursor = 0;
         self.selection = None;
+        self.reset_completion_state();
         self.notice = None;
         self.scroll = 0;
 
@@ -2363,11 +2429,77 @@ impl App {
         out
     }
 
-    /// Completes the input to the best slash-command match, if there is one.
+    /// Whether the suggestion popup should take Up/Down, PageUp/PageDown and Esc.
+    #[must_use]
+    pub fn completion_navigation_active(&self) -> bool {
+        !self.completion_dismissed && !self.completions().is_empty()
+    }
+
+    /// Highlighted suggestion index, clamped to the current suggestion list.
+    #[must_use]
+    pub fn completion_selected_index(&self) -> usize {
+        let count = self.completions().len();
+        if count == 0 { 0 } else { self.completion_selected.min(count - 1) }
+    }
+
+    /// First visible suggestion when there are more suggestions than popup rows.
+    #[must_use]
+    pub fn completion_window_start(&self, rows: usize) -> usize {
+        let total = self.completions().len();
+        let rows = rows.max(1);
+        if total <= rows {
+            0
+        } else {
+            self.completion_selected_index().saturating_sub(rows / 2).min(total - rows)
+        }
+    }
+
+    /// Moves the suggestion highlight by `delta`, clamped at both ends.
+    pub fn completion_move(&mut self, delta: isize) {
+        let count = self.completions().len();
+        if count == 0 {
+            return;
+        }
+        self.completion_dismissed = false;
+        let current = isize::try_from(self.completion_selected.min(count - 1)).unwrap_or(0);
+        let max = isize::try_from(count - 1).unwrap_or(0);
+        self.completion_selected = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+    }
+
+    /// Highlights one exact suggestion row, e.g. from a mouse hover or click.
+    pub fn completion_set(&mut self, index: usize) {
+        let count = self.completions().len();
+        if count == 0 {
+            return;
+        }
+        self.completion_dismissed = false;
+        self.completion_selected = index.min(count - 1);
+    }
+
+    /// Hides the suggestion popup until the input changes. Returns whether it was open.
+    pub fn dismiss_completions(&mut self) -> bool {
+        if self.completion_dismissed || self.completions().is_empty() {
+            return false;
+        }
+        self.completion_dismissed = true;
+        true
+    }
+
+    /// Currently highlighted slash-command suggestion.
+    #[must_use]
+    pub fn selected_completion(&self) -> Option<(String, String)> {
+        let completions = self.completions();
+        if completions.is_empty() {
+            return None;
+        }
+        completions.get(self.completion_selected.min(completions.len() - 1)).cloned()
+    }
+
+    /// Completes the input to the highlighted slash-command suggestion, if any.
     ///
     /// Returns whether anything changed.
     pub fn complete_slash(&mut self) -> bool {
-        let Some((name, _)) = self.completions().into_iter().next() else {
+        let Some((name, _)) = self.selected_completion() else {
             return false;
         };
         if self.input.trim() == name {
@@ -2375,6 +2507,8 @@ impl App {
         }
         self.input = format!("{name} ");
         self.cursor = self.input.len();
+        self.selection = None;
+        self.reset_completion_state();
         true
     }
 
@@ -2465,7 +2599,7 @@ This project's commands:
                Ctrl+A select all · Ctrl+K/U cut to end/start · Ctrl+W delete word · Delete
          History: ↑/↓ recall earlier prompts.
          Scroll: PgUp/PgDn, Shift+↑/↓ or mouse wheel.
-         Type / for suggestions, Tab completes.
+         Type / for suggestions; Up/Down or mouse chooses, Tab/Enter completes, Esc closes.
          When a change is proposed: y apply · n skip · a always for this tool · Esc stop."
     }
 
@@ -2494,6 +2628,7 @@ This project's commands:
     /// Any edit ends history browsing and keeps the edited text as the draft.
     fn reset_history_browse(&mut self) {
         self.history_index = None;
+        self.reset_completion_state();
     }
 
     /// Inserts a character at the cursor, replacing any selection.
@@ -2700,6 +2835,7 @@ This project's commands:
             self.input = self.history[index].clone();
             self.cursor = self.input.len();
             self.selection = None;
+            self.reset_completion_state();
         }
     }
 
@@ -2717,6 +2853,7 @@ This project's commands:
         }
         self.cursor = self.input.len();
         self.selection = None;
+        self.reset_completion_state();
     }
 
     /// Empties the visible transcript. The session log keeps everything.
@@ -2736,16 +2873,26 @@ This project's commands:
         self.scroll = self.scroll.saturating_sub(lines);
     }
 
-    /// Share of the context window currently occupied, in `0.0..=1.0`.
+    /// Prompt tokens of the most recent completed turn, used for the context
+    /// gauge. Zero until a turn reports usage.
+    #[must_use]
+    pub const fn context_tokens(&self) -> u32 {
+        self.last_context_tokens
+    }
+
+    /// Share of the context window occupied by the latest request, in
+    /// `0.0..=1.0`.
     ///
-    /// Quality degrades long before a window is full, so this is shown as a health
-    /// indicator rather than only as a limit warning.
+    /// Uses the provider's latest-turn prompt size, not the cumulative session
+    /// usage, and clamps at 100% so the readout can never show an impossible
+    /// fill. Quality degrades long before a window is full, so this is shown as
+    /// a health indicator rather than only as a limit warning.
     #[must_use]
     pub fn context_fill(&self) -> f64 {
-        if self.context_window == 0 {
+        if self.context_window == 0 || self.last_context_tokens == 0 {
             return 0.0;
         }
-        f64::from(self.usage.total_input()) / f64::from(self.context_window)
+        (f64::from(self.last_context_tokens) / f64::from(self.context_window)).clamp(0.0, 1.0)
     }
 }
 
@@ -3165,10 +3312,44 @@ mod tests {
     }
 
     #[test]
-    fn context_fill_reports_the_used_share() {
+    fn context_fill_reports_the_latest_turn_share() {
         let mut app = test_app();
-        app.usage = Usage { input_tokens: 250, ..Usage::default() };
+        app.apply(AgentEvent::TurnCompleted {
+            usage: Usage { input_tokens: 250, ..Usage::default() },
+            cost: Cost::default(),
+        });
         assert!((app.context_fill() - 0.25).abs() < 1e-9);
+        assert_eq!(app.context_tokens(), 250);
+    }
+
+    #[test]
+    fn context_fill_uses_the_last_turn_not_the_session_sum_and_clamps() {
+        let mut app = test_app();
+        app.context_window = 1_000;
+        app.apply(AgentEvent::TurnCompleted {
+            usage: Usage { input_tokens: 400, ..Usage::default() },
+            cost: Cost::default(),
+        });
+        app.apply(AgentEvent::TurnCompleted {
+            usage: Usage {
+                input_tokens: 500,
+                cache_read_tokens: 200,
+                cache_write_tokens: 50,
+                output_tokens: 80,
+            },
+            cost: Cost::default(),
+        });
+        assert_eq!(app.context_tokens(), 750, "cache tokens count toward the prompt");
+        assert!((app.context_fill() - 0.75).abs() < 1e-9);
+        assert_eq!(app.usage.total_input(), 1_150, "session input stays cumulative");
+
+        app.apply(AgentEvent::TurnCompleted {
+            usage: Usage { input_tokens: 1_800, ..Usage::default() },
+            cost: Cost::default(),
+        });
+        assert!((app.context_fill() - 1.0).abs() < 1e-9, "context fill must clamp at 100%");
+        assert_eq!(app.context_tokens(), 1_800);
+        assert!(app.context_fill() <= 1.0);
     }
 
     #[test]

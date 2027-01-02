@@ -65,7 +65,7 @@ pub fn loader_lines(label: &str, style: &str, tick: u64, effort: Effort) -> Vec<
         Effort::Off => theme::muted_colour(),
         Effort::Low | Effort::Medium => theme::accent(),
         Effort::High => theme::warn(),
-        Effort::Ultra => theme::ultra_colour(usize::try_from(tick % 8).unwrap_or(0), 8, tick),
+        Effort::Ultra => theme::ultra_soft_colour(0, 8, tick),
     };
     let dots = ".".repeat(usize::try_from(tick / 4 % 4).unwrap_or(0) + 1);
     let mut spans = vec![
@@ -74,12 +74,12 @@ pub fn loader_lines(label: &str, style: &str, tick: u64, effort: Effort) -> Vec<
     ];
     if effort == Effort::Ultra {
         let total = label.chars().count().max(1);
-        let shift = usize::try_from(tick / 2).unwrap_or(0);
         for (index, ch) in label.chars().enumerate() {
-            let position = (index + shift) % total;
             spans.push(Span::styled(
                 ch.to_string(),
-                Style::new().fg(theme::brand_colour(position, total)).add_modifier(Modifier::BOLD),
+                Style::new()
+                    .fg(theme::ultra_soft_colour(index, total, tick))
+                    .add_modifier(Modifier::BOLD),
             ));
         }
     } else {
@@ -87,7 +87,7 @@ pub fn loader_lines(label: &str, style: &str, tick: u64, effort: Effort) -> Vec<
     }
     spans.push(Span::styled(dots.clone(), Style::new().fg(theme::muted_colour())));
     spans.push(Span::styled(
-        format!("  {}", wave(12, tick)),
+        format!("  {}", wave(12, tick / 4)),
         Style::new().fg(theme::muted_colour()),
     ));
     vec![Line::from(spans), Line::raw("")]

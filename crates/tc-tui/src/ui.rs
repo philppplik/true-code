@@ -59,6 +59,10 @@ const MODAL_HEIGHT_PERCENT: u16 = 78;
 /// Minimum width before the session sidebar is shown.
 const SIDEBAR_MIN_WIDTH: u16 = 104;
 
+/// Blank columns kept between transcript text and the right frame so wrapped
+/// lines never touch the border.
+const TRANSCRIPT_RIGHT_GUTTER: usize = 2;
+
 /// Draws the whole frame.
 pub fn draw(frame: &mut Frame, app: &App) {
     if let Some(colour) = theme::background() {
@@ -150,19 +154,41 @@ fn gradient_spans(text: &str, bold: bool) -> Vec<Span<'static>> {
         .collect()
 }
 
-/// The brand wordmark in the active TrueCode font: gradient (`brand`), plain
-/// monospace (`mono`) or accent-coloured (`block`, which also gets ASCII block
-/// letters in the welcome screen).
+/// The brand wordmark in the active TrueCode heading font: gradient (`brand`),
+/// plain monospace (`mono`), accent-coloured (`block`, which also gets ASCII
+/// block letters in the welcome screen), wide caps (`wide`), underlined
+/// (`underlined`) or plain accent without bold/gradient (`clean`).
 fn wordmark_spans(text: &str, bold: bool) -> Vec<Span<'static>> {
+    let heavy = bold && theme::bold();
     match theme::font().as_str() {
         "mono" => vec![Span::styled(
             text.to_owned(),
-            if bold { theme::title() } else { Style::new().fg(theme::text_colour()) },
+            if heavy { theme::title() } else { Style::new().fg(theme::text_colour()) },
         )],
-        "block" => vec![Span::styled(
-            text.to_owned(),
-            Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
-        )],
+        "block" => {
+            let mut style = Style::new().fg(theme::on_accent()).bg(theme::accent());
+            if heavy {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            vec![Span::styled(text.to_owned(), style)]
+        }
+        "wide" => {
+            let spaced =
+                text.to_uppercase().chars().map(|ch| ch.to_string()).collect::<Vec<_>>().join(" ");
+            let mut style = Style::new().fg(theme::accent());
+            if heavy {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            vec![Span::styled(spaced, style)]
+        }
+        "underlined" => {
+            let mut style = Style::new().fg(theme::accent()).add_modifier(Modifier::UNDERLINED);
+            if heavy {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            vec![Span::styled(text.to_owned(), style)]
+        }
+        "clean" => vec![Span::styled(text.to_owned(), Style::new().fg(theme::accent()))],
         _ => gradient_spans(text, bold),
     }
 }
@@ -272,9 +298,8 @@ fn logo_art() -> Vec<Line<'static>> {
 /// Draws the transcript, framed by the context and cost line.
 fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
     let ultra = app.effort == tc_config::Effort::Ultra;
-    let pulse_index = usize::try_from((app.tick / 2) % 8).unwrap_or(0);
     let border_colour = if ultra {
-        theme::ultra_colour(pulse_index, 8, app.tick)
+        theme::ultra_soft_colour(0, 8, app.tick)
     } else if app.status == Status::Working {
         theme::accent()
     } else {
@@ -284,9 +309,7 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
     if ultra {
         title_spans.push(Span::styled(
             format!("{} ultra ", theme::mark()),
-            Style::new()
-                .fg(theme::ultra_colour(pulse_index, 8, app.tick))
-                .add_modifier(Modifier::BOLD),
+            Style::new().fg(theme::ultra_soft_colour(0, 8, app.tick)).add_modifier(Modifier::BOLD),
         ));
     }
     let chip = status_chip(app);
@@ -477,7 +500,15 @@ fn context_line(app: &App) -> Line<'static> {
     let mut spans = vec![
         Span::styled(" ctx ", theme::muted()),
         Span::styled(bar, Style::new().fg(gauge_colour(fill))),
-        Span::styled(format!(" {} ", format_tokens(app.usage.total_input())), theme::muted()),
+        Span::styled(
+            format!(
+                " {}/{} {:.0}% ",
+                format_tokens(app.context_tokens()),
+                format_tokens(app.context_window),
+                fill * 100.0
+            ),
+            theme::muted(),
+        ),
         Span::styled("· ", theme::muted()),
         Span::styled(format!("{cache} "), theme::muted()),
         Span::styled("· ", theme::muted()),
@@ -508,7 +539,7 @@ fn gauge_ascii(fill: f64) -> String {
 /// Draws the session sidebar: what this session is, what it is doing, and what
 /// it has proven.
 fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App) {
-    let session_height = if app.notice.is_some() { 13 } else { 11 };
+    let session_height = if app.notice.is_some() { 14 } else { 12 };
     let plan_height = if app.plan.is_empty() {
         4
     } else {
@@ -529,10 +560,7 @@ fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App) {
 /// The session card: model, mode, rules, spend, tokens, cache and context.
 fn draw_session_card(frame: &mut Frame, area: Rect, app: &App) {
     let effort_colour = match app.effort {
-        tc_config::Effort::Ultra => {
-            let index = usize::try_from((app.tick / 2) % 8).unwrap_or(0);
-            theme::ultra_colour(index, 8, app.tick)
-        }
+        tc_config::Effort::Ultra => theme::ultra_soft_colour(0, 8, app.tick),
         tc_config::Effort::High => theme::warn(),
         tc_config::Effort::Off => theme::muted_colour(),
         _ => theme::accent(),
@@ -548,12 +576,21 @@ fn draw_session_card(frame: &mut Frame, area: Rect, app: &App) {
         kv("effort", effort_value, Style::new().fg(effort_colour).add_modifier(Modifier::BOLD)),
         kv("rules", format!("{} checked", app.rules), theme::text()),
         kv(
+            "labs",
+            shorten(&app.labs_status_line(), 26),
+            Style::new().fg(if app.labs_enabled.is_empty() {
+                theme::muted_colour()
+            } else {
+                theme::accent()
+            }),
+        ),
+        kv(
             "spent",
             format!("{} / ${:.2}", app.cost.display(), app.budget.session_limit_usd),
             Style::new().fg(cost_colour(app)),
         ),
         kv(
-            "tokens",
+            "tokens Σ",
             format!(
                 "in {} · out {}",
                 format_tokens(app.usage.total_input()),
@@ -570,7 +607,12 @@ fn draw_session_card(frame: &mut Frame, area: Rect, app: &App) {
         ),
         kv(
             "context",
-            format!("{} {:.0}%", gauge(app.context_fill()), app.context_fill() * 100.0),
+            format!(
+                "{:.0}% · {}/{}",
+                app.context_fill() * 100.0,
+                format_tokens(app.context_tokens()),
+                format_tokens(app.context_window)
+            ),
             Style::new().fg(gauge_colour(app.context_fill())),
         ),
         kv("theme", app.theme_config.name.clone(), Style::new().fg(theme::accent())),
@@ -1359,7 +1401,12 @@ fn format_tokens(tokens: u32) -> String {
     if tokens < 1_000 {
         return format!("{tokens}");
     }
-    format!("{:.1}k", f64::from(tokens) / 1_000.0)
+    let thousands = f64::from(tokens) / 1_000.0;
+    if (thousands - thousands.round()).abs() < 1e-9 {
+        format!("{thousands:.0}k")
+    } else {
+        format!("{thousands:.1}k")
+    }
 }
 
 /// Colour of the context gauge — mint while healthy, amber as it fills.
@@ -1416,20 +1463,19 @@ fn todo_colour(status: TodoStatus) -> Color {
 /// indent aligned under its first character instead of falling back to column 0.
 fn entry_lines(entry: &Entry, width: usize, app: &App, time: Option<&str>) -> Vec<Line<'static>> {
     let detail = app.ui.detail();
-    let body_width = width.saturating_sub(10);
     match entry {
         Entry::User(text) => {
-            speech(theme::prompt_mark(), "you", theme::accent(), text, body_width, time, detail)
+            speech(theme::prompt_mark(), "you", theme::accent(), text, width, time, detail)
         }
         Entry::Assistant(text) => {
-            speech(theme::mark(), "tc", theme::accent_alt(), text, body_width, time, detail)
+            speech(theme::mark(), "tc", theme::accent_alt(), text, width, time, detail)
         }
-        Entry::Proof(proof) => proof_lines(proof, detail),
+        Entry::Proof(proof) => proof_lines(proof, detail, width),
         Entry::Tool { tool, summary, state } => {
-            let mut spans = vec![Span::styled(
-                format!("  {} ", tool_marker_for(*state, app.ascii_ui())),
-                Style::new().fg(tool_colour(*state)),
-            )];
+            let marker = format!("  {} ", tool_marker_for(*state, app.ascii_ui()));
+            let time_width = time.map_or(0, |text| text.chars().count() + 1);
+            let mut spans =
+                vec![Span::styled(marker.clone(), Style::new().fg(tool_colour(*state)))];
             if let Some(time) = time {
                 spans
                     .push(Span::styled(format!("{time} "), Style::new().fg(theme::muted_colour())));
@@ -1439,8 +1485,17 @@ fn entry_lines(entry: &Entry, width: usize, app: &App, time: Option<&str>) -> Ve
                 Style::new().fg(tool_colour(*state)).add_modifier(Modifier::BOLD),
             ));
             if app.ui.tool_args && detail != "compact" && !summary.is_empty() {
-                let shown =
-                    if detail == "expanded" { summary.clone() } else { shorten(summary, 80) };
+                let used = marker.chars().count()
+                    + time_width
+                    + tool.chars().count()
+                    + 1
+                    + TRANSCRIPT_RIGHT_GUTTER;
+                let available = width.saturating_sub(used).max(4);
+                let shown = if detail == "expanded" {
+                    shorten(summary, available)
+                } else {
+                    shorten(summary, available.min(80))
+                };
                 spans.push(Span::styled(format!(" {shown}"), theme::muted()));
             }
             vec![Line::from(spans), Line::raw("")]
@@ -1448,33 +1503,42 @@ fn entry_lines(entry: &Entry, width: usize, app: &App, time: Option<&str>) -> Ve
     }
 }
 
-/// Wraps `text` to `max_width` characters, preserving explicit line breaks.
+/// Wraps `text` to `max_width` characters, preserving explicit line breaks and
+/// hard-wrapping long unbroken tokens (URLs, paths, code) instead of letting
+/// them run into the frame.
 fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
-    let width = max_width.max(12);
+    let width = max_width.max(1);
     let mut out = Vec::new();
     for raw in text.lines() {
-        if raw.chars().count() <= width {
+        let chars: Vec<char> = raw.chars().collect();
+        if chars.len() <= width {
             out.push(raw.to_owned());
             continue;
         }
-        let mut current = String::new();
-        for word in raw.split(' ') {
-            let candidate = if current.is_empty() {
-                word.chars().count()
-            } else {
-                current.chars().count() + 1 + word.chars().count()
-            };
-            if candidate > width && !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-                current.push_str(word);
-            } else {
-                if !current.is_empty() {
-                    current.push(' ');
+        let mut start = 0;
+        while start < chars.len() {
+            if chars.len() - start <= width {
+                out.push(chars[start..].iter().collect());
+                break;
+            }
+            let limit = start + width;
+            let window = &chars[start..limit];
+            let break_at = window
+                .iter()
+                .rposition(|ch| *ch == ' ')
+                .filter(|index| window[..*index].iter().any(|ch| !ch.is_whitespace()));
+            if let Some(index) = break_at {
+                let line: String = chars[start..start + index].iter().collect();
+                out.push(line.trim_end().to_owned());
+                start = start + index + 1;
+                while start < chars.len() && chars[start] == ' ' {
+                    start += 1;
                 }
-                current.push_str(word);
+            } else {
+                out.push(chars[start..limit].iter().collect());
+                start = limit;
             }
         }
-        out.push(current);
     }
     if out.is_empty() {
         out.push(String::new());
@@ -1497,11 +1561,14 @@ fn speech(
     detail: &str,
 ) -> Vec<Line<'static>> {
     let prefix = format!("  {marker} {role:<3} › ");
-    let indent = " ".repeat(prefix.chars().count() + time.map_or(0, |t| t.chars().count() + 1));
-    let mut wrapped = wrap_text(text, width);
+    let prefix_width = prefix.chars().count() + time.map_or(0, |t| t.chars().count() + 1);
+    let indent = " ".repeat(prefix_width);
+    let body_width = width.saturating_sub(prefix_width + TRANSCRIPT_RIGHT_GUTTER).max(1);
+    let mut wrapped = wrap_text(text, body_width);
     if detail == "compact" && wrapped.len() > 4 {
         wrapped.truncate(4);
-        wrapped.push(format!("… {} more line(s) · Ctrl+T for detail", text.lines().count()));
+        let note = format!("… {} more line(s) · Ctrl+T for detail", text.lines().count());
+        wrapped.extend(wrap_text(&note, body_width));
     }
     let mut lines = Vec::new();
     for (index, line) in wrapped.iter().enumerate() {
@@ -1536,9 +1603,10 @@ fn speech(
 /// The verdict comes first and is coloured by whether it is alarming. A panel
 /// whose conclusion is buried under six lines of detail is a panel that gets
 /// skimmed, and the conclusion is the entire point.
-fn proof_lines(proof: &Proof, detail: &str) -> Vec<Line<'static>> {
+fn proof_lines(proof: &Proof, detail: &str, width: usize) -> Vec<Line<'static>> {
     let verdict = proof.verdict();
     let colour = if verdict.is_alarming() { theme::danger() } else { theme::mint() };
+    let layout_width = width.saturating_sub(TRANSCRIPT_RIGHT_GUTTER).max(12);
 
     let mut lines = vec![Line::from(vec![
         Span::styled("  ⬢ proof ", theme::muted()),
@@ -1549,37 +1617,60 @@ fn proof_lines(proof: &Proof, detail: &str) -> Vec<Line<'static>> {
     ])];
 
     if let Some(advice) = verdict.advice() {
-        lines
-            .push(Line::from(Span::styled(format!("          {advice}"), Style::new().fg(colour))));
+        push_wrapped_indented(
+            &mut lines,
+            "          ",
+            advice,
+            layout_width,
+            Style::new().fg(colour),
+        );
     }
 
     if detail == "compact" {
-        lines.push(Line::from(Span::styled(
-            format!("          {} changed · {} check(s)", proof.changed.len(), proof.checks.len()),
+        push_wrapped_indented(
+            &mut lines,
+            "          ",
+            &format!("{} changed · {} check(s)", proof.changed.len(), proof.checks.len()),
+            layout_width,
             theme::muted(),
-        )));
+        );
         lines.push(Line::raw(""));
         return lines;
     }
 
     for path in &proof.changed {
-        lines.push(Line::from(Span::styled(format!("          changed {path}"), theme::muted())));
+        push_wrapped_indented(&mut lines, "          changed ", path, layout_width, theme::muted());
     }
 
     for check in &proof.checks {
         let (mark, colour) =
             if check.passed() { ("ok  ", theme::mint()) } else { ("FAIL", theme::danger()) };
-        lines.push(Line::from(vec![
-            Span::styled(format!("          {mark} "), Style::new().fg(colour)),
-            Span::styled(format!("{} (exit {})", check.command, check.exit_code), theme::muted()),
-        ]));
+        let prefix = format!("          {mark} ");
+        let body = format!("{} (exit {})", check.command, check.exit_code);
+        let body_width = layout_width.saturating_sub(prefix.chars().count()).max(1);
+        for (index, part) in wrap_text(&body, body_width).into_iter().enumerate() {
+            if index == 0 {
+                lines.push(Line::from(vec![
+                    Span::styled(prefix.clone(), Style::new().fg(colour)),
+                    Span::styled(part, theme::muted()),
+                ]));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    format!("{}{part}", " ".repeat(prefix.chars().count())),
+                    theme::muted(),
+                )));
+            }
+        }
     }
 
     for violation in &proof.violations {
-        lines.push(Line::from(Span::styled(
-            format!("          rule broken: {}", violation.summary()),
+        push_wrapped_indented(
+            &mut lines,
+            "          rule broken: ",
+            &violation.summary(),
+            layout_width,
             Style::new().fg(theme::danger()),
-        )));
+        );
     }
 
     for diagnostics in &proof.diagnostics {
@@ -1589,17 +1680,36 @@ fn proof_lines(proof: &Proof, detail: &str) -> Vec<Line<'static>> {
         } else {
             theme::muted()
         };
-        lines.push(Line::from(vec![
-            Span::styled(format!("          lsp {mark} "), style),
-            Span::styled(
-                format!("{} ({})", diagnostics.path, diagnostics.counts()),
-                theme::muted(),
-            ),
-        ]));
+        let prefix = format!("          lsp {mark} ");
+        push_wrapped_indented(
+            &mut lines,
+            &prefix,
+            &format!("{} ({})", diagnostics.path, diagnostics.counts()),
+            layout_width,
+            style,
+        );
     }
 
     lines.push(Line::raw(""));
     lines
+}
+
+/// Wraps a detail line under a fixed prefix, padding continuation lines to the
+/// same text column and keeping the right gutter clear.
+fn push_wrapped_indented(
+    lines: &mut Vec<Line<'static>>,
+    prefix: &str,
+    body: &str,
+    layout_width: usize,
+    style: Style,
+) {
+    let prefix_width = prefix.chars().count();
+    let body_width = layout_width.saturating_sub(prefix_width).max(1);
+    let continuation = " ".repeat(prefix_width);
+    for (index, part) in wrap_text(body, body_width).into_iter().enumerate() {
+        let lead = if index == 0 { prefix } else { continuation.as_str() };
+        lines.push(Line::from(Span::styled(format!("{lead}{part}"), style)));
+    }
 }
 
 /// Symbol for a tool's state.
@@ -1701,8 +1811,7 @@ fn draw_input(frame: &mut Frame, area: Rect, app: &App) {
     });
     let hint_colour = if app.notice.is_some() { theme::warn() } else { theme::muted_colour() };
     let border_colour = if app.effort == tc_config::Effort::Ultra {
-        let index = usize::try_from((app.tick / 2) % 8).unwrap_or(0);
-        theme::ultra_colour(index, 8, app.tick)
+        theme::ultra_soft_colour(0, 8, app.tick)
     } else if app.notice.is_some() {
         theme::warn()
     } else if app.status == Status::Idle {
@@ -1784,47 +1893,97 @@ fn style_placeholder() -> Style {
     theme::hint_italic()
 }
 
+/// Maximum suggestion rows shown above the input box.
+pub(crate) const COMPLETION_ROWS: usize = 8;
+
+/// Geometry of the slash-command suggestion popup, shared by drawing and mouse hit-testing.
+pub(crate) fn completion_popup_rect(input_area: Rect, total: usize) -> Option<Rect> {
+    if total == 0 {
+        return None;
+    }
+    let rows = total.min(COMPLETION_ROWS);
+    let height = u16::try_from(rows).unwrap_or(8) + 2;
+    if input_area.y < height + 1 {
+        return None;
+    }
+    let width = input_area.width.saturating_sub(2).min(78);
+    Some(Rect { x: input_area.x + 1, y: input_area.y - height, width, height })
+}
+
+/// Visible row under a terminal cell, or `None` when the cell is outside the popup rows.
+pub(crate) fn completion_row_at(popup: Rect, column: u16, row: u16) -> Option<usize> {
+    let inner_x = popup.x.saturating_add(1);
+    let inner_y = popup.y.saturating_add(1);
+    let inner_w = popup.width.saturating_sub(2);
+    let inner_h = popup.height.saturating_sub(2);
+    if column < inner_x || column >= inner_x.saturating_add(inner_w) {
+        return None;
+    }
+    if row < inner_y || row >= inner_y.saturating_add(inner_h) {
+        return None;
+    }
+    Some(usize::from(row - inner_y))
+}
+
+/// Whether a terminal cell lies anywhere inside the suggestion popup, border included.
+pub(crate) fn completion_popup_contains(popup: Rect, column: u16, row: u16) -> bool {
+    column >= popup.x
+        && column < popup.x.saturating_add(popup.width)
+        && row >= popup.y
+        && row < popup.y.saturating_add(popup.height)
+}
+
 /// Draws the slash-command suggestion list above the input box.
 fn draw_palette(frame: &mut Frame, input_area: Rect, app: &App) {
     let completions = app.completions();
-    if completions.is_empty() {
+    let Some(popup) = completion_popup_rect(input_area, completions.len()) else {
         return;
-    }
-    let rows = completions.len().min(8);
-    let height = u16::try_from(rows).unwrap_or(8) + 2;
-    if input_area.y < height + 1 {
-        return;
-    }
-    let width = input_area.width.saturating_sub(2).min(78);
-    let popup = Rect { x: input_area.x + 1, y: input_area.y - height, width, height };
+    };
+    let total = completions.len();
+    let rows = total.min(COMPLETION_ROWS);
+    let selected = app.completion_selected_index();
+    let window_start = app.completion_window_start(rows);
+    let window_end = (window_start + rows).min(total);
 
     frame.render_widget(Clear, popup);
     let lines: Vec<Line<'static>> = completions
         .iter()
-        .take(rows)
         .enumerate()
+        .skip(window_start)
+        .take(rows)
         .map(|(index, (name, description))| {
+            let is_selected = index == selected;
             let marker =
-                if index == 0 { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+                if is_selected { format!(" {} ", theme::selector()) } else { "   ".to_owned() };
+            let mut name_style = Style::new()
+                .fg(if is_selected { theme::accent() } else { theme::text_colour() })
+                .add_modifier(Modifier::BOLD);
+            if is_selected {
+                name_style = name_style.add_modifier(Modifier::UNDERLINED);
+            }
             Line::from(vec![
                 Span::styled(marker, Style::new().fg(theme::accent())),
+                Span::styled(format!("{name:<12}"), name_style),
                 Span::styled(
-                    format!("{name:<12}"),
-                    Style::new()
-                        .fg(if index == 0 { theme::accent() } else { theme::text_colour() })
-                        .add_modifier(Modifier::BOLD),
+                    shorten(description, 52),
+                    if is_selected { theme::text() } else { theme::muted() },
                 ),
-                Span::styled(shorten(description, 52), theme::muted()),
             ])
         })
         .collect();
 
+    let nav = if app.ascii_ui() {
+        "Up/Down choose · Tab/Enter complete · Esc close"
+    } else {
+        "↑↓ choose · Tab/Enter complete · Esc close"
+    };
+    let title = format!(" commands {}-{}/{total} · {nav} ", window_start + 1, window_end);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(theme::border_type())
         .border_style(theme::border_focus())
         .style(Style::new().bg(theme::surface()))
-        .title(Line::from(Span::styled(" commands · Tab completes ", theme::muted())));
+        .title(Line::from(Span::styled(title, theme::muted())));
 
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
@@ -2177,7 +2336,11 @@ fn draw_settings_list(frame: &mut Frame, area: Rect, state: &SettingsState) {
                     "italic hints and placeholders",
                 ),
                 ("logo_style", state.draft.logo_style.clone(), "gradient · solid · minimal"),
-                ("font", state.draft.font.clone(), "brand gradient · mono · ASCII block"),
+                (
+                    "font",
+                    state.draft.font.clone(),
+                    "brand · mono · block · wide · underlined · clean",
+                ),
             ];
             for (index, (label, value, note)) in
                 rows.iter().enumerate().skip(scroll).take(visible_rows)
@@ -2199,7 +2362,7 @@ fn draw_settings_list(frame: &mut Frame, area: Rect, state: &SettingsState) {
             }
             lines.push(Line::raw(""));
             lines.push(Line::from(Span::styled(
-                "  Typeface family is chosen by your terminal; true-code controls weight, italics, glyphs and borders.",
+                "  Terminal typeface is fixed; `font` picks the wordmark/heading style (weight, spacing, underline).",
                 theme::muted(),
             )));
         }
@@ -2530,7 +2693,7 @@ fn draw_settings_preview(frame: &mut Frame, area: Rect) {
         Span::styled("  ctx ", theme::muted()),
         Span::styled(theme::gauge_full().to_string(), Style::new().fg(theme::mint())),
         Span::styled(theme::gauge_empty().to_string(), Style::new().fg(theme::border_colour())),
-        Span::styled(" 12.4k · cache 62% · $0.12/5.00", theme::muted()),
+        Span::styled(" 8.8k/200k 4% · cache 62% · $0.12/5.00", theme::muted()),
     ]));
     lines.push(Line::from(vec![
         Span::styled("  notice ", theme::muted()),
@@ -2807,10 +2970,119 @@ mod tests {
     }
 
     #[test]
+    fn long_tokens_are_hard_wrapped_and_speech_keeps_a_right_gutter() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
+        let wrapped = wrap_text(&format!("prefix {} end", "x".repeat(90)), 30);
+        assert!(wrapped.len() > 3, "a long token must break into multiple lines");
+        for line in &wrapped {
+            assert!(line.chars().count() <= 30, "line exceeds width: {line:?}");
+        }
+
+        let long = format!("{} {}", "word ".repeat(60), "y".repeat(80));
+        let lines = speech("◆", "tc", theme::accent_alt(), &long, 60, Some("12:34"), "full");
+        assert!(lines.len() > 3);
+        for line in &lines {
+            let text = line_text(line);
+            assert!(
+                text.chars().count() <= 58,
+                "line touches the right border without gutter: {text:?}"
+            );
+        }
+        assert!(
+            lines.iter().any(|line| line_text(line).starts_with("                ")),
+            "continuation lines must align under the text column"
+        );
+    }
+
+    #[test]
+    fn transcript_text_stops_before_the_right_frame() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
+        let mut app = demo_app();
+        app.apply(tc_agent::AgentEvent::Started { model: "test".to_owned() });
+        app.apply(tc_agent::AgentEvent::Text {
+            text: "word ".repeat(60) + "https://example.com/" + &"z".repeat(80),
+        });
+        let screen = snapshot(&app, 80, 24);
+        let rows: Vec<&str> = screen.lines().filter(|row| row.contains("word")).collect();
+        assert!(!rows.is_empty(), "wrapped text must be visible");
+        for row in rows {
+            let chars: Vec<char> = row.chars().collect();
+            assert_eq!(chars.len(), 80);
+            assert_eq!(chars[79], '│', "right frame missing: {row:?}");
+            assert_eq!(chars[77], ' ', "one column of gutter missing: {row:?}");
+            assert_eq!(chars[78], ' ', "two columns of gutter missing: {row:?}");
+        }
+    }
+
+    #[test]
+    fn footer_uses_latest_context_while_sidebar_keeps_session_totals() {
+        let _guard = theme::test_guard();
+        theme::set(theme::Theme::default());
+        let mut app = demo_app();
+        app.context_window = 200_000;
+        app.apply(tc_agent::AgentEvent::TurnCompleted {
+            usage: tc_core::Usage { input_tokens: 8_800, output_tokens: 100, ..Default::default() },
+            cost: tc_core::Cost::default(),
+        });
+        app.apply(tc_agent::AgentEvent::TurnCompleted {
+            usage: tc_core::Usage {
+                input_tokens: 45_000,
+                cache_read_tokens: 5_000,
+                output_tokens: 100,
+                ..Default::default()
+            },
+            cost: tc_core::Cost::default(),
+        });
+        let footer = line_text(&context_line(&app));
+        assert!(footer.contains("50k/200k 25%"), "footer must show latest context: {footer}");
+        assert!(!footer.contains("58.8k"), "footer must not show cumulative input: {footer}");
+        let screen = snapshot(&app, 120, 34);
+        assert!(screen.contains("tokens Σ"), "session totals must be labelled as sums");
+        assert!(screen.contains("in 58.8k"), "session input total should stay visible: {screen}");
+        assert!(
+            screen.contains("25% · 50k/200k"),
+            "sidebar context must use latest turn: {screen}"
+        );
+    }
+
+    #[test]
+    fn every_heading_font_renders_a_distinct_non_empty_wordmark() {
+        let _guard = theme::test_guard();
+        let cwd = std::path::Path::new(".");
+        let mut rendered = Vec::new();
+        for style in tc_config::theme::FONT_STYLES {
+            let config = tc_config::ThemeConfig { font: style.to_owned(), ..Default::default() };
+            let _ = theme::apply(&config, cwd);
+            let spans = wordmark_spans("true-code", true);
+            assert!(!spans.is_empty(), "font `{style}` rendered nothing");
+            let text: String = spans.iter().map(|span| span.content.as_ref()).collect();
+            assert!(!text.trim().is_empty(), "font `{style}` rendered only spaces");
+            let key: Vec<(String, String)> = spans
+                .iter()
+                .map(|span| (span.content.to_string(), format!("{:?}", span.style)))
+                .collect();
+            assert!(!rendered.contains(&key), "font `{style}` is not visually distinct");
+            rendered.push(key);
+            if style == "block" {
+                let block = block_word("true-code").expect("block glyphs for true-code");
+                assert_eq!(block.len(), 5);
+            }
+            let welcome = welcome_lines();
+            assert!(welcome.len() > 5, "welcome screen empty for font `{style}`");
+        }
+        theme::set(theme::Theme::default());
+    }
+
+    #[test]
     fn token_counts_stay_readable_at_every_magnitude() {
         assert_eq!(format_tokens(0), "0");
         assert_eq!(format_tokens(999), "999");
+        assert_eq!(format_tokens(1_000), "1k");
+        assert_eq!(format_tokens(8_800), "8.8k");
         assert_eq!(format_tokens(12_400), "12.4k");
+        assert_eq!(format_tokens(200_000), "200k");
     }
 
     #[test]
@@ -3057,6 +3329,7 @@ mod tests {
         let style = snapshot(&app, 120, 34);
         println!("\n=== SETTINGS: style ===\n{style}");
         assert!(style.contains("border_style"));
+        assert!(style.contains("wordmark"), "font presets must be explained in settings");
         app.settings_tab(3);
         let boot = snapshot(&app, 120, 34);
         println!("\n=== SETTINGS: boot ===\n{boot}");

@@ -2680,11 +2680,13 @@ dependencies = [
  "futures",
  "reqwest",
  "rpassword",
+ "serde",
  "serde_json",
  "tc-agent",
  "tc-config",
  "tc-core",
  "tc-mcp",
+ "tc-pilot",
  "tc-providers",
  "tc-tools",
  "tc-tui",
@@ -2740,6 +2742,15 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "tc-pilot"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

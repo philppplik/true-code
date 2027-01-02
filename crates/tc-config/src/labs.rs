@@ -362,6 +362,222 @@ pub fn ids() -> Vec<&'static str> {
     FEATURES.iter().map(|feature| feature.id).collect()
 }
 
+/// What a Labs feature changes while a session or agent is running.
+///
+/// This is intentionally separate from the catalogue summary: the summary says
+/// what the feature is for, this says where it reaches into the running agent,
+/// the tool loop, the prompt or the TUI. "No agent-loop hook" means the feature
+/// only runs on an explicit command.
+#[must_use]
+pub fn intervention(id: &str) -> &'static str {
+    match id {
+        "accessible-mode" => {
+            "Changes TUI rendering only; keeps glyphs ASCII, labels textual and motion off."
+        }
+        "agent-replay" => {
+            "Records or replays model turns only in replay runs; normal sessions are unchanged."
+        }
+        "approval-queue" => {
+            "Queues pending approvals with grouped context; every effectful call still needs its own decision."
+        }
+        "artifact-vault" => {
+            "No agent-loop hook; encrypts or decrypts files only when `labs run artifact-vault` is invoked."
+        }
+        "blood" => {
+            "Adds the `blood` tool to full-mode tool lists and runs local Blood verbs through normal approval."
+        }
+        "blood-probe" => {
+            "Read-only CLI probe; never adds tools or runs Blood verbs in the agent loop."
+        }
+        "blood-scripts" => {
+            "Runs explicitly listed read-only `.truecode/labs/*.blood` analyzers on demand; no automatic agent calls."
+        }
+        "ci-triage" => {
+            "No agent-loop hook; maps CI log failures to file:line only when invoked with `labs run ci-triage`."
+        }
+        "claude-hook-bridge" => {
+            "Translates and previews Claude hook JSON on demand; hook execution still uses configured true-code hooks."
+        }
+        "context-checkpoints" => {
+            "Writes structured goal, constraint and changed-file checkpoints and injects them during compaction."
+        }
+        "cost-heatbar" => {
+            "Adds the per-turn cost strip and `F5` budget editor to the TUI; never changes limits automatically."
+        }
+        "deps-diff" => {
+            "No agent-loop hook; summarizes lockfile changes only through `labs run deps-diff`."
+        }
+        "deploy-canary" => {
+            "Appends a canary plan to `deploy` runs; production steps still need full mode and explicit approval."
+        }
+        "diff-summary" => {
+            "No automatic hook; reports changed files and touched symbols when `labs run diff-summary` is called."
+        }
+        "docker-preflight" => {
+            "No agent-loop hook; performs static Dockerfile checks only through `labs run docker-preflight`."
+        }
+        "episodic-memory" => {
+            "Records redacted session entities after a run and injects a capped memory section into the system prompt."
+        }
+        "error-drawer" => {
+            "Adds `F9`/`/errors` triage in the TUI; retry still needs approval and budget."
+        }
+        "extension-inspector" => {
+            "Read-only extension summary; never executes hook, MCP or plugin commands."
+        }
+        "focus-mode" => {
+            "Dims transcript history in the TUI while keeping approvals and proof visible."
+        }
+        "format-changed" => {
+            "Plans or applies local formatters to changed files only when `labs run format-changed [apply]` is called."
+        }
+        "hook-debugger" => {
+            "Explains and replays configured hooks on demand; never executes matched tools."
+        }
+        "hook-templates" => {
+            "Installs reviewed hook templates into project config on an explicit CLI command."
+        }
+        "labs-manifest" => {
+            "No agent-loop hook; enables `truecode labs manifest` and tool-facing feature metadata."
+        }
+        "mcp-catalog" => "No agent-loop hook; lists MCP presets and trust notes on demand.",
+        "mcp-firewall" => {
+            "Enforces per-server MCP tool allowlists, effect classes, argument limits and identity pins before every MCP call."
+        }
+        "net-ledger" => {
+            "Records redacted fetch, hook, MCP and deploy destinations to a local JSONL ledger."
+        }
+        "negotiation-round" => {
+            "No automatic agent-loop hook; plans and records bounded builder/reviewer rounds on demand."
+        }
+        "plugin-preview" => {
+            "Read-only static preview of a plugin before installation; never activates it."
+        }
+        "plugin-trust" => {
+            "Warns about unsigned or changed plugins on install and verifies signatures through `labs run plugin-trust`."
+        }
+        "policy-guard" => {
+            "Baselines permission and settings files, escalates weakened-policy edits to explicit confirmation and reports drift."
+        }
+        "prompt-compat" => {
+            "Read-only report on Claude and agent instruction compatibility; never rewrites files."
+        }
+        "prompt-playground" => {
+            "Renders the final prompt and context locally with secrets redacted and no provider call."
+        }
+        "prompt-shield" => {
+            "Adds a caution note and UI notice when tool output resembles instruction injection near secrets or URLs."
+        }
+        "proof-timeline" => {
+            "Adds `F7`/`/timeline` read-only proof timeline in the TUI; never re-executes commands."
+        }
+        "release-notes" => {
+            "Draft only from git history; never tags, publishes or changes the repository."
+        }
+        "repo-map-focus" => {
+            "Ranks and prunes repository-map entries and injects a capped ranked map section into the system prompt."
+        }
+        "rollback-timeline" => {
+            "Lists checkpoints, diffs, commands, failures and approvals; restore needs explicit confirmation."
+        }
+        "sandbox-profiles" => {
+            "Adds optional shell `profile` input enforced by deny-by-default allowlists and OS sandbox wrapping."
+        }
+        "secret-gate" => {
+            "Scans staged or worktree diffs and blocks `git commit` and `deploy` runs that contain credentials."
+        }
+        "skill-linter" => {
+            "Read-only checks of skill frontmatter, descriptions and includes; never edits skills."
+        }
+        "split-diff" => {
+            "Adds `/diff-review` hunk decisions in the TUI; rejected hunks stay unapplied and accepted ones create checkpoints."
+        }
+        "task-recipes" => {
+            "Runs portable recipe steps on demand; recipes never grant permissions or skip approval."
+        }
+        "thread-budget" => {
+            "Adds shared token and cost ceilings to thread trees; refuses over-budget completions."
+        }
+        "thread-mailbox" => {
+            "Stores typed thread messages and shows inbox digests; size and depth caps apply."
+        }
+        "tool-hints" => {
+            "Adds a system-prompt note preferring dedicated read/edit tools over shell without changing permissions."
+        }
+        "transcript-minimap" => {
+            "Adds the right-edge minimap and `Ctrl+Up/Down` jumps to the TUI; read-only."
+        }
+        "tripwire" => {
+            "Forces explicit confirmation for edits to `.env`, SSH keys, credentials, CI workflows and policy files."
+        }
+        "watch-budget" => {
+            "Runs a selected check command with debounce and hard run/cost budgets on demand; stops on budget."
+        }
+        "workflow-palette" => {
+            "Adds `Ctrl+P` fuzzy actions in the TUI; destructive entries still need confirmation."
+        }
+        "worktree-switcher" => {
+            "Adds the TUI worktree panel and `F10` switch; switching never creates or removes worktrees."
+        }
+        "worktree-task" => {
+            "Creates and cleans up task worktrees on explicit commands; branches are never deleted automatically."
+        }
+        _ => "No running-agent intervention; helper only.",
+    }
+}
+
+/// Lists the enabled features in registry order, matching ids case-insensitively.
+#[must_use]
+pub fn enabled_features(enabled: &[String]) -> Vec<&'static LabFeature> {
+    FEATURES
+        .iter()
+        .filter(|feature| enabled.iter().any(|id| id.eq_ignore_ascii_case(feature.id)))
+        .collect()
+}
+
+/// Lists the ids of the enabled features in registry order.
+#[must_use]
+pub fn active_ids(enabled: &[String]) -> Vec<&'static str> {
+    enabled_features(enabled).into_iter().map(|feature| feature.id).collect()
+}
+
+/// Renders the catalogue with clear on/off state and the running-agent intervention.
+#[must_use]
+pub fn describe_status(enabled: &[String]) -> String {
+    let active = enabled_features(enabled);
+    let total = FEATURES.len();
+    let mut out =
+        format!("true-code Labs features ({total} total; experimental, off by default)\n");
+    let _ = writeln!(out, "Active in this project: {} of {total}", active.len());
+    if active.is_empty() {
+        out.push_str("  none - Labs makes no changes to the running agent.\n");
+    } else {
+        for feature in &active {
+            let _ = writeln!(
+                out,
+                "  [ON]  {} - {}\n        Agent intervention: {}",
+                feature.id,
+                feature.title,
+                intervention(feature.id)
+            );
+        }
+    }
+    out.push_str("\nAll features:\n");
+    for feature in FEATURES {
+        let on = active.iter().any(|item| item.id == feature.id);
+        let _ = writeln!(
+            out,
+            "  [{}] {:<20} {} - intervention: {}",
+            if on { "ON" } else { "off" },
+            feature.id,
+            feature.title,
+            intervention(feature.id)
+        );
+    }
+    out.push_str("\nEnable one with `truecode labs enable <id>` or `[labs] enabled = [...]`.\n");
+    out
+}
+
 /// Renders the feature catalogue without enabled state.
 #[must_use]
 pub fn describe_catalogue() -> String {
@@ -369,8 +585,12 @@ pub fn describe_catalogue() -> String {
     for feature in FEATURES {
         let _ = writeln!(
             out,
-            "- {} — {}: {}\n  Risk: {}",
-            feature.id, feature.title, feature.summary, feature.risk
+            "- {} — {}: {}\n  Risk: {}\n  Agent intervention: {}",
+            feature.id,
+            feature.title,
+            feature.summary,
+            feature.risk,
+            intervention(feature.id)
         );
     }
     out.push_str("\nEnable one with `truecode labs enable <id>` or `[labs] enabled = [...]`.");
@@ -399,7 +619,20 @@ mod tests {
         let text = describe_catalogue();
         for id in ids() {
             assert!(text.contains(id), "missing {id} in catalogue");
+            assert!(text.contains(intervention(id)), "missing intervention for {id}");
         }
         assert!(text.contains("pre-alpha"), "Blood risk must stay visible");
+    }
+
+    #[test]
+    fn status_marks_active_features_and_their_interventions() {
+        let text = describe_status(&["focus-mode".to_owned(), "SPLIT-DIFF".to_owned()]);
+        assert!(text.contains("Active in this project: 2 of 51"), "status: {text}");
+        assert!(text.contains("[ON] focus-mode"), "status: {text}");
+        assert!(!text.contains("[ON ]"), "status: {text}");
+        assert!(text.contains("Agent intervention: Dims transcript history"), "status: {text}");
+        assert!(text.contains("[off] secret-gate"), "status: {text}");
+        assert_eq!(enabled_features(&["focus-mode".to_owned()]).len(), 1);
+        assert!(describe_status(&[]).contains("none - Labs makes no changes"));
     }
 }

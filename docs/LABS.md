@@ -48,6 +48,70 @@ truecode labs disable blood --global       # remove the global opt-in
 
 `warn = true` (the default) prints a short experimental-feature notice when a session starts with Labs features enabled and reports Labs state in `truecode doctor`.
 
+## Seeing what is active and what it changes
+
+Labs is visible in all three surfaces:
+
+- **`truecode labs`** marks every feature `[ON]` or `[off]`, prints the active count (`Active in this project: N of 51`), and lists each active feature with its **Agent intervention**. The same intervention line is shown for every feature, and `truecode labs manifest [json]` adds an `intervention` field per feature.
+- **TUI sidebar** shows a `labs` line such as `2/51: focus-mode, split-diff` (or `0/51 active`). An active feature is never invisible while it changes the session.
+- **TUI `/labs`** prints the active features first, each with its agent intervention, followed by the full on/off catalogue.
+
+"Agent intervention" states where a feature reaches into a running session. "No agent-loop hook" means the feature only runs when its command is invoked; it does not change prompts, tools or tool calls by itself.
+
+| Feature | Intervention while a session is running |
+| --- | --- |
+| `accessible-mode` | Changes TUI rendering only; keeps glyphs ASCII, labels textual and motion off. |
+| `agent-replay` | Records or replays model turns only in replay runs; normal sessions are unchanged. |
+| `approval-queue` | Queues pending approvals with grouped context; every effectful call still needs its own decision. |
+| `artifact-vault` | No agent-loop hook; encrypts or decrypts files only when `labs run artifact-vault` is invoked. |
+| `blood` | Adds the `blood` tool to full-mode tool lists and runs local Blood verbs through normal approval. |
+| `blood-probe` | Read-only CLI probe; never adds tools or runs Blood verbs in the agent loop. |
+| `blood-scripts` | Runs explicitly listed read-only `.truecode/labs/*.blood` analyzers on demand; no automatic agent calls. |
+| `ci-triage` | No agent-loop hook; maps CI log failures to file:line only when invoked with `labs run ci-triage`. |
+| `claude-hook-bridge` | Translates and previews Claude hook JSON on demand; hook execution still uses configured true-code hooks. |
+| `context-checkpoints` | Writes structured goal, constraint and changed-file checkpoints and injects them during compaction. |
+| `cost-heatbar` | Adds the per-turn cost strip and `F5` budget editor to the TUI; never changes limits automatically. |
+| `deps-diff` | No agent-loop hook; summarizes lockfile changes only through `labs run deps-diff`. |
+| `deploy-canary` | Appends a canary plan to `deploy` runs; production steps still need full mode and explicit approval. |
+| `diff-summary` | No automatic hook; reports changed files and touched symbols when `labs run diff-summary` is called. |
+| `docker-preflight` | No agent-loop hook; performs static Dockerfile checks only through `labs run docker-preflight`. |
+| `episodic-memory` | Records redacted session entities after a run and injects a capped memory section into the system prompt. |
+| `error-drawer` | Adds `F9`/`/errors` triage in the TUI; retry still needs approval and budget. |
+| `extension-inspector` | Read-only extension summary; never executes hook, MCP or plugin commands. |
+| `focus-mode` | Dims transcript history in the TUI while keeping approvals and proof visible. |
+| `format-changed` | Plans or applies local formatters to changed files only when `labs run format-changed [apply]` is called. |
+| `hook-debugger` | Explains and replays configured hooks on demand; never executes matched tools. |
+| `hook-templates` | Installs reviewed hook templates into project config on an explicit CLI command. |
+| `labs-manifest` | No agent-loop hook; enables `truecode labs manifest` and tool-facing feature metadata. |
+| `mcp-catalog` | No agent-loop hook; lists MCP presets and trust notes on demand. |
+| `mcp-firewall` | Enforces per-server MCP tool allowlists, effect classes, argument limits and identity pins before every MCP call. |
+| `net-ledger` | Records redacted fetch, hook, MCP and deploy destinations to a local JSONL ledger. |
+| `negotiation-round` | No automatic agent-loop hook; plans and records bounded builder/reviewer rounds on demand. |
+| `plugin-preview` | Read-only static preview of a plugin before installation; never activates it. |
+| `plugin-trust` | Warns about unsigned or changed plugins on install and verifies signatures through `labs run plugin-trust`. |
+| `policy-guard` | Baselines permission and settings files, escalates weakened-policy edits to explicit confirmation and reports drift. |
+| `prompt-compat` | Read-only report on Claude and agent instruction compatibility; never rewrites files. |
+| `prompt-playground` | Renders the final prompt and context locally with secrets redacted and no provider call. |
+| `prompt-shield` | Adds a caution note and UI notice when tool output resembles instruction injection near secrets or URLs. |
+| `proof-timeline` | Adds `F7`/`/timeline` read-only proof timeline in the TUI; never re-executes commands. |
+| `release-notes` | Draft only from git history; never tags, publishes or changes the repository. |
+| `repo-map-focus` | Ranks and prunes repository-map entries and injects a capped ranked map section into the system prompt. |
+| `rollback-timeline` | Lists checkpoints, diffs, commands, failures and approvals; restore needs explicit confirmation. |
+| `sandbox-profiles` | Adds optional shell `profile` input enforced by deny-by-default allowlists and OS sandbox wrapping. |
+| `secret-gate` | Scans staged or worktree diffs and blocks `git commit` and `deploy` runs that contain credentials. |
+| `skill-linter` | Read-only checks of skill frontmatter, descriptions and includes; never edits skills. |
+| `split-diff` | Adds `/diff-review` hunk decisions in the TUI; rejected hunks stay unapplied and accepted ones create checkpoints. |
+| `task-recipes` | Runs portable recipe steps on demand; recipes never grant permissions or skip approval. |
+| `thread-budget` | Adds shared token and cost ceilings to thread trees; refuses over-budget completions. |
+| `thread-mailbox` | Stores typed thread messages and shows inbox digests; size and depth caps apply. |
+| `tool-hints` | Adds a system-prompt note preferring dedicated read/edit tools over shell without changing permissions. |
+| `transcript-minimap` | Adds the right-edge minimap and `Ctrl+Up/Down` jumps to the TUI; read-only. |
+| `tripwire` | Forces explicit confirmation for edits to `.env`, SSH keys, credentials, CI workflows and policy files. |
+| `watch-budget` | Runs a selected check command with debounce and hard run/cost budgets on demand; stops on budget. |
+| `workflow-palette` | Adds `Ctrl+P` fuzzy actions in the TUI; destructive entries still need confirmation. |
+| `worktree-switcher` | Adds the TUI worktree panel and `F10` switch; switching never creates or removes worktrees. |
+| `worktree-task` | Creates and cleans up task worktrees on explicit commands; branches are never deleted automatically. |
+
 ## Current Labs features
 
 ### `blood`
@@ -130,8 +194,8 @@ These 25 features complete `docs/LABS-IDEAS.md`. They are off by default, listed
 ### Agent, context and replay
 
 - `agent-replay` — deterministic replay provider with recorded fixtures; records model turns and tool calls for a session without performing real writes. `truecode labs run agent-replay record <session-id>` and `show <session-id>`; `tc_agent::replay::ReplayProvider` drives scripted provider streams for tests.
-- `episodic-memory` — local redacted session memory graph under `.truecode/memory/`: decisions, files, errors and follow-ups from finished sessions feed a compact prompt section and query command. `truecode labs run episodic-memory [query <text>|record <session-file>|clear]`.
-- `repo-map-focus` — ranks repository files for the current prompt or focus query using path/symbol matches, prior edits and git recency; the ranked map is injected into the system prompt when enabled. `truecode labs run repo-map-focus [query]`.
+- `episodic-memory` — local redacted session memory graph under `.truecode/memory/`: decisions, files, errors and follow-ups from finished sessions feed a compact prompt section and query command. `truecode labs run episodic-memory [query <text>|record <session-file>|clear]`. The graph is capped at 400 entities and 512 KiB, the injected prompt section at 1,400 characters, and recording reads at most the newest 8 MiB / 50,000 lines of a session log. Lines with credentials or private-key material and sensitive paths (`.env`, `secrets/`, SSH keys, CI workflows) are skipped entirely rather than stored.
+- `repo-map-focus` — ranks repository files for the current prompt or focus query using path/symbol matches, prior edits and git recency; the ranked map is injected into the system prompt when enabled, capped at 4,000 characters. Usage tracking is capped at 2,000 paths and 256 KiB, and sensitive paths are never ranked or stored. `truecode labs run repo-map-focus [query]`.
 - `context-checkpoints` — structured checkpoints (goal, constraints, changed files, open threads, observed checks, diff against the previous checkpoint) saved under `.truecode/checkpoints/context.md` and injected with compaction summaries. `truecode labs run context-checkpoints show|build`.
 - `negotiation-round` — bounded multi-agent negotiation plan and evidence-required decision records; `truecode labs run negotiation-round <plan>`.
 - `rollback-timeline` — unified timeline of checkpoints, diffs, commands, failures and approvals; `truecode labs run rollback-timeline list|show <seq>` and `restore <seq>` restores files from a checkpoint after a `y/N` confirmation.

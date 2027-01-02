@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrueCode Pilot – Overlay</title>
+  <link rel="stylesheet" href="pilot-overlay.css">
+</head>
+<body>
+  <canvas id="inkCanvas" aria-hidden="true"></canvas>
+
+  <div class="pilot-layer" id="pilotLayer" data-mode="guide">
+    <header class="pilot-top">
+      <button type="button" class="mode-ring" id="modeRing" data-mode="guide"
+              title="Modus wechseln (M oder 1–4)" aria-label="Modus Guide. Klicken zum Wechseln.">
+        <span class="mode-ring__symbol" id="modeSymbol" aria-hidden="true">◎</span>
+        <span class="mode-ring__text">
+          <strong id="modeWord">Guide</strong>
+          <small id="modeHint">Zeigt und zeichnet nur</small>
+        </span>
+      </button>
+
+      <div class="pilot-toolbar" role="toolbar" aria-label="Pilot-Steuerung">
+        <button type="button" class="pilot-btn" id="btnSample" data-action="sample" title="TCP-Handshake-Demo abspielen (R)">
+          <span aria-hidden="true">▷</span><span>Demo</span>
+        </button>
+        <button type="button" class="pilot-btn" id="btnPause" data-action="pause" title="Stream pausieren oder fortsetzen (Leertaste)">
+          <span aria-hidden="true" id="pauseIcon">Ⅱ</span><span id="pauseLabel">Pause</span>
+        </button>
+        <button type="button" class="pilot-btn" id="btnReplay" data-action="replay" title="Demo neu abspielen (R)">
+          <span aria-hidden="true">↻</span><span>Replay</span>
+        </button>
+        <button type="button" class="pilot-btn" id="btnClear" data-action="clear" title="Ink ausblenden (H)">
+          <span aria-hidden="true">⌫</span><span>Leeren</span>
+        </button>
+        <button type="button" class="pilot-btn" id="btnClickThrough" data-action="clickthrough"
+                aria-pressed="false" title="Durchklick aktivieren oder beenden (T)">
+          <span aria-hidden="true">◌</span><span id="clickThroughLabel">Durchklick</span>
+        </button>
+        <button type="button" class="pilot-btn pilot-btn--quiet" id="btnClose" data-action="close" title="Overlay-Fenster schließen">
+          <span aria-hidden="true">✕</span><span class="sr-only">Schließen</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="stop-banner" id="stopBanner" role="alert" aria-live="assertive" hidden>
+      <span class="stop-banner__mark" aria-hidden="true">■</span>
+      <span class="stop-banner__text">
+        <strong>SOFORT-STOPP</strong>
+        <span id="stopDetail">Aktion abgebrochen. Keine Eingabe, kein Klick, keine Sprache.</span>
+      </span>
+      <span class="stop-banner__hint">R = neu · H = leeren</span>
+    </div>
+
+    <section class="subtitle" id="subtitle" aria-live="polite" hidden>
+      <span class="subtitle__speaker" id="subtitleSpeaker">Pilot</span>
+      <span class="subtitle__text" id="subtitleText"></span>
+    </section>
+
+    <aside class="privacy" aria-label="Privatsphäre-Schalter">
+      <button type="button" class="shutter" id="micShutter" aria-pressed="false"
+              title="Mikrofon-Anzeige umschalten (nur Vorschau, keine Aufnahme)">
+        <span class="shutter__icon" aria-hidden="true">●</span>
+        <span class="shutter__text">
+          <strong>Mikrofon</strong>
+          <small id="micState">Aus</small>
+        </span>
+      </button>
+      <button type="button" class="shutter" id="screenShutter" aria-pressed="false"
+              title="Bildschirm-Anzeige umschalten (nur Vorschau, keine Aufnahme)">
+        <span class="shutter__icon" aria-hidden="true">▣</span>
+        <span class="shutter__text">
+          <strong>Bildschirm</strong>
+          <small id="screenState">Aus</small>
+        </span>
+      </button>
+    </aside>
+
+    <footer class="pilot-bottom">
+      <div class="preview-note" id="previewNote">
+        Vorschau / Simulation – keine echte Bildschirm-, Mikrofon- oder Sprachaufnahme.
+      </div>
+
+      <div class="ptt-wrap">
+        <div class="waveform" id="waveform" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <button type="button" class="ptt-orb" id="pttOrb" aria-pressed="false"
+                title="Push-to-Talk (Demo). Klick startet oder stoppt das Zuhören; während der Erklärung bricht es sofort ab.">
+          <span class="ptt-orb__glyph" aria-hidden="true">🎙</span>
+          <span class="ptt-orb__label" id="pttLabel">Push-to-Talk</span>
+        </button>
+      </div>
+
+      <div class="status-line" id="statusLine" role="status" aria-live="polite">
+        Bereit · Esc = Stopp · Space = Pause · T = Durchklick · 1–4 = Modus
+      </div>
+
+      <div class="ttl-control">
+        <label for="ttlRange">Ink ausblenden nach</label>
+        <input id="ttlRange" type="range" min="5" max="20" value="10" step="1">
+        <output id="ttlValue" for="ttlRange">10 s</output>
+      </div>
+    </footer>
+  </div>
+
+  <script src="pilot-overlay.js"></script>
+</body>
+</html>

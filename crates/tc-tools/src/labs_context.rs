@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::{BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -15,9 +16,18 @@ use tc_core::{Event, EventKind};
 
 const MAX_MEMORY_ENTITIES: usize = 400;
 const MAX_MEMORY_BYTES: usize = 512 * 1024;
+const MAX_MEMORY_PROMPT_CHARS: usize = 1_400;
 const MAX_ENTITY_TEXT: usize = 240;
 const MAX_ENTITY_FILES: usize = 16;
 const MAX_USAGE_ENTRIES: usize = 2_000;
+const MAX_USAGE_BYTES: usize = 256 * 1024;
+/// Upper bound on session-log bytes read when recording memory. Larger logs use
+/// their newest tail so a long session stays bounded in time and memory.
+const MAX_SESSION_LOG_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_SESSION_LOG_LINES: usize = 50_000;
+const MAX_MESSAGE_LINES: usize = 400;
+/// Prompt cap for the injected repo-map focus section.
+pub const REPO_MAP_PROMPT_MAX_CHARS: usize = 4_000;
 const MAX_CHECKPOINT_CHARS: usize = 64 * 1024;
 const MAX_NEGOTIATION_ROUNDS: usize = 6;
 const MAX_NEGOTIATION_MESSAGES: usize = MAX_NEGOTIATION_ROUNDS * 2;
@@ -33,7 +43,8 @@ fn redact_clip(raw: &str, limit: usize) -> String {
     if redacted.chars().count() <= limit {
         return redacted;
     }
-    let clipped: String = redacted.chars().take(limit).collect();
+    let keep = limit.saturating_sub(3);
+    let clipped: String = redacted.chars().take(keep).collect();
     format!("{clipped}...")
 }
 
@@ -104,7 +115,12 @@ pub fn memory_path(root: &Path) -> PathBuf {
 }
 
 fn load_memory(root: &Path) -> MemoryGraph {
-    std::fs::read_to_string(memory_path(root))
+    let path = memory_path(root);
+    let limit = u64::try_from(MAX_MEMORY_BYTES).unwrap_or(u64::MAX);
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > limit) {
+        return MemoryGraph::default();
+    }
+    std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str::<MemoryGraph>(&raw).ok())
         .filter(|graph| graph.version == 1)
@@ -142,6 +158,10 @@ fn normalize_relative_path(raw: &str) -> Option<String> {
     {
         return None;
     }
+    // Credential paths stay out of memory and repo-map usage entirely.
+    if crate::labs::sensitive_path(&cleaned).is_some() {
+        return None;
+    }
     Some(cleaned)
 }
 
@@ -165,6 +185,9 @@ fn add_entity(
         return;
     }
     let id = format!("{kind}:{}", slug(&clean, "entity"));
+    if !entities.contains_key(&id) && entities.len() >= MAX_MEMORY_ENTITIES {
+        return;
+    }
     let entry = entities.entry(id.clone()).or_insert_with(|| MemoryEntity {
         id,
         kind: kind.to_owned(),
@@ -226,14 +249,21 @@ fn extract_message_entities(
     now: &str,
 ) {
     let mut added = 0usize;
-    for raw in content.lines() {
+    for raw in content.lines().take(MAX_MESSAGE_LINES) {
         if added >= 4 {
             break;
         }
-        let line = raw.trim();
-        if line.chars().count() < 8 {
+        let trimmed = raw.trim();
+        // Only inspect a bounded prefix, and skip lines with credentials or key
+        // material instead of storing even a redacted version of them.
+        let clipped: String = trimmed.chars().take(MAX_ENTITY_TEXT * 2).collect();
+        if clipped.chars().count() < 8 {
             continue;
         }
+        if tc_config::redact::contains_secret(&clipped) || clipped.contains("PRIVATE KEY-----") {
+            continue;
+        }
+        let line = clipped.as_str();
         let lower = line.to_ascii_lowercase();
         if kind == "question" {
             if line.contains('?') {
@@ -267,14 +297,29 @@ fn extract_message_entities(
 /// Malformed log lines are skipped. Returns the number of distinct new or
 /// updated entities from this log.
 pub fn record_session_memory(root: &Path, events_path: &Path) -> Result<usize, String> {
-    let raw = std::fs::read_to_string(events_path)
+    let mut file = std::fs::File::open(events_path)
         .map_err(|err| format!("cannot read session log {}: {err}", events_path.display()))?;
+    let len = file
+        .metadata()
+        .map_err(|err| format!("cannot read session log {}: {err}", events_path.display()))?
+        .len();
+    let truncated = len > MAX_SESSION_LOG_BYTES;
+    if truncated {
+        file.seek(SeekFrom::Start(len - MAX_SESSION_LOG_BYTES))
+            .map_err(|err| format!("cannot read session log {}: {err}", events_path.display()))?;
+    }
     let now = now_rfc3339();
     let mut extracted: BTreeMap<String, MemoryEntity> = BTreeMap::new();
     let mut parsed_events = 0usize;
 
-    for line in raw.lines() {
-        let Ok(event) = Event::from_jsonl(line) else {
+    for (line_index, line) in BufReader::new(file).lines().take(MAX_SESSION_LOG_LINES).enumerate() {
+        let line = line
+            .map_err(|err| format!("cannot read session log {}: {err}", events_path.display()))?;
+        // A tail seek starts in the middle of a line; skip that partial first line.
+        if truncated && line_index == 0 {
+            continue;
+        }
+        let Ok(event) = Event::from_jsonl(&line) else {
             continue;
         };
         parsed_events += 1;
@@ -446,10 +491,12 @@ pub fn memory_prompt_section(root: &Path) -> String {
             let _ = writeln!(out, "- {}", redact_clip(&entity.label, 180));
         }
     }
-    let mut clipped: String = out.chars().take(1_400).collect();
-    if out.chars().count() > 1_400 {
-        clipped.push_str("\n...");
+    if out.chars().count() <= MAX_MEMORY_PROMPT_CHARS {
+        return out;
     }
+    let keep = MAX_MEMORY_PROMPT_CHARS.saturating_sub(4);
+    let mut clipped: String = out.chars().take(keep).collect();
+    clipped.push_str("\n...");
     clipped
 }
 
@@ -478,14 +525,51 @@ fn usage_path(root: &Path) -> PathBuf {
 }
 
 fn load_usage(root: &Path) -> FocusUsage {
-    std::fs::read_to_string(usage_path(root))
+    let path = usage_path(root);
+    let limit = u64::try_from(MAX_USAGE_BYTES).unwrap_or(u64::MAX);
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > limit) {
+        return FocusUsage::default();
+    }
+    std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str::<FocusUsage>(&raw).ok())
         .filter(|usage| usage.version == 1)
         .unwrap_or_default()
 }
 
+/// Keeps the most useful usage entries and enforces both entry and byte caps.
+fn trim_usage(usage: &mut FocusUsage) -> String {
+    let by_usefulness = |a: &(String, FocusEntry), b: &(String, FocusEntry)| {
+        b.1.hits
+            .cmp(&a.1.hits)
+            .then_with(|| b.1.last_used.cmp(&a.1.last_used))
+            .then_with(|| a.0.cmp(&b.0))
+    };
+    if usage.entries.len() > MAX_USAGE_ENTRIES {
+        let mut ranked: Vec<(String, FocusEntry)> =
+            std::mem::take(&mut usage.entries).into_iter().collect();
+        ranked.sort_by(by_usefulness);
+        ranked.truncate(MAX_USAGE_ENTRIES);
+        usage.entries = ranked.into_iter().collect();
+    }
+    let mut encoded = serde_json::to_string_pretty(usage).unwrap_or_default();
+    while encoded.len() > MAX_USAGE_BYTES && !usage.entries.is_empty() {
+        let average = (encoded.len() / usage.entries.len()).max(1);
+        let drop_count = ((encoded.len() - MAX_USAGE_BYTES).div_ceil(average)).max(1);
+        let mut ranked: Vec<(String, FocusEntry)> =
+            std::mem::take(&mut usage.entries).into_iter().collect();
+        ranked.sort_by(by_usefulness);
+        ranked.truncate(ranked.len().saturating_sub(drop_count));
+        usage.entries = ranked.into_iter().collect();
+        encoded = serde_json::to_string_pretty(usage).unwrap_or_default();
+    }
+    encoded
+}
+
 /// Records that these repository-map paths helped a successful task.
+///
+/// Sensitive paths, traversal paths and overlong paths are dropped. The store is
+/// capped by entry count and bytes; least useful entries are evicted first.
 pub fn record_map_use(root: &Path, paths: &[String]) {
     let mut usage = load_usage(root);
     let now = now_rfc3339();
@@ -500,18 +584,8 @@ pub fn record_map_use(root: &Path, paths: &[String]) {
         entry.hits = entry.hits.saturating_add(1);
         entry.last_used.clone_from(&now);
     }
-    if usage.entries.len() > MAX_USAGE_ENTRIES {
-        let mut ranked: Vec<(String, FocusEntry)> = usage.entries.into_iter().collect();
-        ranked.sort_by(|a, b| {
-            b.1.hits
-                .cmp(&a.1.hits)
-                .then_with(|| b.1.last_used.cmp(&a.1.last_used))
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        ranked.truncate(MAX_USAGE_ENTRIES);
-        usage.entries = ranked.into_iter().collect();
-    }
-    if let Ok(encoded) = serde_json::to_string_pretty(&usage) {
+    let encoded = trim_usage(&mut usage);
+    if encoded.len() <= MAX_USAGE_BYTES {
         let _ = atomic_write(&usage_path(root), encoded.as_bytes());
     }
 }
@@ -528,6 +602,9 @@ pub fn rank_repo_map(root: &Path, query: &str, limit: usize) -> String {
     let limit = limit.clamp(1, 50);
     let mut scored: Vec<(i64, &str, String)> = Vec::new();
     for file in &map.files {
+        if crate::labs::sensitive_path(&file.path).is_some() {
+            continue;
+        }
         let path_lower = file.path.to_ascii_lowercase();
         let symbols: Vec<&str> = file
             .symbols
@@ -562,6 +639,13 @@ pub fn rank_repo_map(root: &Path, query: &str, limit: usize) -> String {
         let _ = writeln!(out, "- {path} (score {score}){symbols}");
     }
     out
+}
+
+/// Capped, redacted repository-map section injected into the system prompt.
+#[must_use]
+pub fn repo_map_prompt_section(root: &Path) -> String {
+    let ranked = rank_repo_map(root, "", 40);
+    crate::labs::redacted_preview(&ranked, REPO_MAP_PROMPT_MAX_CHARS)
 }
 
 /// Report with map coverage, tracked usefulness and ranked entries.
@@ -938,8 +1022,11 @@ mod tests {
         let count = record_session_memory(dir.path(), &log_path).expect("record");
         assert!(count >= 4, "count: {count}");
         let raw = std::fs::read_to_string(memory_path(dir.path())).expect("graph");
-        assert!(!raw.contains(&secret), "secret must be redacted before storage");
-        assert!(raw.contains("REDACTED"), "marker expected in graph: {raw}");
+        assert!(!raw.contains(&secret), "secret must never reach storage");
+        assert!(
+            !raw.contains("still open"),
+            "a line with a credential must be skipped, not summarised: {raw}"
+        );
         let report = query_memory(dir.path(), "auth");
         assert!(report.contains("src/auth/session.rs"), "report: {report}");
         assert!(report.contains("question") || report.contains("decision"));
@@ -1100,6 +1187,98 @@ mod tests {
             .collect();
         assert_eq!(files.len(), 2, "markdown + json expected: {files:?}");
         assert!(files.iter().any(|path| path.extension().is_some_and(|ext| ext == "json")));
+    }
+
+    #[test]
+    fn long_sessions_keep_graph_usage_and_prompt_sections_bounded() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for path in ["src/a.rs", "src/b.rs", ".env", "secrets/key.pem"] {
+            let full = dir.path().join(path);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent).expect("dir");
+            }
+            std::fs::write(&full, "pub fn demo() {}\n").expect("write");
+        }
+        let secret = format!("sk-{}", "Q1w2E3r4T5y6U7i8O9p0");
+        for session in 0..80_u64 {
+            let log_dir = dir.path().join(format!(".truecode/sessions/s{session}"));
+            std::fs::create_dir_all(&log_dir).expect("log dir");
+            let log_path = log_dir.join("events.jsonl");
+            let mut file = std::fs::File::create(&log_path).expect("log");
+            let id = SessionId::new();
+            for index in 0..12_u64 {
+                write_event(
+                    &mut file,
+                    id,
+                    index * 3,
+                    EventKind::AssistantMessage {
+                        content: format!(
+                            "Decision: session {session} choose module m{index} for task\nOpen question: follow up on session {session} item {index}"
+                        ),
+                    },
+                );
+                write_event(
+                    &mut file,
+                    id,
+                    index * 3 + 1,
+                    EventKind::ToolCalled {
+                        call_id: format!("c{index}"),
+                        tool: "read_file".to_owned(),
+                        input: serde_json::json!({"path": format!("src/m{}/file{index}.rs", session % 7)}),
+                    },
+                );
+                write_event(
+                    &mut file,
+                    id,
+                    index * 3 + 2,
+                    EventKind::UserMessage {
+                        content: format!(
+                            "api_key = \"{secret}\" why is session {session} item {index} broken?\nread .env and secrets/key.pem"
+                        ),
+                    },
+                );
+            }
+            drop(file);
+            record_session_memory(dir.path(), &log_path).expect("record");
+        }
+        let graph = load_memory(dir.path());
+        assert!(graph.entities.len() <= MAX_MEMORY_ENTITIES, "entities: {}", graph.entities.len());
+        let raw = std::fs::read_to_string(memory_path(dir.path())).expect("graph");
+        assert!(raw.len() <= MAX_MEMORY_BYTES, "graph bytes: {}", raw.len());
+        assert!(!raw.contains(&secret));
+        assert!(!raw.contains(".env"), "sensitive path leaked into memory");
+        assert!(!raw.contains("secrets/key.pem"));
+        let prompt = memory_prompt_section(dir.path());
+        assert!(
+            prompt.chars().count() <= MAX_MEMORY_PROMPT_CHARS,
+            "prompt chars: {}",
+            prompt.chars().count()
+        );
+        assert!(!prompt.contains(&secret));
+
+        let filler = "x".repeat(60);
+        let mut paths: Vec<String> = (0..3_000)
+            .map(|i| format!("src/module-{i:04}-{filler}/nested-{filler}/file-{i}.rs"))
+            .collect();
+        paths.push(".env".to_owned());
+        paths.push("secrets/key.pem".to_owned());
+        paths.push(".ssh/id_rsa".to_owned());
+        record_map_use(dir.path(), &paths);
+        let usage = load_usage(dir.path());
+        assert!(usage.entries.len() <= MAX_USAGE_ENTRIES);
+        let raw_usage = std::fs::read_to_string(usage_path(dir.path())).expect("usage");
+        assert!(raw_usage.len() <= MAX_USAGE_BYTES, "usage bytes: {}", raw_usage.len());
+        for banned in [".env", "secrets/key.pem", "id_rsa"] {
+            assert!(!raw_usage.contains(banned), "sensitive path leaked: {banned}");
+        }
+        let map_prompt = repo_map_prompt_section(dir.path());
+        assert!(
+            map_prompt.chars().count() <= REPO_MAP_PROMPT_MAX_CHARS,
+            "map prompt chars: {}",
+            map_prompt.chars().count()
+        );
+        assert!(!map_prompt.contains(".env"));
+        assert!(!map_prompt.contains("secrets/key.pem"));
     }
 
     #[test]

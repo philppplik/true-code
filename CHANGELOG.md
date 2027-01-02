@@ -6,6 +6,83 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the version is `0.x`, breaking changes can land in a minor release.
 
+## [Unreleased]
+
+### Added
+
+- **Interactive slash-command suggestions.** The suggestion popup above the TUI
+  input is now selectable: Up/Down and PageUp/PageDown move the highlight,
+  Tab/Enter accept the highlighted command, Esc dismisses the popup until the
+  next edit, and the mouse can hover, click or wheel through suggestions. A
+  window counter shows which suggestions are visible when there are more than
+  eight.
+- **Labs visibility.** `truecode labs` now marks every one of the 51 features
+  `[ON]` or `[off]`, prints the active count and shows the running-agent
+  intervention for each feature (also in `labs manifest [json]` as
+  `intervention`). The TUI sidebar shows the active Labs count and ids, and
+  `/labs` lists active features with their interventions. `docs/LABS.md` has a
+  full intervention table.
+- **Bounded memory and repo-map focus.** Episodic memory skips lines and paths
+  with credentials or sensitive material, reads at most the newest 8 MiB /
+  50,000 lines of a session log, and keeps its graph at 400 entities / 512 KiB
+  and its prompt section at 1,400 characters. Repo-map usage skips sensitive
+  paths and is capped at 2,000 entries / 256 KiB; the injected map section is
+  capped at 4,000 characters, including across many sessions.
+- **Built-in default-deny permissions.** Critical actions are denied by default
+  without any project rule file: reading or editing secrets and credentials
+  (`.env`, SSH keys, private keys, credential stores), editing `.git/`,
+  `.github/workflows/` and `.truecode/` policy files, and destructive shell/git
+  commands (privilege escalation, recursive deletes of system/home paths, disk
+  wipes, shutdown/reboot, `curl | sh`, force-push and hard resets). Defaults are
+  listed and labelled in `truecode permissions` and `/permissions`.
+- **TrueCode Pilot first slice.** New UI-independent `tc-pilot` crate with a
+  deterministic fast-path compiler (English and German), Guide/Assist/Drive/
+  Dry-run modes (colour + symbol + word), safety gate, line-wise action
+  protocol, action ledger and receipts, ink primitives with POINT-tag parsing,
+  lens/region model, voice/barge-in state, stop/takeover detection and portable
+  lesson/action recipes with replay. `truecode pilot [--mode …] [--json]
+  <utterance>`, `truecode pilot repl`, `pilot modes` and `pilot replay` expose
+  it in the CLI. The desktop app gains a whiteboard/overlay
+  preview (`desktop/ui/pilot-overlay.html`) with ink canvas, mode ring,
+  push-to-talk orb, stop and privacy indicators. Native screen capture, input
+  injection, VAD/STT/TTS and global hotkeys remain in the backlog.
+- **Backlog and Pilot documentation.** New `docs/BACKLOG.md` (product naming,
+  12 prioritised follow-ups, 10 stack ideas, 30 Pilot feature ideas, deferred
+  demos/launch work and reference projects) and `docs/PILOT.md` (architecture,
+  CLI, overlay, safety and limits).
+
+### Changed
+
+- **Context gauge shows the latest request, not the session total.** The TUI
+  context meter and percentage now use the latest turn's prompt tokens and are
+  clamped to 100%, so a long session no longer reads 162%. Cumulative session
+  input/output tokens stay visible separately with clear labels. `/context`
+  reports an honest breakdown of system prompt, repository map, messages and
+  tool schemas, including estimated prompt tokens.
+- **Cheaper simple turns.** General conversation and creative prompts (for
+  example asking for a short poem) no longer carry the full tool schema set or
+  trigger unnecessary repository exploration; the system prompt tells the model
+  to answer directly and only inspect the project when the request depends on
+  it. Code and project requests keep their tools.
+- **Plain-text output rules for CLI/TUI.** The system prompt now asks for plain
+  text without rich formatting: short lines around 72–80 columns, short
+  paragraphs and bullets, no wide tables or ASCII art, fenced code blocks with
+  a language, and file paths inline. The TUI transcript reserves a right gutter
+  before the frame, computes hanging indents from the real prefix width and
+  hard-wraps long tokens instead of breaking at the right border.
+- **More heading font presets.** `/settings` → Style offers additional
+  heading font presets: `brand`, `mono`, `block` ASCII, `wide`, `underlined` and
+  `clean` for better readability and visual choice.
+- **Calmer ultra effort.** The ultra gradient now advances about 0.8 s per step
+  instead of every few frames and blends toward the normal accent for borders,
+  labels and the loader, so it signals depth without blinking or flickering.
+
+### Fixed
+
+- **Labs status padding.** Active features in the full Labs status list now
+  render as `[ON]` with a single space before the feature id instead of the
+  broken `[ON ]`; covered by the status test.
+
 ## [0.6.0] - 2027-01-02
 
 ### Added

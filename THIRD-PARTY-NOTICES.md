@@ -42,6 +42,22 @@ Security.framework on macOS, OpenSSL on Linux (via `native-tls`).
 Transitive dependencies are listed with versions in `Cargo.lock`. To audit them
 locally, use `cargo tree` or a licence scanner such as `cargo-deny`.
 
+## Design references (no source copied)
+
+The TrueCode Pilot first slice is original code inspired by the following
+open-source projects. No source code from these projects is copied or vendored;
+their names, licences and the ideas that informed the design are recorded here.
+Latency figures mentioned in the backlog are project claims and are not measured
+by true-code.
+
+| Project | Licence | Referenced for |
+|---|---|---|
+| DeskDive | MIT OR Apache-2.0 | Rust core/platform/adapter boundaries: session limits, capture/audio/input/takeover, protocol, MCP, memory, CLI/HUD |
+| freefall | MIT | Fast-path for deterministic commands, safety gate, provider abstraction, MCP server, streamed action execution, live voice/vision |
+| opensky | MIT | Cross-platform desktop helpers, fast-path, label overlay, local Whisper/Qwen, latency tests |
+| open-skydive | MIT | Dry-run/Background/Drive/Guide modes, line-wise streamed commands, change-gated downscaled screenshots, Guide drawing/showing, safety gate |
+| clicky | MIT | Push-to-talk with streaming STT, multi-monitor cursor overlay, `[POINT:x,y:label:screenN]` tags, SSE streaming, TTS, keeping keys out of the app |
+
 ## Data
 
 No third-party data sets, catalogs or model files are bundled with true-code.

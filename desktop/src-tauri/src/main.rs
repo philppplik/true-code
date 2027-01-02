@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tc_agent::{
     Agent, AgentEvent, AgentSetup, ApprovalRequest, Approver, Decision, FinishReason,
     PermissionMode, Profile, Proof, Question, SessionLog,
@@ -1824,6 +1824,52 @@ async fn api(
     dispatch(state.inner().clone(), action, params.unwrap_or_else(|| json!({}))).await
 }
 
+/// Opens (or focuses) the TrueCode Pilot whiteboard overlay.
+///
+/// The window is transparent, always on top, undecorated and skipped from the
+/// taskbar. Pointer input starts on the controls; the overlay's canvas is
+/// click-through, and `pilot_set_click_through` can pass clicks to the desktop.
+#[tauri::command]
+fn open_pilot_overlay(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("pilot-overlay") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(&app, "pilot-overlay", WebviewUrl::App("pilot-overlay.html".into()))
+        .title("TrueCode Pilot Overlay")
+        .inner_size(1280.0, 800.0)
+        .fullscreen(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(true)
+        .build()
+        .map(|_| ())
+        .map_err(|err| format!("Could not open pilot overlay: {err}"))
+}
+
+#[tauri::command]
+fn pilot_set_click_through(app: AppHandle, ignore: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("pilot-overlay")
+        .ok_or_else(|| "Pilot overlay is not open".to_owned())?;
+    window
+        .set_ignore_cursor_events(ignore)
+        .map_err(|err| format!("Could not switch click-through: {err}"))
+}
+
+#[tauri::command]
+fn pilot_close_overlay(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("pilot-overlay")
+        .ok_or_else(|| "Pilot overlay is not open".to_owned())?;
+    window.close().map_err(|err| format!("Could not close pilot overlay: {err}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1855,7 +1901,12 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api])
+        .invoke_handler(tauri::generate_handler![
+            api,
+            open_pilot_overlay,
+            pilot_set_click_through,
+            pilot_close_overlay
+        ])
         .run(tauri::generate_context!())
         .expect("error while running true-code desktop");
 }

@@ -92,7 +92,7 @@ pub struct Theme {
     pub italic: bool,
     /// `gradient`, `solid` or `minimal`.
     pub logo_style: String,
-    /// Brand heading font: `brand`, `mono` or `block`.
+    /// Heading font: `brand`, `mono`, `block`, `wide`, `underlined` or `clean`.
     pub font: String,
 }
 
@@ -353,7 +353,8 @@ pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
     }
 }
 
-/// Brand heading font of the active theme: `brand`, `mono` or `block`.
+/// Heading/wordmark font of the active theme: `brand`, `mono`, `block`,
+/// `wide`, `underlined` or `clean`.
 #[must_use]
 pub fn font() -> String {
     active().font
@@ -366,12 +367,32 @@ pub fn brand_colour(index: usize, width: usize) -> Color {
     gradient_stops(&tc_config::theme::BRAND_GRADIENT, index, width)
 }
 
+/// Ticks between ultra-gradient steps. At the 33 ms frame interval this is
+/// about 0.8 s per step, slow enough to read as a calm drift instead of flicker.
+const ULTRA_STEP_TICKS: u64 = 24;
+
 /// Animated gradient for ultra effort: cycles coral -> amber -> jade -> azure.
+///
+/// The step is intentionally slow (see [`ULTRA_STEP_TICKS`]); ultra effort should
+/// signal depth, not blink at the user.
 #[must_use]
 pub fn ultra_colour(index: usize, width: usize, tick: u64) -> Color {
-    let shifted = usize::try_from(tick / 3).unwrap_or(0);
+    let shifted = usize::try_from(tick / ULTRA_STEP_TICKS).unwrap_or(0);
     let stop = (index + shifted) % width.max(1);
     gradient_stops(&tc_config::theme::ULTRA_GRADIENT, stop, width.max(1))
+}
+
+/// Softer ultra accent for borders, labels and the loader: the slow gradient
+/// blended toward the normal accent so it stays readable and never flashes.
+#[must_use]
+pub fn ultra_soft_colour(index: usize, width: usize, tick: u64) -> Color {
+    let gradient = ultra_colour(index, width, tick);
+    match (gradient, accent()) {
+        (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => {
+            Color::Rgb(mix(r1, r2, 90), mix(g1, g2, 90), mix(b1, b2, 90))
+        }
+        _ => gradient,
+    }
 }
 
 /// Interpolates through a list of hex stops from `index` in `0..width`.
@@ -454,6 +475,15 @@ mod tests {
         assert_eq!(mark(), "*");
         assert_eq!(border_type(), BorderType::Double);
         set(Theme::default());
+    }
+
+    #[test]
+    fn ultra_gradient_advances_slowly_and_softens_the_accent() {
+        let _guard = test_guard();
+        set(Theme::default());
+        assert_eq!(ultra_colour(0, 8, 0), ultra_colour(0, 8, 10));
+        assert_ne!(ultra_colour(0, 8, 0), ultra_colour(0, 8, ULTRA_STEP_TICKS));
+        assert_ne!(ultra_soft_colour(0, 8, 0), ultra_colour(0, 8, 0));
     }
 
     #[test]

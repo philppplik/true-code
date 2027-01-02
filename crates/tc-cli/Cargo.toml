@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 tc-core = { workspace = true }
+tc-pilot = { workspace = true }
 tc-agent = { workspace = true }
 tc-tools = { workspace = true }
 tc-mcp = { workspace = true }
@@ -21,6 +22,7 @@ clap = { workspace = true }
 chrono = { workspace = true }
 rpassword = { workspace = true }
 reqwest = { workspace = true, features = ["blocking"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 futures = { workspace = true }
 tokio = { workspace = true }
