@@ -9,8 +9,11 @@
 //! The headless path exists from day one on purpose: a harness that only works
 //! inside its own UI cannot be tested in CI, scripted, or driven by an editor.
 
+mod extras;
 mod headless;
+mod hub;
 mod labs_extra;
+mod mcp_server;
 mod pilot;
 mod remote;
 mod sha256;
@@ -73,6 +76,14 @@ const EXAMPLES: &str = "Examples:
   truecode agents                          list subagents available to the model
   truecode permissions [ACTION RESOURCE]   show or test .truecode/permissions.toml rules
   truecode pilot \"scroll down\"          TrueCode Pilot local fast path, safety gate and modes
+  truecode route \"fix my code\"          show the intent route, reason code and tool gate
+  truecode route --corpus                  run the router regression corpus
+  truecode memory add \"use cargo fmt\"   governed memory with scope, decay, forget and export
+  truecode memory prompt                   show exactly what memory goes into the prompt
+  truecode index src/lib.rs                deterministic symbols, tests, callers and git owners
+  truecode fix --dry-run                   show the deterministic fix rulebook plan only
+  truecode hub --port 8765                 local OpenAI-compatible endpoint on loopback
+  truecode mcp-server                      read-only MCP server over stdio for editors
   truecode lsp [FILE]                      list local language servers or get diagnostics
   truecode context                         repository map and what the latest session sent
   truecode report [ID] [--format md|html|json] [--out FILE]   proof report
@@ -244,6 +255,58 @@ enum Command {
         /// Second id for `compare`.
         b: Option<String>,
     },
+    /// Show the intent route, reason code and tool gate for a prompt.
+    Route {
+        /// Words to route.
+        prompt: Vec<String>,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Check the built-in regression corpus instead of one prompt.
+        #[arg(long)]
+        corpus: bool,
+    },
+    /// Governed memory: list, add, forget, decay, export or show the prompt section.
+    Memory {
+        /// list (default), add, forget, decay, export or prompt.
+        action: Option<String>,
+        /// Text, query or arguments for the action.
+        words: Vec<String>,
+        /// Scope: project (default) or global.
+        #[arg(long)]
+        scope: Option<String>,
+        /// Importance from 1 (low) to 5 (high); default 3.
+        #[arg(long)]
+        importance: Option<u8>,
+        /// Export format: md (default) or json.
+        #[arg(long)]
+        format: Option<String>,
+        /// Write an export to this file instead of stdout.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+    /// Deterministic code index: symbols, call graph, test mapping and git owners.
+    Index {
+        /// A file path to describe, or a symbol substring to search.
+        query: Option<String>,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Rebuild the cached index before answering.
+        #[arg(long)]
+        rebuild: bool,
+    },
+    /// Local OpenAI-compatible HTTP endpoint on loopback for editors and tools.
+    Hub {
+        /// Loopback port (binds 127.0.0.1 only).
+        #[arg(long, default_value_t = 8765)]
+        port: u16,
+        /// Require Authorization: Bearer <token> on /v1/* requests.
+        #[arg(long, env = "TRUECODE_HUB_TOKEN")]
+        token: Option<String>,
+    },
+    /// Read-only MCP server over stdio for editors.
+    McpServer,
     /// Show the project rules and whether each one is checked automatically.
     Constraints,
     /// Check that the setup is complete and report anything missing.
@@ -465,6 +528,9 @@ enum Command {
         /// Approve changes without asking; required for headless repairs.
         #[arg(long)]
         yes: bool,
+        /// Show the deterministic rulebook plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -527,6 +593,25 @@ fn run_inner() -> anyhow::Result<()> {
         Some(Command::Undo) => println!("{}", undo_last(&cwd)?),
         Some(Command::Flight { action, a, b }) => {
             flight_command(&cwd, action.as_deref(), a.as_deref(), b.as_deref())?;
+        }
+        Some(Command::Route { prompt, json, corpus }) => {
+            if !extras::route_command(&prompt.join(" "), json, corpus)? {
+                std::process::exit(1);
+            }
+        }
+        Some(Command::Memory { action, words, scope, importance, format, out }) => {
+            extras::memory_command(
+                &cwd,
+                action.as_deref(),
+                &words,
+                scope.as_deref(),
+                importance,
+                format.as_deref(),
+                out.as_deref(),
+            )?;
+        }
+        Some(Command::Index { query, json, rebuild }) => {
+            extras::index_command(&cwd, query.as_deref(), json, rebuild)?;
         }
         Some(Command::Constraints) => print_constraints(&cwd)?,
         Some(Command::Auth { action }) => auth(&action)?,
@@ -632,15 +717,28 @@ fn run_inner() -> anyhow::Result<()> {
                 std::process::exit(code);
             }
         }
-        Some(Command::Fix { instruction, yes }) => {
+        Some(Command::Fix { instruction, yes, dry_run }) => {
             let raw = cli.permission_mode.as_deref().unwrap_or("full");
             let mode = PermissionMode::parse(raw).ok_or_else(|| {
                 anyhow::anyhow!("unknown permission mode `{raw}` — use read-only, write or full")
             })?;
-            let code = fix_command(&config, &cwd, mode, instruction, cli.yes || yes)?;
+            let code = fix_command(&config, &cwd, mode, instruction, cli.yes || yes, dry_run)?;
             if code != 0 {
                 std::process::exit(code);
             }
+        }
+        Some(Command::Hub { port, token }) => {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+            runtime.block_on(hub::serve(
+                hub::HubOptions { cwd: cwd.clone(), port, token },
+                config.clone(),
+            ))?;
+        }
+        Some(Command::McpServer) => {
+            let server =
+                mcp_server::McpServer::new(&cwd, config.clone()).map_err(anyhow::Error::msg)?;
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            runtime.block_on(server.serve())?;
         }
         None => {
             let raw_mode = cli.permission_mode.as_deref().unwrap_or("read-only");
@@ -1079,10 +1177,53 @@ fn fix_command(
     mode: PermissionMode,
     instruction: Option<String>,
     auto_approve: bool,
+    dry_run: bool,
 ) -> anyhow::Result<i32> {
-    let agent = simple_agent(config, cwd, mode, auto_approve, Vec::new())?;
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    runtime.block_on(headless::fix(agent, instruction))
+    use extras::FixPrep;
+    match extras::prepare_fix(cwd, dry_run, auto_approve)? {
+        FixPrep::Clean => {
+            println!("All project checks already pass. No model needed.");
+            Ok(0)
+        }
+        FixPrep::DryRun(plan) => {
+            print!("{}", plan.render());
+            Ok(0)
+        }
+        FixPrep::NeedsApproval(plan) => {
+            print!("{}", plan.render());
+            println!(
+                "Deterministic fixers change files. Re-run with --yes to apply them without a model."
+            );
+            Ok(1)
+        }
+        FixPrep::Applied(outcome) if outcome.checks_passed => {
+            for result in &outcome.applied {
+                println!("  {} `{}`", if result.passed { "ok" } else { "FAIL" }, result.command);
+            }
+            println!(
+                "Fixed deterministically by the fix rulebook ({} step(s)); all project checks pass. No model call was needed.",
+                outcome.applied.len()
+            );
+            Ok(0)
+        }
+        FixPrep::Applied(outcome) => {
+            if !outcome.applied.is_empty() {
+                eprintln!(
+                    "Rulebook applied {} deterministic step(s); checks still fail, asking the model.",
+                    outcome.applied.len()
+                );
+            }
+            for item in &outcome.plan.unmatched {
+                eprintln!("Rulebook: `{}` — {}", item.check, item.reason);
+            }
+            for failed in &outcome.residual {
+                eprintln!("Still failing: `{}` (exit {})", failed.command, failed.exit_code);
+            }
+            let agent = simple_agent(config, cwd, mode, auto_approve, Vec::new())?;
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+            runtime.block_on(headless::fix(agent, instruction))
+        }
+    }
 }
 
 /// Manages flight-recorder attempts.
@@ -3083,11 +3224,17 @@ fn help_text(cwd: &Path) -> String {
          \x20 agents     list subagents available to the model\n\
          \x20 permissions [ACTION RESOURCE]  show or test .truecode/permissions.toml\n\
          \x20 pilot      TrueCode Pilot deterministic commands, safety gate and modes\n\
+         \x20 route \"...\"  intent route, reason code and tool gate (--json, --corpus)\n\
+         \x20 memory     governed memory: list, add, forget, decay, export, prompt\n\
+         \x20 index [Q]  deterministic symbols, call graph, tests and git owners (--json)\n\
          \x20 lsp [FILE]   list local language servers or get diagnostics for a file\n\
          \x20 context    repository map and what the latest session sent to the model\n\
          \x20 report [ID] [--format md|html|json] [--out FILE]   proof report\n\
          \x20 review [BASE]  read-only review of uncommitted changes or BASE...HEAD\n\
-         \x20 fix [--yes] [INSTRUCTION]  run checks, repair failures, retry (bounded)\n\
+         \x20 fix [--yes] [--dry-run] [INSTRUCTION]  rulebook first, then model repair\n\
+         \x20 flight     flight recorder: list, record, show, compare, restore, replay\n\
+         \x20 hub        local OpenAI-compatible endpoint on 127.0.0.1 (--port, --token)\n\
+         \x20 mcp-server read-only MCP server over stdio for editors\n\
          \x20 --continue   resume the latest session; --session ID resumes; --fork ID forks\n\n\
          EXTENSIONS\n\
          \x20 skills     list skills; --install <source>, --remove <name>, --init <name> (--global)\n\
@@ -3102,8 +3249,8 @@ fn help_text(cwd: &Path) -> String {
          \x20 /help  /model  /effort  /chats  /spent  /limit  /settings  /about\n\
          \x20 /undo  /compact  /handoff  /new  /clear  /status  /export  /init\n\
          \x20 /sessions  /logs  /quit  /agents  /context  /permissions  /lsp\n\
-         \x20 /fix  /review  /report  /threads  /labs  /deploy  /hooks  /mcp  /skills\n\
-         \x20 /plugins  /git\n\
+         \x20 /memory  /fix  /review  /report  /threads  /labs  /deploy  /hooks  /mcp\n\
+         \x20 /skills  /plugins  /git\n\
          \x20 Project commands live in .truecode/commands/<name>.md (or .claude/commands) and show up in /help.\n\n\
          KEYS\n\
          \x20 Enter  send     Shift+Enter  new line     Tab  complete a slash command\n\
@@ -3115,8 +3262,9 @@ fn help_text(cwd: &Path) -> String {
          \x20 Esc  stop a run or close a dialog     Ctrl+C  quit\n\n\
          `truecode help <topic>` shows one topic: setup, auth, mcp, skills, plugins, hooks,\n\
          rules, security, desktop, config, logs, effort, agents, permissions, lsp,\n\
-         context, report, review, fix, labs, threads, settings, hooks, mcp, plugins, skills.\n\
-         Docs: https://github.com/philppplik/true-code#readme · https://github.com/philppplik/true-code/blob/master/docs/INSTALL.md\n",
+         context, report, review, fix, route, memory, index, hub, mcp-server, labs,\n\
+         threads, settings.\n\
+         Docs: https://github.com/philppplik/true-code#readme · https://github.com/philppplik/true-code/blob/main/docs/CLI.md\n",
     );
     match tc_agent::commands::load(cwd) {
         Ok(commands) if !commands.is_empty() => {
@@ -3320,14 +3468,23 @@ fn help_topic(topic: &str) -> Option<&'static str> {
              a review cannot edit files or run commands. It uses the `decision` role model\n\
              when [models] decision is configured. In the TUI: `/review [BASE]`.\n"
         }
-        "fix" | "repair" => {
-            "truecode fix [INSTRUCTION]\n\n\
-             Runs the project's detected build/test/lint checks, feeds failures back to\n\
-             the agent and retries up to [repair] attempts (default 3). From the second\n\
-             attempt it uses the `decision` role model when configured. Headless changes\n\
-             still need `--yes`; default mode is full for fix (use --permission-mode write\n\
-             or full to change it). Final check results go into the proof panel. In the\n\
-             TUI: `/fix [INSTRUCTION]` uses the session's current permission mode.\n"
+        "fix" | "repair" | "rulebook" => {
+            "truecode fix [--dry-run] [--yes] [INSTRUCTION]\n\nRuns the project's detected checks. First the deterministic fix rulebook maps common failures to whitelisted fixers: formatting diffs -> cargo fmt, clippy suggestions -> cargo clippy --fix, compiler suggestions -> cargo fix, ruff fixable findings -> ruff check --fix. It re-runs the checks and needs no model when the rules resolve the failure. Only remaining failures go to the bounded model repair loop ([repair] attempts, default 3). Use --dry-run to print the rulebook plan and change nothing. Deterministic fixers change files, so headless runs need --yes.\n"
+        }
+        "route" | "router" => {
+            "truecode route [--json] [--corpus] \"<utterance>\"\n\nShows how the conservative local router classifies a prompt: fast-path action (no model), direct conversation (model without tool schemas) or project tools (model with every schema). Every decision carries a stable reason code such as fast-path-match, direct-greeting, project-path or tool-history. Project turns never drop tools. --corpus runs the built-in regression corpus and exits non-zero if a row drifts.\n"
+        }
+        "memory" => {
+            "truecode memory [ACTION] [ARGS] [--scope project|global] [--importance 1-5]\n\nGoverned memory with explicit controls. Actions: list (default), add <text>, forget <id-or-text>, decay, export [--format md|json] [--out FILE], prompt. Entries are redacted before storage, capped at 400 per scope and decay by one importance point per 30 idle days (minimum 1). Expired importance-1 entries unused for 180 days are pruned. prompt prints the exact section and the entries left out by the budget. In the TUI: /memory.\n"
+        }
+        "index" | "code-index" => {
+            "truecode index [QUERY] [--json] [--rebuild]\n\nDeterministic code-intelligence index without AI: symbols from the local line-based extractor, a heuristic call graph, test mapping by naming and symbol references, and git ownership from recent commits. Cached at .truecode/cache/code-index.json. Pass a file path to describe its symbols, callers, mapped tests and owners, or a word to search symbol names. The same index feeds the system prompt, the check planner and review.\n"
+        }
+        "hub" | "serve" => {
+            "truecode hub [--port 8765] [--token TOKEN]\n\nLocal OpenAI-compatible HTTP endpoint bound to 127.0.0.1 only. GET /health, GET /v1/models, POST /v1/chat/completions (stream: true supported with SSE). Model `truecode` uses the configured model; `provider/model` routes to that provider. Optional bearer token via --token or TRUECODE_HUB_TOKEN. No shell, file or MCP tools are exposed.\n"
+        }
+        "mcp-server" => {
+            "truecode mcp-server\n\nRead-only MCP server over stdio for editors. Newline-delimited JSON-RPC: initialize, tools/list, tools/call. Exposes read_file, list_dir, glob, grep, repo_map and lsp_diagnostics. Enforces the workspace boundary and built-in default-deny permission policy, redacts secrets and wraps suspicious output with the injection guard. No shell, edits or web fetch.\n"
         }
         _ => return None,
     };
@@ -3339,7 +3496,7 @@ fn print_help(topic: Option<&str>, cwd: &Path) -> anyhow::Result<()> {
     if let Some(topic) = topic {
         let Some(text) = help_topic(topic) else {
             anyhow::bail!(
-                "unknown help topic `{topic}` — try one of: setup, auth, mcp, skills, plugins, hooks, rules, security, desktop, config, logs, effort, agents, permissions, lsp, context, report, review, fix, labs, threads, settings"
+                "unknown help topic `{topic}` — try one of: setup, auth, mcp, skills, plugins, hooks, rules, security, desktop, config, logs, effort, agents, permissions, lsp, context, report, review, fix, route, memory, index, hub, mcp-server, labs, threads, settings"
             );
         };
         print!("{text}");
@@ -3737,6 +3894,28 @@ mod tests {
             vec!["truecode", "report", "abc", "--format", "html", "--out", "r.html"],
             vec!["truecode", "review"],
             vec!["truecode", "review", "main"],
+            vec!["truecode", "route", "fix", "my", "code"],
+            vec!["truecode", "route", "--json", "hello"],
+            vec!["truecode", "route", "--corpus"],
+            vec!["truecode", "memory"],
+            vec![
+                "truecode",
+                "memory",
+                "add",
+                "use",
+                "cargo",
+                "fmt",
+                "--scope",
+                "project",
+                "--importance",
+                "4",
+            ],
+            vec!["truecode", "memory", "export", "--format", "json", "--out", "m.json"],
+            vec!["truecode", "index"],
+            vec!["truecode", "index", "src/lib.rs", "--json"],
+            vec!["truecode", "fix", "--dry-run"],
+            vec!["truecode", "hub", "--port", "9999", "--token", "secret"],
+            vec!["truecode", "mcp-server"],
         ] {
             Cli::try_parse_from(args).expect("wave one command parses");
         }
@@ -3797,6 +3976,11 @@ mod tests {
             "report",
             "review",
             "fix",
+            "route",
+            "memory",
+            "index",
+            "hub",
+            "mcp-server",
             "labs",
             "threads",
             "settings",

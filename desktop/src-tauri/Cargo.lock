@@ -4198,7 +4198,7 @@ dependencies = [
 
 [[package]]
 name = "tc-agent"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4206,8 +4206,10 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tc-config",
  "tc-core",
+ "tc-pilot",
  "tc-providers",
  "tc-tools",
  "thiserror 2.0.28",
@@ -4218,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "tc-config"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "directories",
@@ -4237,7 +4239,7 @@ dependencies = [
 
 [[package]]
 name = "tc-core"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "serde",
@@ -4248,7 +4250,7 @@ dependencies = [
 
 [[package]]
 name = "tc-mcp"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "rmcp",
@@ -4264,8 +4266,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc-pilot"
+version = "0.8.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.28",
+]
+
+[[package]]
 name = "tc-providers"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4282,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "tc-tools"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -4295,9 +4306,11 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "similar",
  "tc-config",
  "tc-core",
+ "tc-pilot",
  "thiserror 2.0.28",
  "tokio",
  "toml",
@@ -4641,7 +4654,7 @@ dependencies = [
 
 [[package]]
 name = "truecode-desktop"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "async-trait",

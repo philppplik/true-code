@@ -35,6 +35,7 @@ pub mod proof;
 pub mod replay;
 pub mod report;
 pub mod review;
+pub mod router;
 pub mod session;
 pub mod session_store;
 pub mod subagents;
@@ -771,6 +772,8 @@ const PROJECT_CONTEXT_WORDS: &[&str] = &[
     "unsere",
     "unseren",
     "unserem",
+    "unseres",
+    "unserer",
     "mein",
     "meine",
     "meinen",
@@ -888,53 +891,25 @@ fn has_code_cues(prompt: &str, lower: &str) -> bool {
 /// Deterministic guard for requests that need no project tools: short social
 /// phrases, creative writing and general-knowledge questions. Anything
 /// project-related, contextual or uncertain keeps the full tool set.
+#[cfg(test)]
 fn is_direct_conversation(prompt: &str) -> bool {
-    let trimmed = prompt.trim();
-    let lower = trimmed.to_lowercase();
-    if lower.is_empty() || lower.chars().count() > 600 {
-        return false;
-    }
-    let words: Vec<&str> = lower
-        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '-'))
-        .filter(|word| !word.is_empty())
-        .collect();
-    if words.is_empty() {
-        return false;
-    }
-    let project_related = words.iter().any(|word| PROJECT_MARKERS.contains(word))
-        || PATH_CUES.iter().any(|cue| lower.contains(cue))
-        || words.iter().any(|word| PROJECT_CONTEXT_WORDS.contains(word))
-        || words.iter().any(|word| DEICTIC_WORDS.contains(word))
-        || has_code_cues(trimmed, &lower);
-    if project_related {
-        return false;
-    }
-
-    let social = social_key(&lower);
-    if CONVERSATION_GREETINGS.contains(&social.as_str()) {
-        return true;
-    }
-    let creative_prefix = CREATIVE_PREFIXES.iter().any(|prefix| starts_with_phrase(&lower, prefix));
-    let creative_word = words.iter().any(|word| CREATIVE_WORDS.contains(word));
-    if creative_prefix && creative_word {
-        return true;
-    }
-    DIRECT_PREFIXES.iter().any(|prefix| starts_with_phrase(&lower, prefix))
+    router::direct_reason(prompt).is_some()
 }
 
 /// Chooses the schemas to send on the next request. Direct-conversation turns
 /// omit tools so a short poem or greeting does not pay for thousands of tokens
-/// of tool descriptions; project turns keep every schema.
+/// of tool descriptions; project turns keep every schema. Fast-path matches
+/// never drop tools when a model turn happens anyway.
 fn tools_for_request(schemas: &[ToolSchema], history: &[Message]) -> Vec<ToolSchema> {
-    if history_has_tool_activity(history) || has_prompt_context_after_prompt(history) {
+    let Some(prompt) = latest_user_prompt(history) else {
         return schemas.to_vec();
-    }
-    if let Some(prompt) = latest_user_prompt(history)
-        && is_direct_conversation(&prompt)
-    {
-        return Vec::new();
-    }
-    schemas.to_vec()
+    };
+    let decision = router::route(
+        &prompt,
+        history_has_tool_activity(history),
+        has_prompt_context_after_prompt(history),
+    );
+    if decision.tools { schemas.to_vec() } else { Vec::new() }
 }
 
 /// Rough token estimate used by the context report (about 4 chars per token).
@@ -1025,6 +1000,8 @@ pub struct Agent {
     /// Pending `/settings` changes shared with the TUI, applied before the
     /// next model request even while a longer run is still executing.
     live_settings: std::sync::Arc<std::sync::Mutex<Option<LiveSettings>>>,
+    /// Router decision for the latest turn, shown by `/context`.
+    last_route: Option<router::RouteDecision>,
 }
 
 /// `/settings` sections that can be applied to a running agent session.
@@ -1242,7 +1219,19 @@ impl Agent {
         } else {
             String::new()
         };
-        let lab_sections = format!("{lab_hints}{memory_section}");
+        let governed_memory = tc_tools::memory::prompt_section(tool_ctx.root());
+        let governed_memory_section = if governed_memory.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{governed_memory}")
+        };
+        let code_index_section = if config.context.repo_map {
+            let section = tc_tools::codeindex::load_or_build(tool_ctx.root()).prompt_section(1_200);
+            if section.trim().is_empty() { String::new() } else { format!("\n\n{section}") }
+        } else {
+            String::new()
+        };
+        let lab_sections = format!("{lab_hints}{memory_section}{governed_memory_section}");
         let prompt_base = config.system_prompt.clone().unwrap_or_else(|| {
             format!(
                 "{SYSTEM_PROMPT}{}{}{}{}",
@@ -1252,7 +1241,7 @@ impl Agent {
                 lab_sections
             )
         });
-        let system_prompt = format!("{prompt_base}{repo_map_section}");
+        let system_prompt = format!("{prompt_base}{repo_map_section}{code_index_section}");
         let mut agent = Self {
             provider,
             base_provider,
@@ -1297,6 +1286,7 @@ impl Agent {
             redact_secrets: config.security.redact_secrets,
             repair_attempts: config.repair.attempts.max(1),
             live_settings: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            last_route: None,
         };
 
         agent.log.append(EventKind::SessionStarted {
@@ -1817,6 +1807,15 @@ impl Agent {
             "  schemas      {} available (~{schema_tokens} tokens); direct-conversation turns send none",
             self.schemas.len()
         );
+        if let Some(route) = &self.last_route {
+            let _ = writeln!(
+                out,
+                "  route        {} ({}) — tools {}",
+                route.kind.label(),
+                route.reason.id(),
+                if route.tools { "enabled" } else { "omitted" }
+            );
+        }
         if !tool_counts.is_empty() {
             let mut counts: Vec<(String, usize)> = tool_counts.into_iter().collect();
             counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -2022,7 +2021,12 @@ impl Agent {
         };
         let label =
             base.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("uncommitted changes");
-        let prompt = review::build_prompt(&diff);
+        let intel = tc_tools::codeindex::review_context(self.tool_ctx.root(), &diff);
+        let prompt = if intel.trim().is_empty() {
+            review::build_prompt(&diff)
+        } else {
+            format!("{}\n\n{intel}", review::build_prompt(&diff))
+        };
         let provider = self
             .role_providers
             .get("decision")
@@ -2618,6 +2622,13 @@ impl Agent {
     async fn one_turn(&mut self, events: &mpsc::Sender<AgentEvent>) -> Result<Turn, String> {
         self.apply_pending_live_settings();
         let tools = tools_for_request(&self.schemas, &self.history);
+        self.last_route = latest_user_prompt(&self.history).map(|prompt| {
+            router::route(
+                &prompt,
+                history_has_tool_activity(&self.history),
+                has_prompt_context_after_prompt(&self.history),
+            )
+        });
         let mut outgoing = self.history.clone();
         if self.redact_secrets {
             tc_config::redact::redact_messages(&mut outgoing);

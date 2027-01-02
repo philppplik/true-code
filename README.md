@@ -36,15 +36,17 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 
 ## Status
 
-**v0.7.0 — a coding agent you can trust with your repository, in a terminal
+**v0.8.0 — a coding agent you can trust with your repository, in a terminal
 UI, the CLI and a native desktop app.** The desktop direction is **TrueCode
 Pilot** (see [docs/PILOT.md](docs/PILOT.md) and [docs/BACKLOG.md](docs/BACKLOG.md)).
-New in this release: the shared effect firewall, a proof/check planner from the
-diff, a content-addressed flight recorder, the secret shield and the
-prompt-injection guard. All 50 Labs ideas from `docs/LABS-IDEAS.md` plus Blood
-stayed opt-in (51 features), and settings for models, context, LSP, security
-and repair apply immediately. What
-works today:
+New in this release: the conservative intent router with visible reason codes,
+governed memory (`/memory`), a deterministic error-to-fix rulebook in
+`truecode fix`, a deterministic code-intelligence index, a local
+OpenAI-compatible hub and a read-only MCP server for editors. The 0.7.0 safety
+work stays in place: shared effect firewall, proof/check planner, flight
+recorder, secret shield and prompt-injection guard. All 50 Labs ideas from
+`docs/LABS-IDEAS.md` plus Blood stay opt-in (51 features). The complete command
+reference is [docs/CLI.md](docs/CLI.md). What works today:
 
 - **Agent loop with tools.** The agent reads your actual code before answering:
   `read_file`, `list_dir`, `glob`, `grep`, `todo`, `webfetch` — and in write mode
@@ -112,6 +114,18 @@ works today:
   and wordmark on start (any key skips; can be changed or disabled in
   `/settings` → Boot). `assets/` holds the white SVG logo, a gradient variant and
   the app icon; `scripts/generate-icons.py` regenerates the icons.
+- **Deterministic router, memory, code index and fix rulebook.**
+  `truecode route` shows the route and reason code (`--corpus` runs the
+  regression corpus). `truecode memory` and TUI `/memory` give scoped,
+  redacted memory with importance, decay, forget, export and a prompt preview.
+  `truecode index` builds a local symbols/call-graph/tests/owners index that
+  feeds the prompt, `verify --changed` and `review`. `truecode fix` applies
+  whitelisted formatters and `clippy --fix`/`cargo fix`/`ruff --fix` before any
+  model call (`--dry-run` shows the plan).
+- **Local hub and MCP server.** `truecode hub` is an OpenAI-compatible
+  endpoint on `127.0.0.1` with model routing and SSE streams. `truecode
+  mcp-server` gives editors read-only tools over stdio within the workspace
+  boundary, permission policy, redaction and injection guard.
 - **Headless mode** (`-p`) for scripts and CI.
 - **Verified releases and self-update.** `truecode update` checks; `truecode update --yes`
   downloads, verifies the SHA-256 and replaces the binary.
@@ -744,7 +758,16 @@ ideas and the top-25 ranking.
 
 ```bash
 truecode deploy   # dry-run deployment provider plan for this project
+truecode route "fix the failing test"   # route, reason code and tool gate
+truecode memory add "Use cargo fmt"      # governed memory (scope, importance, decay)
+truecode index src/lib.rs                # symbols, callers, tests and git owners
+truecode fix --dry-run                   # deterministic fix rulebook plan only
+truecode hub --port 8765                 # OpenAI-compatible endpoint on loopback
+truecode -C . mcp-server                 # read-only MCP server over stdio
 ```
+
+See [docs/CLI.md](docs/CLI.md) for every command, flag, exit code and JSON
+output.
 
 ### Taking a change back
 
@@ -988,6 +1011,7 @@ Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 
 ## Documentation
 
+- [docs/CLI.md](docs/CLI.md) — complete CLI reference: flags, exit codes, every command, hub, MCP server, router, memory, index, rulebook
 - [docs/INSTALL.md](docs/INSTALL.md) — install, update, providers, commands, hooks, MCP, CI, troubleshooting, desktop app
 - [docs/PILOT.md](docs/PILOT.md) — TrueCode Pilot first slice: crate, CLI, desktop overlay preview, safety and limits
 - [docs/BACKLOG.md](docs/BACKLOG.md) — living backlog: product naming, follow-ups, stack ideas, 30 Pilot ideas, deferred demos

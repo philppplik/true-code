@@ -6,6 +6,93 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the version is `0.x`, breaking changes can land in a minor release.
 
+## [0.8.0] - 2027-01-02
+
+### Added
+
+- **Intent router v2.** `tc-agent::router` combines the deterministic fast
+  path, direct-conversation tool gating and model fallback in one pure
+  decision with stable reason codes (`fast-path-match`, `fast-path-ambiguous`,
+  `direct-greeting`, `direct-creative`, `direct-prefix`, `project-marker`,
+  `project-path`, `project-context`, `code-cue`, `tool-history`,
+  `prompt-context`, `default-project`, `prompt-too-long`, `empty-prompt`).
+  Project turns and unclear prompts always keep tools. `truecode route`
+  inspects one prompt (`--json` for scripts), `truecode route --corpus` runs
+  the built-in regression corpus and exits non-zero on drift, and `/context`
+  shows the latest turn's route and reason code.
+- **Memory governance.** `tc-tools::memory` adds a governed memory store with
+  explicit scope (`project` under `.truecode/memory/governed.json`, `global`
+  in the per-device config directory), importance 1–5, age decay (one point
+  per 30 idle days, floor 1, prune expired importance-1 entries after 180
+  days), forget by id or text, JSON/Markdown export and a prompt preview.
+  Entries are redacted before storage; sensitive paths are refused. The
+  non-empty prompt section is injected into the system prompt. `truecode
+  memory list|add|forget|decay|export|prompt` and the TUI `/memory` command
+  expose it.
+- **Deterministic error-to-fix rulebook.** `tc-tools::rulebook` maps common
+  build, lint and format failures to whitelisted fixers: `fmt-diff`
+  (`cargo fmt --all`, `gofmt -w .`, `ruff format .`), `clippy-autofix`
+  (`cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets`),
+  `compiler-suggestion` (`cargo fix --allow-dirty --allow-staged --workspace
+  --all-targets`) and `ruff-autofix` (`ruff check --fix .`). `truecode fix` runs
+  the rulebook first, re-runs checks and skips the model when everything
+  passes; only remaining failures reach the model repair loop. `--dry-run`
+  prints the plan; headless fixes that change files still need `--yes`. Test
+  failures, panics, unresolved names and lints without automatic fixes always
+  go to the model. Rules never parse commands from output.
+- **Code-intelligence index without AI.** `tc-tools::codeindex` builds a local
+  deterministic index cached at `.truecode/cache/code-index.json`: line-based
+  symbols (the same heuristic extractor as the repository map), a heuristic
+  call graph, test mapping by naming convention, symbol references and inline
+  tests, and git ownership (top authors and last change date from the newest
+  250 non-merge commits; missing git leaves the section empty). Sensitive
+  paths are never indexed. The index adds a compact section to the system
+  prompt, contributes **Related tests** to `verify --changed` and extends
+  `review` with symbols, cross-file callers, mapped tests and owners.
+  `truecode index [QUERY] [--json] [--rebuild]` inspects it.
+- **Local hub (OpenAI-compatible).** `truecode hub [--port 8765] [--token
+  TOKEN]` serves `GET /health`, `GET /v1/models` and `POST
+  /v1/chat/completions` (streaming SSE and single JSON responses) on
+  `127.0.0.1` only. The `model` field accepts `truecode`, the configured
+  model, a `provider/model` id or a model id of the configured provider.
+  Optional bearer token via `--token` or `TRUECODE_HUB_TOKEN`. No shell, file
+  or MCP tools are exposed; keys stay in true-code's own lookup.
+- **Read-only MCP server.** `truecode mcp-server` speaks newline-delimited
+  JSON-RPC 2.0 over stdio (`initialize`, `ping`, `tools/list`, `tools/call`)
+  and exposes `read_file`, `list_dir`, `glob`, `grep`, `repo_map` and
+  `lsp_diagnostics` to editors. The workspace boundary, built-in default-deny
+  permission rules and `.truecode/permissions.toml` apply; output is redacted
+  and suspicious content is wrapped by the prompt-injection guard. No shell,
+  edits, web fetch or MCP relay.
+- **CLI documentation.** New `docs/CLI.md` is the complete command reference:
+  global flags, exit codes, every command, new router/memory/index/rulebook/
+  hub/MCP sections, configuration, environment and file locations. `truecode
+  help` gained topics for `route`, `memory`, `index`, `hub`, `mcp-server` and
+  the rulebook, and the TUI help lists `/memory`.
+- **Blood reference checks extended.** `labs/blood` now mirrors the router
+  reason codes, rulebook rule ids and memory decay formula as Blood functions
+  with tests (7 tests pass on the VM and natively).
+
+### Changed
+
+- **`verify --changed` shows related tests.** The check plan lists test files
+  mapped from changed sources by the code index, next to the existing **Not
+  checked** notes.
+- **`review` carries deterministic code intelligence.** The redacted diff is
+  followed by symbols, cross-file callers, mapped tests and git owners for the
+  changed files, bounded to keep the review prompt small.
+- **Prompt context includes governed memory and code intelligence.** Non-empty
+  governed memory and a compact code-index summary are added to the system
+  prompt (the index summary only when `[context] repo_map` is on).
+- **Desktop lockfile synced.** `desktop/src-tauri/Cargo.lock` now matches the
+  0.8.0 workspace version, so the release tag has a consistent lockfile.
+
+### Fixed
+
+- **`desktop/src-tauri/Cargo.lock` version drift.** The desktop lockfile still
+  named `truecode-desktop` 0.6.0 after the 0.7.0 release; it is updated with
+  the workspace bump to 0.8.0.
+
 ## [0.7.0] - 2027-01-02
 
 ### Added
@@ -459,7 +546,8 @@ command, and read about inside the program.
   metadata range) and URLs with embedded credentials.
 - Project instruction and skill files are capped in size and never executed.
 
-[Unreleased]: https://github.com/philppplik/true-code/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/philppplik/true-code/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/philppplik/true-code/releases/tag/v0.8.0
 [0.7.0]: https://github.com/philppplik/true-code/releases/tag/v0.7.0
 [0.6.0]: https://github.com/philppplik/true-code/releases/tag/v0.6.0
 [0.5.0]: https://github.com/philppplik/true-code/releases/tag/v0.5.0

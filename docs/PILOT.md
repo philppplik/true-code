@@ -9,6 +9,13 @@ mouse or listen to a microphone; those platform integrations remain in the
 
 ## What is in this slice
 
+- **Conservative intent router (v2).** `tc-agent::router` combines the
+  fast-path, direct-conversation tool gating and model fallback in one decision
+  with stable reason codes (`fast-path-match`, `direct-greeting`,
+  `project-path`, `tool-history`, …). Project turns never drop tools; unclear
+  prompts keep tools conservatively. Inspect one prompt with `truecode route`,
+  run the regression corpus with `truecode route --corpus`, and see the last
+  turn's route in `/context`.
 - **Deterministic fast-path.** A local grammar compiles clear utterances
   (English and German) into structured actions — scroll, open project, click a
   row, type text, stop, explain, status, test, format, search, undo, repeat,

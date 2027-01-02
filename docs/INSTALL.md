@@ -498,6 +498,51 @@ Important wave-2 examples:
   `/worktrees`, `/timeline`, `/focus`, `/accessible`, `/errors`, `/budget` or
   `Ctrl+P` for the fuzzy workflow palette.
 
+## Router, memory and code index
+
+The CLI also ships three deterministic helpers that need no model:
+
+```bash
+truecode route "fix the failing test"     # route, reason code and tool gate (--json, --corpus)
+truecode memory add "Use cargo fmt"        # governed memory: list, add, forget, decay, export, prompt
+truecode index src/lib.rs                  # symbols, call graph, tests and git owners (--json, --rebuild)
+```
+
+`route` explains why a prompt is a fast-path action, direct conversation or a
+project turn with tools. `memory` stores redacted, scoped entries with
+importance and decay; `memory prompt` shows exactly what goes into the system
+prompt. In the TUI use `/memory`. `index` builds a local code-intelligence
+index (`.truecode/cache/code-index.json`) that feeds the system prompt,
+`verify --changed` (related tests) and `review` (symbols, callers, tests,
+owners). Missing git simply leaves the ownership section empty.
+
+## Fix rulebook
+
+`truecode fix` tries safe deterministic fixers before any model call:
+formatting diffs (`cargo fmt --all`, `gofmt -w .`, `ruff format .`), clippy
+suggestions (`cargo clippy --fix`), compiler suggestions (`cargo fix`) and ruff
+fixable findings (`ruff check --fix .`). The checks are re-run afterwards; only
+remaining failures go to the bounded model repair loop. Test failures and
+lints without automatic fixes always go to the model. `truecode fix --dry-run`
+prints the plan and changes nothing; headless fixes that change files still
+need `--yes`.
+
+## Local hub and MCP server
+
+```bash
+truecode hub --port 8765 --token "$TRUECODE_HUB_TOKEN"   # OpenAI-compatible loopback endpoint
+truecode -C /path/to/project mcp-server                  # read-only MCP server over stdio
+```
+
+`hub` serves `GET /health`, `GET /v1/models` and `POST /v1/chat/completions`
+(streaming supported) on `127.0.0.1` only, routing `model` values to the
+configured provider or a `provider/model` id. It exposes no shell, file or MCP
+tools. `mcp-server` gives editors the read-only tools `read_file`, `list_dir`,
+`glob`, `grep`, `repo_map` and `lsp_diagnostics` over newline-delimited
+JSON-RPC, within the workspace boundary, permission policy, secret redaction
+and injection guard. See [CLI.md](CLI.md) for the full command reference,
+editor config and endpoint examples.
+
 ## Desktop app
 
 The desktop app is a Tauri 2 window over the same engine. It needs the same
@@ -545,7 +590,8 @@ Windows GNU toolchain builds need the external manifest written by
 - **Slash commands** in the composer (`/help`, `/compact`, `/model`, `/chats`,
   `/spent`, `/limit`, `/effort`, `/undo`, `/handoff`, `/settings`, `/about`,
   and project commands) with a completion palette; `Ctrl/Cmd+K` opens the
-  command palette.
+  command palette. The TUI has the full set, including `/memory`; see
+  [CLI.md](CLI.md) for every CLI command and what is still desktop-side backlog.
 - **Providers & Models** with keyring storage, key removal, custom endpoints
   (`openai`, `anthropic`, `google` styles) and live model lists. Choosing a
   model keeps it for this session unless **Save to project** is ticked;

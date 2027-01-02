@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "tc-agent"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2662,6 +2662,7 @@ dependencies = [
  "sha2",
  "tc-config",
  "tc-core",
+ "tc-pilot",
  "tc-providers",
  "tc-tools",
  "tempfile",
@@ -2673,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "tc-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2691,6 +2692,7 @@ dependencies = [
  "tc-providers",
  "tc-tools",
  "tc-tui",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2698,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "tc-config"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "directories",
@@ -2718,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "tc-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2729,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "tc-mcp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "rmcp",
@@ -2747,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "tc-pilot"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2756,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "tc-providers"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2774,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "tc-tools"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2787,6 +2789,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "similar",
  "tc-config",
  "tc-core",
@@ -2800,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "tc-tui"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "async-trait",
