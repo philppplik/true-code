@@ -37,7 +37,9 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 ## Status
 
 **v0.6.0 — a coding agent you can trust with your repository, in a terminal
-UI, the CLI and a native desktop app.** New in this release: all 50 Labs ideas
+UI, the CLI and a native desktop app.** The desktop direction is **TrueCode
+Pilot** (see [docs/PILOT.md](docs/PILOT.md) and [docs/BACKLOG.md](docs/BACKLOG.md)).
+New in this release: all 50 Labs ideas
 from `docs/LABS-IDEAS.md` plus Blood are implemented and opt-in (51 features),
 including the MCP capability firewall, split-diff review, approval queue,
 deterministic replay, context checkpoints, episodic memory, sandboxed shell
@@ -98,7 +100,8 @@ works today:
   applies live within the session: accent, alternate, mint, warn,
   danger, text, muted, border, surface, on-accent, background and logo colours,
   border style, ASCII glyphs, bold, italic, logo style, the true-code wordmark
-  font (gradient, mono, block), boot timing, transcript detail, loader style,
+  heading font (brand, mono, block, wide, underlined, clean), boot timing,
+  transcript detail, loader style,
   timestamps, tool arguments, and session, daily and monthly spend limits.
   Custom themes load from `.truecode/themes/<name>.toml` or the user config;
   settings are saved to your user config, never the repository. Models, context,
@@ -272,8 +275,13 @@ still refuses a change that breaks a rule in `.truecode/constraints.toml`.
 
 #### Project permission rules
 
-Ordered rules in `.truecode/permissions.toml` refine the permission mode. The
-**last matching rule wins**; the default is `ask`:
+Critical actions are denied by default before any project file is read:
+secrets and credentials (`.env`, SSH/private keys, credential stores), edits to
+`.git/`, `.github/workflows/` and `.truecode/` policy files, and destructive
+shell/git commands (privilege escalation, recursive deletes of system/home
+paths, disk wipes, shutdown/reboot, `curl | sh`, force-push, hard reset).
+Ordered project rules in `.truecode/permissions.toml` refine the permission
+mode. The **last matching rule wins**; unmatched actions default to `ask`:
 
 ```toml
 # .truecode/permissions.toml
@@ -299,9 +307,11 @@ effect = "deny"
 rule file stops the session instead of being ignored.
 
 ```bash
-truecode permissions                      # show the rules in order
+truecode permissions                      # show built-in defaults and project rules
 truecode permissions edit docs/guide.md   # test one action/resource pair
 ```
+
+`/permissions` in the TUI shows the same built-in defaults and tests pairs.
 
 ### 🧰 Tools
 
@@ -717,7 +727,12 @@ TUI and workflow features include the transcript minimap, split diff review
 with per-hunk decisions (`split-diff`), fuzzy workflow palette (`Ctrl+P`), proof
 timeline, focus mode, cost heat bar, approval queue, visual worktree switcher,
 accessible mode and inline error drawer. Every feature is listed by
-`truecode labs`, documented in [docs/LABS.md](docs/LABS.md), and remains off by
+`truecode labs` — marked `[ON]` or `[off]`, with the active count and the exact
+intervention each feature makes while a session runs. The TUI sidebar shows
+`N/51` active ids, and `/labs` lists every active feature with its intervention.
+Slash-command suggestions above the TUI input can be chosen with Up/Down,
+PageUp/PageDown, Tab/Enter or the mouse (hover, click, wheel); Esc closes them.
+Every feature is documented in [docs/LABS.md](docs/LABS.md) and remains off by
 default.
 
 Blood stays a separate Labs feature: a local `blood` tool (`version`, `check`,
@@ -847,7 +862,7 @@ Thirteen themes ship built in: `midnight` (default), `aurora`, `sunset`,
   own background.
 - **Style** — border style (rounded, plain, double, thick), glyphs (unicode or
   ASCII), bold, italic, logo style (gradient, solid, minimal) and true-code
-  font (brand gradient, mono, block ASCII).
+  heading font presets (`brand`, `mono`, `block` ASCII, `wide`, `underlined`, `clean`).
 - **Boot** — enable or disable the intro, pick logo or wordmark animation, set
   the duration and whether any key skips it.
 - **Chat** — transcript detail (compact, normal, expanded), loader style
@@ -897,6 +912,14 @@ recent projects, keyboard shortcuts (`Ctrl/Cmd+K` command palette, `Ctrl/Cmd+,`
 settings, `/` slash-command palette, `Y`/`A`/`N`/`Esc` for approvals, `1–9` for
 learning answers), skip-able boot intro, `prefers-reduced-motion` support and
 bundled icons for all three platforms.
+
+**TrueCode Pilot preview:** the desktop app includes a whiteboard/overlay
+preview (`desktop/ui/pilot-overlay.html`, opened from the Pilot button) with an
+ink canvas, mode ring (colour + symbol + word), push-to-talk orb, stop and
+privacy indicators. The deterministic `tc-pilot` core is also exposed as
+`truecode pilot "<utterance>"` (see [docs/PILOT.md](docs/PILOT.md)); native
+screen capture, input and audio integration are in the
+[backlog](docs/BACKLOG.md).
 
 ```bash
 # Run from source (Rust 1.88+; WebView2 on Windows, WebKitGTK 4.1 on Linux)
@@ -955,8 +978,9 @@ crates/
 ├── tc-tools/      workspace-scoped tools with a hard path boundary (fs, search, edit, shell, web, todo, skills)
 ├── tc-mcp/        MCP client on rmcp; foreign tools, always confirmed
 ├── tc-agent/      the loop — turns, tool execution, guard rails, hooks, proof, learning, session log
+├── tc-pilot/      TrueCode Pilot foundation — fast-path, modes, safety gate, ledger, ink, voice state, recipes
 ├── tc-tui/        ratatui interface — transcript, sidebar, themes, settings, boot intro, About screen
-└── tc-cli/        the `truecode` binary — headless, about, verified update
+└── tc-cli/        the `truecode` binary — headless, pilot CLI, about, verified update
 ```
 
 **Architecture law #1:** the engine never depends on the UI. Anything that only
@@ -967,6 +991,8 @@ Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 ## Documentation
 
 - [docs/INSTALL.md](docs/INSTALL.md) — install, update, providers, commands, hooks, MCP, CI, troubleshooting, desktop app
+- [docs/PILOT.md](docs/PILOT.md) — TrueCode Pilot first slice: crate, CLI, desktop overlay preview, safety and limits
+- [docs/BACKLOG.md](docs/BACKLOG.md) — living backlog: product naming, follow-ups, stack ideas, 30 Pilot ideas, deferred demos
 - [docs/LABS.md](docs/LABS.md) — Labs stance, safety model and feature guide
 - [docs/LABS-IDEAS.md](docs/LABS-IDEAS.md) — all 50 Labs ideas and the top-25 ranking
 - [design/index.html](design/index.html) — live design-system documentation

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/tc-core",
+    "crates/tc-pilot",
     "crates/tc-config",
     "crates/tc-providers",
     "crates/tc-tools",
@@ -23,6 +24,7 @@ authors = ["true-code contributors"]
 [workspace.dependencies]
 # Internal
 tc-core = { path = "crates/tc-core", version = "0.6.0" }
+tc-pilot = { path = "crates/tc-pilot", version = "0.6.0" }
 tc-config = { path = "crates/tc-config", version = "0.6.0" }
 tc-providers = { path = "crates/tc-providers", version = "0.6.0" }
 tc-tools = { path = "crates/tc-tools", version = "0.6.0" }

@@ -863,6 +863,10 @@ async function init() {
   if (wsBtn) wsBtn.addEventListener('click', () => { S.workspaceModal = true; renderOverlays(); });
   const sideTheme = $('#sideTheme');
   if (sideTheme) sideTheme.addEventListener('click', () => ACTIONS['settings-open']());
+  const pilotBtn = $('#pilotBtn');
+  if (pilotBtn) pilotBtn.addEventListener('click', async () => {
+    try { await invoke('open_pilot_overlay'); } catch (err) { toast('Pilot overlay could not open: ' + err, 'danger'); }
+  });
 
   let st;
   try {

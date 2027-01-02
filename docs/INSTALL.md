@@ -180,7 +180,8 @@ somewhere else.
 | `truecode sessions` | List saved sessions for this project |
 | `truecode -c` | Continue the newest session (`--session <id>` resumes, `--fork <id>` forks) |
 | `truecode agents` | List available subagents and their tools |
-| `truecode permissions [ACTION RESOURCE]` | Show or test `.truecode/permissions.toml` rules |
+| `truecode permissions [ACTION RESOURCE]` | Show built-in default-deny rules and project rules, or test one pair |
+| `truecode pilot [--mode guide\|assist\|drive\|dry-run] [--json] <utterance...>` | TrueCode Pilot fast-path: compile a clear command locally, show mode, safety decision and receipts (`pilot repl` for a loop) |
 | `truecode lsp [FILE]` | List local language servers, or get diagnostics for one file |
 | `truecode context` | Repository map and what the latest session put into context |
 | `truecode report [ID] [--format md\|html\|json] [--out FILE]` | Proof report from the session log |
@@ -193,15 +194,27 @@ quits. Commands: `/undo`, `/compact`, `/handoff`, `/model`, `/chats`, `/spent`,
 `/limit`, `/effort`, `/settings`, `/agents`, `/context`, `/permissions`, `/lsp`,
 `/fix`, `/review`, `/report`, `/about`, `/help` plus your own commands.
 
+For the CLI and TUI the system prompt requests plain-text output: short lines
+around 72–80 columns, short paragraphs and bullets, no wide tables or ASCII
+art, and fenced code blocks with a language. The TUI transcript wraps with a
+right gutter before the frame so text does not touch the border.
+
 ### Wave 1 project files and settings
 
 Everything new is local text and settings; nothing is downloaded.
 
+- **Built-in default-deny permissions.** Before any rule file is read,
+  critical actions are denied: secrets/credentials (`.env`, SSH/private keys,
+  credential stores), edits to `.git/`, `.github/workflows/` and `.truecode/`
+  policy files, and destructive shell/git commands (privilege escalation,
+  recursive system/home deletes, disk wipes, shutdown/reboot, `curl | sh`,
+  force-push, hard reset). `truecode permissions` and `/permissions` list the
+  defaults and label them.
 - **`.truecode/permissions.toml`** — ordered `[[rules]]` with `action` (`read`,
   `edit`, `shell`, `fetch`, `subagent`), `resource` (glob) and `effect` (`allow`,
-  `ask`, `deny`). Last match wins; default `ask`. `deny` cannot be overridden by
-  `--yes` or a session approval. Test with `truecode permissions edit docs/x.md`
-  or `/permissions edit docs/x.md`.
+  `ask`, `deny`). Last match wins; unmatched actions default to `ask`. `deny`
+  cannot be overridden by `--yes` or a session approval. Test with
+  `truecode permissions edit docs/x.md` or `/permissions edit docs/x.md`.
 - **`.truecode/agents/<name>.md`** — custom read-only subagent with frontmatter
   `description:` and optional `tools:` (only `read_file`, `list_dir`, `glob`,
   `grep`, `todo`, `repo_map`, `lsp_diagnostics`). Built in: `explore`,
@@ -269,7 +282,7 @@ keys to switch, `Esc` closes):
   selected colour; `default` as background keeps the terminal's own.
 - **Style** — border style (rounded, plain, double, thick), glyphs (unicode or
   ASCII), bold, italic, logo style (gradient, solid, minimal) and true-code
-  font (brand, mono, block ASCII letters).
+  heading font presets (`brand`, `mono`, `block` ASCII, `wide`, `underlined`, `clean`).
 - **Boot** — the start-up intro: on/off, animation (logo, wordmark, none),
   duration in milliseconds and skip-on-key.
 - **Chat** — transcript detail (compact, normal, expanded), loader style
@@ -453,6 +466,16 @@ together with Blood (51 features). See [LABS.md](LABS.md) for the safety model
 and the full feature guide. Every feature still goes through approvals, deny
 rules, workspace boundaries and secret redaction.
 
+## TrueCode Pilot
+
+The first Pilot slice is a deterministic, local foundation: `truecode pilot
+"scroll down"` compiles clear English/German commands without a model and shows
+the mode (Guide, Assist, Drive or Dry-run), safety decision and action receipts;
+`truecode pilot repl` runs an interactive loop. The desktop app has a
+whiteboard/overlay preview with ink primitives, mode ring, push-to-talk orb and
+privacy indicators. Screen capture, input injection, speech and global hotkeys
+are not implemented yet. See [PILOT.md](PILOT.md) and [BACKLOG.md](BACKLOG.md).
+
 Important wave-2 examples:
 
 - **MCP capability firewall:** `.truecode/mcp-firewall.toml` with per-server
@@ -540,6 +563,10 @@ Windows GNU toolchain builds need the external manifest written by
 **Switching projects:** click the project card in the sidebar. The native
 folder picker chooses a directory; the app works only inside that folder and
 remembers recent projects locally. A running session is stopped when switching.
+
+**Pilot overlay preview:** open `desktop/ui/pilot-overlay.html` from the Pilot
+button (or directly in a browser) to try the ink canvas, mode ring and stop
+controls. It is a click-through-friendly preview with no OS hooks or network.
 
 **Where data lives:** the same as the CLI. Sessions and undo backups are in
 `<project>/.truecode/sessions/`; project rules and config in `<project>/.truecode/`;

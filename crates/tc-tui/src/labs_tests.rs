@@ -227,6 +227,58 @@ fn slash_commands_for_labs_require_opt_in() {
 }
 
 #[test]
+fn completion_popup_navigates_with_keys_and_mouse() {
+    let mut app = test_app();
+    app.input = "/".to_owned();
+    app.cursor = 1;
+    assert!(app.completion_navigation_active());
+    let first = app.selected_completion().expect("first").0;
+    app.completion_move(1);
+    let second = app.selected_completion().expect("second").0;
+    assert_ne!(first, second);
+    assert!(app.complete_slash());
+    assert_eq!(app.input.trim(), second);
+
+    // Geometry shared with the event loop maps click and hover coordinates to rows.
+    app.input = "/".to_owned();
+    app.cursor = 1;
+    let area = ratatui::layout::Rect::new(0, 0, 90, 28);
+    let [_, input_area] = ratatui::layout::Layout::vertical([
+        ratatui::layout::Constraint::Min(6),
+        ratatui::layout::Constraint::Length(3),
+    ])
+    .areas(area);
+    let total = app.completions().len();
+    let popup = crate::ui::completion_popup_rect(input_area, total).expect("popup");
+    assert_eq!(crate::ui::completion_row_at(popup, popup.x + 2, popup.y + 1), Some(0));
+    assert!(crate::ui::completion_popup_contains(popup, popup.x + 2, popup.y + 1));
+    app.completion_set(2);
+    assert_eq!(app.selected_completion().expect("third").0, app.completions()[2].0);
+    assert!(crate::ui::completion_popup_rect(input_area, 0).is_none());
+
+    assert!(app.dismiss_completions());
+    assert!(!app.completion_navigation_active());
+    app.insert_char('m');
+    assert!(app.completion_navigation_active(), "typing opens suggestions again");
+}
+
+#[test]
+fn labs_status_and_report_show_active_features_and_interventions() {
+    let mut app = test_app();
+    assert_eq!(app.labs_status_line(), "0/51 active");
+    assert!(app.labs_report().contains("running agent is unchanged"));
+    app.enable_lab("focus-mode");
+    app.enable_lab("split-diff");
+    let status = app.labs_status_line();
+    assert!(status.contains("2/51"), "status: {status}");
+    assert!(status.contains("focus-mode") && status.contains("split-diff"));
+    let report = app.labs_report();
+    assert!(report.contains("[ON] focus-mode"), "report: {report}");
+    assert!(report.contains("Agent intervention: Dims transcript history"), "report: {report}");
+    assert!(report.contains("[off] secret-gate"), "report: {report}");
+}
+
+#[test]
 fn settings_parts_are_preserved_for_live_apply() {
     // The settings screen returns these five sections together; this guards the
     // shape the live apply call relies on.

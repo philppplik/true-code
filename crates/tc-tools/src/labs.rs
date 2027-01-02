@@ -1582,6 +1582,7 @@ pub fn labs_manifest(root: &Path) -> Value {
                 "title": feature.title,
                 "summary": feature.summary,
                 "risk": feature.risk,
+                "intervention": tc_config::labs::intervention(feature.id),
                 "enabled": enabled.iter().any(|id| id.eq_ignore_ascii_case(feature.id)),
                 "status": "experimental",
                 "stability": "pre-alpha / may change or be unsafe",
@@ -1625,8 +1626,11 @@ pub fn tool_hints_section() -> &'static str {
 #[must_use]
 pub fn redacted_preview(text: &str, limit: usize) -> String {
     let redacted = tc_config::redact::redact_with_marker(text);
-    let clean: String = redacted.chars().take(limit).collect();
-    if redacted.chars().count() > limit { format!("{clean}…") } else { clean }
+    if redacted.chars().count() <= limit {
+        return redacted;
+    }
+    let clean: String = redacted.chars().take(limit.saturating_sub(1)).collect();
+    format!("{clean}…")
 }
 
 #[cfg(test)]

@@ -25,9 +25,10 @@ pub const BORDER_STYLES: [&str; 4] = ["rounded", "plain", "double", "thick"];
 pub const GLYPH_SETS: [&str; 2] = ["unicode", "ascii"];
 /// Logo mark styles the TUI knows.
 pub const LOGO_STYLES: [&str; 3] = ["gradient", "solid", "minimal"];
-/// Brand heading fonts the TUI knows: gradient brand lettering, plain mono, or
-/// ASCII block letters for `true-code`.
-pub const FONT_STYLES: [&str; 3] = ["brand", "mono", "block"];
+/// Heading/wordmark fonts the TUI knows: gradient brand lettering, plain mono,
+/// ASCII block letters, wide letter-spaced caps, underlined accent or a calm
+/// plain accent without bold or gradient.
+pub const FONT_STYLES: [&str; 6] = ["brand", "mono", "block", "wide", "underlined", "clean"];
 
 /// Mesh gradient colours sampled from the true-code logo, shared with the site.
 pub const MESH_AMBER: &str = "#ffd166";
@@ -397,7 +398,7 @@ pub struct ThemeConfig {
     pub italic: bool,
     /// `gradient`, `solid` or `minimal`.
     pub logo_style: String,
-    /// Brand heading font: `brand` (gradient), `mono` (plain) or `block` (ASCII block letters).
+    /// Heading font: `brand`, `mono`, `block`, `wide`, `underlined` or `clean`.
     pub font: String,
 }
 
@@ -591,7 +592,7 @@ pub struct ResolvedTheme {
     pub italic: bool,
     /// Logo mark style.
     pub logo_style: String,
-    /// Brand heading font: `brand`, `mono` or `block`.
+    /// Heading font: `brand`, `mono`, `block`, `wide`, `underlined` or `clean`.
     pub font: String,
 }
 
@@ -828,11 +829,24 @@ mod tests {
         let config = ThemeConfig {
             accent: Some("not-a-colour".to_owned()),
             border_style: "wobbly".to_owned(),
+            font: "not-a-font".to_owned(),
             ..ThemeConfig::default()
         };
         let resolved = config.resolved(cwd.path());
         assert_eq!(resolved.accent, Rgb::new(56, 189, 248));
         assert_eq!(resolved.border_style, "rounded");
+        assert_eq!(resolved.font, "brand");
+    }
+
+    #[test]
+    fn every_heading_font_resolves_and_unknown_fonts_fall_back() {
+        let cwd = temp_project();
+        for style in FONT_STYLES {
+            let config = ThemeConfig { font: style.to_owned(), ..ThemeConfig::default() };
+            assert_eq!(config.resolved(cwd.path()).font, style, "font `{style}` must resolve");
+        }
+        let unknown = ThemeConfig { font: "comic-sans".to_owned(), ..ThemeConfig::default() };
+        assert_eq!(unknown.resolved(cwd.path()).font, "brand");
     }
 
     #[test]
