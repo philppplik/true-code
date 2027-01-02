@@ -11,7 +11,7 @@
 ![Platforms](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-x64%20%7C%20ARM64-a78bfa)
 ![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 
-[Website](https://trc.philipp-paulik.de) · [Install](#-install) · [Tools](#-tools) · [Use](#-use) · [Desktop app](#desktop-app) · [Design system](design/index.html) · [Update](#-updating) · [Developer](#-about-the-developer) · [Docs](#-documentation)
+[Website](https://tc.philipp-paulik.de) · [Install](#-install) · [Tools](#-tools) · [Use](#-use) · [Desktop app](#desktop-app) · [Design system](design/index.html) · [Update](#-updating) · [Developer](#-about-the-developer) · [Docs](#-documentation)
 
 </div>
 
@@ -1003,7 +1003,7 @@ Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 ## 👤 About the developer
 
 **Philipp Paulik** ([@philppplik](https://github.com/philppplik)) builds true-code
-in his spare time, with the same profile on the [project website](https://trc.philipp-paulik.de/entwickler/philipp-paulik/).
+in his spare time, with the same profile on the [project website](https://tc.philipp-paulik.de/entwickler/philipp-paulik/).
 
 Philipp Paulik is a media designer and software developer from Germany. After his
 Abitur in 2024 he spent a year in social work at a primary school in

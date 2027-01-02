@@ -203,7 +203,7 @@ def render_og() -> Image.Image:
     )
 
     # Feature pills.
-    pill_font = font("mono", 21)
+    pill_font = font("mono", 18)
     pills = [
         "verified results",
         "live cost per turn",
@@ -222,7 +222,7 @@ def render_og() -> Image.Image:
 
     # Footer row.
     mono_font = font("mono", 21)
-    draw.text((margin, height - 50), "trc.philipp-paulik.de", font=mono_font, fill=(5, 214, 161))
+    draw.text((margin, height - 50), "tc.philipp-paulik.de", font=mono_font, fill=(5, 214, 161))
     right = "MIT · Rust · Windows · macOS · Linux"
     right_w = draw.textlength(right, font=mono_font)
     draw.text((width - margin - right_w, height - 50), right, font=mono_font, fill=(160, 164, 176))

@@ -29,4 +29,4 @@ Allow: /
 User-agent: CCBot
 Allow: /
 
-Sitemap: https://trc.philipp-paulik.de/sitemap.xml
+Sitemap: https://tc.philipp-paulik.de/sitemap.xml

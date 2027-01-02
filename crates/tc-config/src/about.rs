@@ -18,7 +18,7 @@ pub const TAGLINE: &str =
 /// Source repository.
 pub const REPOSITORY: &str = "https://github.com/philppplik/true-code";
 /// Project website.
-pub const WEBSITE: &str = "https://trc.philipp-paulik.de";
+pub const WEBSITE: &str = "https://tc.philipp-paulik.de";
 /// Licence identifier.
 pub const LICENSE: &str = "MIT";
 /// Full licence text, identical to the `LICENSE` file.

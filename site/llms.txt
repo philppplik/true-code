@@ -49,12 +49,12 @@ Then: `truecode auth login openrouter` (or anthropic, openai, google, deepseek, 
 
 ## Key links
 
-- Website: https://trc.philipp-paulik.de/
-- Full LLM-readable text: https://trc.philipp-paulik.de/llms-full.txt
+- Website: https://tc.philipp-paulik.de/
+- Full LLM-readable text: https://tc.philipp-paulik.de/llms-full.txt
 - Repository: https://github.com/philppplik/true-code
 - Releases (CLI binaries and desktop installers): https://github.com/philppplik/true-code/releases/latest
 - Install guide: https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md
 - Security policy: https://github.com/philppplik/true-code/blob/main/SECURITY.md
 - Design system docs: https://github.com/philppplik/true-code/blob/main/design/index.html
 - UX audit: https://github.com/philppplik/true-code/blob/main/docs/UX-AUDIT-2026-12.md
-- Developer: https://trc.philipp-paulik.de/entwickler/philipp-paulik/
+- Developer: https://tc.philipp-paulik.de/entwickler/philipp-paulik/

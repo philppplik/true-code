@@ -1,6 +1,6 @@
 # true-code — full LLM-readable summary
 
-Source: https://trc.philipp-paulik.de/
+Source: https://tc.philipp-paulik.de/
 Repository: https://github.com/philppplik/true-code
 License: MIT
 Version: 0.4.0
@@ -112,9 +112,9 @@ Project data in `.truecode/`; user-wide settings in the OS config directory, nev
 
 ## Links
 
-- Website: https://trc.philipp-paulik.de/
+- Website: https://tc.philipp-paulik.de/
 - Repository: https://github.com/philppplik/true-code
 - Releases: https://github.com/philppplik/true-code/releases/latest
 - Install guide: https://github.com/philppplik/true-code/blob/main/docs/INSTALL.md
 - Security policy: https://github.com/philppplik/true-code/blob/main/SECURITY.md
-- Developer: https://trc.philipp-paulik.de/entwickler/philipp-paulik/
+- Developer: https://tc.philipp-paulik.de/entwickler/philipp-paulik/
