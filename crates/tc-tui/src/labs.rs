@@ -368,8 +368,14 @@ pub fn safe_diff_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if raw.is_empty() || raw.contains('\0') {
         return Err("empty or invalid path in diff".to_owned());
     }
+    if raw.contains('\\') {
+        return Err(format!("diff path `{raw}` contains a backslash"));
+    }
     let path = Path::new(raw);
-    if path.is_absolute() {
+    if path.is_absolute()
+        || raw.starts_with('/')
+        || (raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':')
+    {
         return Err(format!("diff path `{raw}` is absolute"));
     }
     for component in path.components() {
