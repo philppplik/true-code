@@ -36,16 +36,14 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 
 ## Status
 
-**v0.6.0 — a coding agent you can trust with your repository, in a terminal
+**v0.7.0 — a coding agent you can trust with your repository, in a terminal
 UI, the CLI and a native desktop app.** The desktop direction is **TrueCode
 Pilot** (see [docs/PILOT.md](docs/PILOT.md) and [docs/BACKLOG.md](docs/BACKLOG.md)).
-New in this release: all 50 Labs ideas
-from `docs/LABS-IDEAS.md` plus Blood are implemented and opt-in (51 features),
-including the MCP capability firewall, split-diff review, approval queue,
-deterministic replay, context checkpoints, episodic memory, sandboxed shell
-profiles, plugin signing, encrypted artifact vault, worktree tasks, watch mode,
-task recipes and the reusable TUI workflow tools. Settings for models, context,
-LSP, security and repair now apply immediately to the running session. What
+New in this release: the shared effect firewall, a proof/check planner from the
+diff, a content-addressed flight recorder, the secret shield and the
+prompt-injection guard. All 50 Labs ideas from `docs/LABS-IDEAS.md` plus Blood
+stayed opt-in (51 features), and settings for models, context, LSP, security
+and repair apply immediately. What
 works today:
 
 - **Agent loop with tools.** The agent reads your actual code before answering:

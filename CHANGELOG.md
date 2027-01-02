@@ -6,10 +6,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the version is `0.x`, breaking changes can land in a minor release.
 
-## [Unreleased]
+## [0.7.0] - 2027-01-02
 
 ### Added
 
+- **Effect firewall v2.** A pure, shared policy engine now evaluates shell
+  commands, paths, tool calls and MCP calls before execution. The hardened
+  Pilot checks (segment chains, substitutions, nested shells, lexical path
+  normalization, destructive-command corpus) are shared with `tc-tools`; every
+  call gets a deterministic dry-run effect preview. The shell tool refuses
+  critical commands at preview and run time with a stable rule id.
+- **Proof/check planner.** `verify::plan_checks` maps changed files to affected
+  Rust packages, widens to the workspace when root manifests or shared sources
+  change, and skips build/tests for docs-only changes. `truecode verify
+  --changed` prints the plan, including what it does not check. Checks run in
+  order; parallel execution is still open.
+- **Flight recorder for attempts.** `tc-agent::flight` stores file snapshots by
+  SHA-256 under `.truecode/flight/objects`, appends attempt manifests, restores
+  files across sessions with an integrity check, compares attempts A/B, and
+  renders a deterministic replay plan for failed checks without a model.
+  `truecode flight` exposes list, record, show, compare, restore and replay.
+- **Secret shield.** Redaction now also covers OpenRouter, provider, GitHub,
+  AWS, Slack, Google, npm, GitLab and Hugging Face tokens, JWTs, Basic auth,
+  connection-string credentials and key/value pairs. `redact_with_audit`
+  reports counts per category without keeping values, and outbound conversation
+  messages (text, tool arguments and tool results) are redacted before every
+  provider call when secret redaction is enabled.
+- **Prompt-injection guard.** Every tool output is scanned as untrusted data by
+  `tc-tools::injection_guard`, with source mapping for repo, web, MCP and other
+  tool output. Known override, prompt-probe, secret-extraction, exfiltration,
+  concealment and role-markup patterns produce stable rule ids; suspicious
+  output is wrapped in an `<untrusted-data>` block that cannot be broken out of,
+  and a notice is emitted. The existing `prompt-shield` lab delegates to it.
+- **Blood reference checks.** New `labs/blood` package checks path normalization,
+  critical-command rules and injection patterns with Blood tests (run with
+  `blood test --engine vm` or natively). `.truecode/labs/guard-audit.blood` is an
+  optional Blood analyzer for the `blood-scripts` lab.
 - **Interactive slash-command suggestions.** The suggestion popup above the TUI
   input is now selectable: Up/Down and PageUp/PageDown move the highlight,
   Tab/Enter accept the highlighted command, Esc dismisses the popup until the
@@ -79,6 +111,23 @@ While the version is `0.x`, breaking changes can land in a minor release.
 
 ### Fixed
 
+- **Blood script runner arguments.** The `blood-scripts` lab now passes `--`
+  before `--input`, so Blood 0.0.30 forwards the flag to the script instead of
+  rejecting it as an unknown runner flag.
+- **Pilot safety edge cases.** The Pilot safety gate now checks every chained
+  command segment, nested shells, command substitutions and environment
+  wrappers, and normalizes paths lexically (home and Windows environment
+  variables, `..`, repeated separators, drive roots). It denies recursive
+  deletion of root, home, system paths and working-tree wildcards; force and
+  remote-delete pushes with global git flags; hard resets, destructive clean,
+  checkout and restore; device redirection, disk tools, PowerShell/CMD delete
+  variants and more download-to-shell forms. Sensitive paths are also denied
+  for deletions and key combinations are matched regardless of spacing.
+- **Direct-conversation tool gate is conservative.** Project questions, code
+  identifiers, failure symptoms and context words (`my`, `our`, `here`, German
+  equivalents) always keep tool schemas. Greetings only count when the whole
+  prompt is a short social phrase, creative requests need both a writing verb
+  and a creative noun, and prompt-time hook or thread context keeps tools on.
 - **Labs status padding.** Active features in the full Labs status list now
   render as `[ON]` with a single space before the feature id instead of the
   broken `[ON ]`; covered by the status test.
@@ -410,7 +459,8 @@ command, and read about inside the program.
   metadata range) and URLs with embedded credentials.
 - Project instruction and skill files are capped in size and never executed.
 
-[Unreleased]: https://github.com/philppplik/true-code/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/philppplik/true-code/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/philppplik/true-code/releases/tag/v0.7.0
 [0.6.0]: https://github.com/philppplik/true-code/releases/tag/v0.6.0
 [0.5.0]: https://github.com/philppplik/true-code/releases/tag/v0.5.0
 [0.4.0]: https://github.com/philppplik/true-code/releases/tag/v0.4.0

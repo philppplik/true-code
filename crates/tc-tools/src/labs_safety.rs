@@ -681,6 +681,7 @@ fn run_blood_script_with_binary(
         let mut child = Command::new(binary)
             .arg("run")
             .arg(&script)
+            .arg("--")
             .arg("--input")
             .arg(&temp)
             .current_dir(root)

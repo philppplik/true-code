@@ -27,6 +27,7 @@
 pub mod approval;
 pub mod checkpoint;
 pub mod commands;
+pub mod flight;
 pub mod hooks;
 pub mod learn;
 pub mod plugins;
@@ -428,6 +429,180 @@ const PROJECT_MARKERS: &[&str] = &[
     "löschen",
     "entfernen",
     "programm",
+    "app",
+    "application",
+    "parser",
+    "compiler",
+    "runtime",
+    "library",
+    "libraries",
+    "lib",
+    "dependency",
+    "dependencies",
+    "manifest",
+    "lockfile",
+    "lint",
+    "clippy",
+    "rustfmt",
+    "format",
+    "fmt",
+    "ci",
+    "workflow",
+    "pipeline",
+    "release",
+    "deploy",
+    "deployment",
+    "version",
+    "changelog",
+    "issue",
+    "issues",
+    "pr",
+    "merge",
+    "rebase",
+    "push",
+    "pull",
+    "checkout",
+    "clone",
+    "backend",
+    "frontend",
+    "ui",
+    "cli",
+    "tui",
+    "desktop",
+    "plugin",
+    "hook",
+    "hooks",
+    "schema",
+    "migration",
+    "migrations",
+    "query",
+    "queries",
+    "regex",
+    "error",
+    "errors",
+    "warning",
+    "warnings",
+    "panic",
+    "crash",
+    "crashes",
+    "crashed",
+    "crashing",
+    "fail",
+    "fails",
+    "failing",
+    "failed",
+    "failure",
+    "failures",
+    "broken",
+    "wrong",
+    "stuck",
+    "slow",
+    "hang",
+    "hangs",
+    "hanging",
+    "exception",
+    "stacktrace",
+    "throw",
+    "throws",
+    "throwing",
+    "log",
+    "logs",
+    "assert",
+    "asserts",
+    "binary",
+    "target",
+    "rust",
+    "rustc",
+    "tokio",
+    "tauri",
+    "prompt",
+    "prompts",
+    "provider",
+    "model",
+    "models",
+    "session",
+    "sessions",
+    "history",
+    "context",
+    "token",
+    "tokens",
+    "button",
+    "buttons",
+    "menu",
+    "dialog",
+    "window",
+    "component",
+    "components",
+    "route",
+    "routes",
+    "page",
+    "pages",
+    "login",
+    "css",
+    "html",
+    "div",
+    "react",
+    "method",
+    "methods",
+    "variable",
+    "variables",
+    "enum",
+    "interface",
+    "trait",
+    "import",
+    "imports",
+    "export",
+    "exports",
+    "stdout",
+    "stderr",
+    "output",
+    "input",
+    "exit",
+    "load",
+    "loads",
+    "loading",
+    "fix",
+    "fixes",
+    "fixed",
+    "fixing",
+    "paket",
+    "pakete",
+    "abhängigkeit",
+    "abhängigkeiten",
+    "bibliothek",
+    "fehler",
+    "fehlermeldung",
+    "absturz",
+    "abstürzt",
+    "abstürzen",
+    "stürzt",
+    "stürzen",
+    "schlägt",
+    "fehl",
+    "kaputt",
+    "langsam",
+    "lag",
+    "baut",
+    "kompiliert",
+    "startet",
+    "gestartet",
+    "ausgabe",
+    "eingabe",
+    "zeile",
+    "zeilen",
+    "knopf",
+    "fenster",
+    "menü",
+    "dialog",
+    "schaltfläche",
+    "veröffentlichen",
+    "veröffentliche",
+    "veröffentlichung",
+    "änderung",
+    "änderungen",
+    "abfrage",
+    "hängt",
+    "seite",
 ];
 
 /// File-extension and path cues that also mark a project request.
@@ -478,10 +653,20 @@ const CONVERSATION_GREETINGS: &[&str] = &[
     "servus",
     "moin",
     "danke",
+    "danke schön",
+    "danke sehr",
+    "vielen dank",
     "guten morgen",
+    "guten tag",
     "guten abend",
     "wer bist du",
     "wie geht",
+    "hi there",
+    "hello there",
+    "hey there",
+    "thanks a lot",
+    "thank you very much",
+    "thank you so much",
 ];
 
 const CREATIVE_WORDS: &[&str] = &[
@@ -533,26 +718,84 @@ const DIRECT_PREFIXES: &[&str] = &[
     "definiere",
     "what is",
     "what are",
+    "what does",
+    "what do",
     "who is",
     "who was",
     "why is",
     "why does",
+    "why do",
+    "why are",
     "how does",
     "how do",
+    "how is",
     "how are you",
     "was ist",
     "was sind",
     "wer ist",
     "warum ist",
     "warum",
+    "wieso",
+    "weshalb",
     "wie funktioniert",
     "wie funktionieren",
 ];
 
 const DEICTIC_WORDS: &[&str] = &[
-    "this", "that", "these", "those", "it", "above", "das", "dies", "diese", "dieser", "diesen",
-    "diesem", "es", "oben",
+    "this", "that", "these", "those", "it", "above", "below", "das", "dies", "diese", "dieser",
+    "diesen", "diesem", "es", "oben", "unten",
 ];
+
+/// Words that tie a prompt to the current workspace, machine or conversation.
+const PROJECT_CONTEXT_WORDS: &[&str] = &[
+    "our",
+    "ours",
+    "my",
+    "mine",
+    "we",
+    "us",
+    "here",
+    "local",
+    "locally",
+    "current",
+    "currently",
+    "running",
+    "installed",
+    "configured",
+    "recent",
+    "recently",
+    "last",
+    "previous",
+    "earlier",
+    "unser",
+    "unsere",
+    "unseren",
+    "unserem",
+    "mein",
+    "meine",
+    "meinen",
+    "meinem",
+    "wir",
+    "uns",
+    "hier",
+    "lokal",
+    "aktuelle",
+    "aktuellen",
+    "aktuell",
+    "gerade",
+    "eben",
+    "vorhin",
+];
+
+const INJECTED_USER_PREFIXES: &[&str] = &[
+    "[SessionStart hook context]",
+    "[UserPromptSubmit hook context]",
+    "[Thread messages delivered",
+];
+
+fn is_injected_user_context(text: &str) -> bool {
+    INJECTED_USER_PREFIXES.iter().any(|prefix| text.starts_with(prefix))
+}
 
 /// Latest real user prompt, skipping injected hook/thread context.
 fn latest_user_prompt(history: &[Message]) -> Option<String> {
@@ -562,12 +805,7 @@ fn latest_user_prompt(history: &[Message]) -> Option<String> {
         .filter(|message| message.role == Role::User)
         .map(Message::text_content)
         .map(|text| text.trim().to_owned())
-        .find(|text| {
-            !text.is_empty()
-                && !text.starts_with("[SessionStart hook context]")
-                && !text.starts_with("[UserPromptSubmit hook context]")
-                && !text.starts_with("[Thread messages delivered")
-        })
+        .find(|text| !text.is_empty() && !is_injected_user_context(text))
 }
 
 /// Whether the conversation already contains tool activity. Once tools were
@@ -581,11 +819,78 @@ fn history_has_tool_activity(history: &[Message]) -> bool {
     })
 }
 
-/// Deterministic guard for requests that need no project tools: greetings,
-/// general-knowledge questions and creative writing. Anything project-related
-/// or uncertain keeps the full tool set.
+/// Whether prompt-time hook or thread context follows the latest user prompt.
+/// Such context can carry project facts, so tools stay enabled for that turn.
+fn has_prompt_context_after_prompt(history: &[Message]) -> bool {
+    let Some(prompt_index) = history.iter().rposition(|message| {
+        message.role == Role::User && !is_injected_user_context(message.text_content().trim())
+    }) else {
+        return true;
+    };
+    history.iter().skip(prompt_index + 1).any(|message| {
+        if message.role != Role::User {
+            return false;
+        }
+        let text = message.text_content();
+        let trimmed = text.trim();
+        trimmed.starts_with("[UserPromptSubmit hook context]")
+            || trimmed.starts_with("[Thread messages delivered")
+    })
+}
+
+fn social_key(lower: &str) -> String {
+    lower
+        .chars()
+        .map(|ch| if ch.is_alphanumeric() { ch } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn starts_with_phrase(lower: &str, prefix: &str) -> bool {
+    let Some(rest) = lower.strip_prefix(prefix) else {
+        return false;
+    };
+    if prefix.ends_with(' ') {
+        return true;
+    }
+    rest.is_empty()
+        || rest.chars().next().is_some_and(|ch| !ch.is_alphanumeric() && ch != '_' && ch != '-')
+}
+
+/// Backticks, identifiers, paths and URLs point at concrete project artifacts.
+fn has_code_cues(prompt: &str, lower: &str) -> bool {
+    if lower.contains('`')
+        || lower.contains("::")
+        || lower.contains("->")
+        || lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains("\\\\")
+    {
+        return true;
+    }
+    prompt.split_whitespace().any(|raw| {
+        let word = raw.trim_matches(|ch: char| {
+            !(ch.is_alphanumeric() || ch == '_' || ch == '(' || ch == ')')
+        });
+        let camel_case = word
+            .chars()
+            .zip(word.chars().skip(1))
+            .any(|(prev, next)| prev.is_lowercase() && next.is_uppercase());
+        let call = word.contains('(')
+            && word.ends_with(')')
+            && word.chars().next().is_some_and(char::is_alphanumeric);
+        word.contains('_') || camel_case || call
+    })
+}
+
+/// Deterministic guard for requests that need no project tools: short social
+/// phrases, creative writing and general-knowledge questions. Anything
+/// project-related, contextual or uncertain keeps the full tool set.
 fn is_direct_conversation(prompt: &str) -> bool {
-    let lower = prompt.trim().to_lowercase();
+    let trimmed = prompt.trim();
+    let lower = trimmed.to_lowercase();
     if lower.is_empty() || lower.chars().count() > 600 {
         return false;
     }
@@ -593,41 +898,35 @@ fn is_direct_conversation(prompt: &str) -> bool {
         .split(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '-'))
         .filter(|word| !word.is_empty())
         .collect();
+    if words.is_empty() {
+        return false;
+    }
     let project_related = words.iter().any(|word| PROJECT_MARKERS.contains(word))
-        || PATH_CUES.iter().any(|cue| lower.contains(cue));
+        || PATH_CUES.iter().any(|cue| lower.contains(cue))
+        || words.iter().any(|word| PROJECT_CONTEXT_WORDS.contains(word))
+        || words.iter().any(|word| DEICTIC_WORDS.contains(word))
+        || has_code_cues(trimmed, &lower);
     if project_related {
         return false;
     }
 
-    let greeting = CONVERSATION_GREETINGS.iter().any(|greeting| {
-        lower == *greeting
-            || lower.strip_prefix(greeting).is_some_and(|rest| {
-                rest.chars().next().is_some_and(|ch| ch == ' ' || "!,.:?".contains(ch))
-            })
-    });
-    if greeting {
+    let social = social_key(&lower);
+    if CONVERSATION_GREETINGS.contains(&social.as_str()) {
         return true;
     }
-    if words.iter().any(|word| CREATIVE_WORDS.contains(word)) {
+    let creative_prefix = CREATIVE_PREFIXES.iter().any(|prefix| starts_with_phrase(&lower, prefix));
+    let creative_word = words.iter().any(|word| CREATIVE_WORDS.contains(word));
+    if creative_prefix && creative_word {
         return true;
     }
-    if CREATIVE_PREFIXES.iter().any(|prefix| lower.starts_with(prefix)) {
-        return true;
-    }
-    if DIRECT_PREFIXES.iter().any(|prefix| lower.starts_with(prefix)) {
-        let deictic = words.iter().any(|word| DEICTIC_WORDS.contains(word));
-        if !deictic {
-            return true;
-        }
-    }
-    false
+    DIRECT_PREFIXES.iter().any(|prefix| starts_with_phrase(&lower, prefix))
 }
 
 /// Chooses the schemas to send on the next request. Direct-conversation turns
 /// omit tools so a short poem or greeting does not pay for thousands of tokens
 /// of tool descriptions; project turns keep every schema.
 fn tools_for_request(schemas: &[ToolSchema], history: &[Message]) -> Vec<ToolSchema> {
-    if history_has_tool_activity(history) {
+    if history_has_tool_activity(history) || has_prompt_context_after_prompt(history) {
         return schemas.to_vec();
     }
     if let Some(prompt) = latest_user_prompt(history)
@@ -2319,8 +2618,12 @@ impl Agent {
     async fn one_turn(&mut self, events: &mpsc::Sender<AgentEvent>) -> Result<Turn, String> {
         self.apply_pending_live_settings();
         let tools = tools_for_request(&self.schemas, &self.history);
-        let mut request = Request::new(Some(self.system_prompt.clone()), self.history.clone())
-            .with_effort(self.effort);
+        let mut outgoing = self.history.clone();
+        if self.redact_secrets {
+            tc_config::redact::redact_messages(&mut outgoing);
+        }
+        let mut request =
+            Request::new(Some(self.system_prompt.clone()), outgoing).with_effort(self.effort);
         if !tools.is_empty() {
             request = request.with_tools(tools);
         }
@@ -3022,13 +3325,13 @@ impl Agent {
                     output.len(),
                 );
             }
-            if !is_error
-                && self.config.labs_enabled("prompt-shield")
-                && let Some(warning) = tc_tools::labs::shield_output(&output)
-            {
-                output.push_str("\n\n");
-                output.push_str(&warning);
-                send(events, AgentEvent::Notice { text: warning }).await;
+            if !is_error {
+                let guard = tc_tools::injection_guard::scan_tool_output(&call.name, &output);
+                if guard.is_suspicious() {
+                    let warning = guard.summary();
+                    output = guard.protect(&output);
+                    send(events, AgentEvent::Notice { text: warning }).await;
+                }
             }
 
             self.log.append(EventKind::ToolCompleted {
@@ -3404,6 +3707,12 @@ mod tests {
             "Schreib mir ein kurzes Gedicht über den Herbst.",
             "Was ist ein Monad?",
             "Translate 'good morning' to German.",
+            "How does a TCP handshake work?",
+            "Why is the sky blue?",
+            "What is the capital of France?",
+            "hi there!",
+            "Thanks a lot.",
+            "Who are you?",
         ] {
             assert!(is_direct_conversation(prompt), "expected direct conversation: {prompt}");
         }
@@ -3419,9 +3728,68 @@ mod tests {
             "schreibe die Datei um",
             "hello, please fix the build",
             "explain this",
+            "What is wrong with the parser?",
+            "Why does my app crash?",
+            "Why is the login page broken?",
+            "What is FooBar doing?",
+            "Explain the borrow checker error.",
+            "What does our parser return?",
+            "How does this project work?",
+            "Write a summary of our architecture.",
+            "Write a migration for the users table.",
+            "Hello, please add a button.",
+            "hi, what is the parser doing?",
+            "Thank you, now fix parse().",
+            "Danke, jetzt füge einen Knopf hinzu.",
+            "Was ist mit der Funktion los?",
+            "Warum schlägt der Build fehl?",
+            "Warum stürzt das Programm ab?",
+            "Wie funktioniert unser Parser?",
+            "What is wrong with the login?",
+            "How do I fix the failing test?",
+            "Can you check my code?",
+            "Why does `parse()` fail?",
+            "What is the parser doing?",
+            "Is the build green?",
+            "What is the main window doing?",
+            "Schreib mir eine Zusammenfassung unseres Projekts.",
         ] {
             assert!(!is_direct_conversation(prompt), "expected project request: {prompt}");
         }
+    }
+
+    #[test]
+    fn prompt_hook_context_keeps_tools_available() {
+        let tools = ToolSet::read_only();
+        let schemas: Vec<ToolSchema> = tools
+            .tools()
+            .iter()
+            .map(|tool| ToolSchema {
+                name: tool.name().to_owned(),
+                description: tool.description().to_owned(),
+                input_schema: tool.input_schema(),
+            })
+            .collect();
+        let poem = Message::user("Write a short poem about the sea.");
+        let session_context =
+            Message::user("[SessionStart hook context]\nfollow the project style");
+        assert!(
+            tools_for_request(&schemas, &[session_context.clone(), poem.clone()]).is_empty(),
+            "session-start context before the prompt does not hide tools for a poem"
+        );
+        let prompt_context = Message::user("[UserPromptSubmit hook context]\nchanged: src/lib.rs");
+        assert_eq!(
+            tools_for_request(&schemas, &[poem.clone(), prompt_context]).len(),
+            schemas.len(),
+            "prompt hook context can carry project facts and keeps tools"
+        );
+        let thread_message =
+            Message::user("[Thread messages delivered to your inbox]\n- from a: need help");
+        assert_eq!(
+            tools_for_request(&schemas, &[poem, session_context, thread_message]).len(),
+            schemas.len(),
+            "thread messages keep tools available"
+        );
     }
 
     #[test]
