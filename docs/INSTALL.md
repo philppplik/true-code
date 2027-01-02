@@ -258,8 +258,8 @@ licence text and the crate list.
 
 ### Themes, settings and the boot intro
 
-`/settings` opens a full-screen editor with six tabs (`←`/`→` or `1`–`6` to
-switch, `Esc` closes):
+`/settings` opens a full-screen editor with eleven tabs (`←`/`→` or number
+keys to switch, `Esc` closes):
 
 - **Theme** — twelve built-in themes (midnight, aurora, sunset, forest, ocean,
   candy, tokyo, nord, gruvbox, amber, matrix, mono) plus custom themes. `R`
@@ -276,11 +276,18 @@ switch, `Esc` closes):
   (ascii, braille, pulse), timestamps and tool arguments.
 - **Spend** — session, daily and monthly spend limits in USD, `0` = unlimited,
   with totals and a 14-day sparkline.
+- **Models** — per-role model routing for explore, edit, compact and decision;
+  an empty value keeps the main model.
+- **Context** — repository map on/off and maximum files (`1`–`5000`).
+- **LSP** — diagnostics on/off and per-request timeout (`100`–`60000` ms).
+- **Security** — secret redaction on/off for logs, tool output, diffs and reports.
+- **Repair** — maximum attempts for one `/fix` run (`1`–`20`).
 
 Every change applies live and is saved to your **user** config
 (`~/.config/true-code/config.toml` on Unix,
 `%APPDATA%\true-code\config\config.toml` on Windows) — never to the repository.
-`truecode themes` lists what is available.
+`truecode themes` lists what is available. Models, Context, LSP, Security and
+Repair persist in the user config and are read on the next start.
 
 Custom themes are TOML files in `.truecode/themes/<name>.toml` (project) or the
 user config `themes/` folder. `name` names the built-in theme the file starts
@@ -427,6 +434,23 @@ runs**, including ones the server says are read-only — the protocol's
 
 Environment values in `env` are literal — there is no `${VAR}` expansion, on
 purpose. Export a secret in your shell before starting true-code.
+
+## Labs features
+
+Experimental features live behind explicit opt-in in `.truecode/settings.json`
+or `config.toml` (`[labs] enabled = [...]`). A fresh install has none active.
+
+```bash
+truecode labs
+truecode labs enable <id>          # or: truecode labs enable all
+truecode labs run <id> [args]
+truecode labs manifest json
+```
+
+The top-25 ideas from `docs/LABS-IDEAS.md` are implemented as opt-in Labs
+features, together with Blood. See [LABS.md](LABS.md) for the safety model and
+the full feature guide. Every feature still goes through approvals, deny rules,
+workspace boundaries and secret redaction.
 
 ## Desktop app
 
