@@ -29,6 +29,9 @@ pub mod edit;
 pub mod fs;
 pub mod git;
 pub mod labs;
+pub mod labs_context;
+pub mod labs_delivery;
+pub mod labs_safety;
 pub mod lsp;
 pub mod path;
 pub mod permissions;
@@ -37,6 +40,7 @@ pub mod search;
 pub mod shell;
 pub mod skills;
 pub mod todo;
+pub mod vault;
 pub mod verify;
 pub mod web;
 

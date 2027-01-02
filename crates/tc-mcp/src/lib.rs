@@ -26,11 +26,15 @@
 //! the whole run.
 
 pub mod config;
+pub mod firewall;
 pub mod registry;
 mod tool;
 pub mod which;
 
 pub use config::{ConfigError, McpConfig, ServerConfig};
+pub use firewall::{
+    ClassifiedCall, EffectClass, FirewallDenied, FirewallError, McpFirewall, ServerPolicy,
+};
 pub use registry::McpPreset;
 pub use tool::{McpTool, qualified_name};
 
@@ -88,10 +92,29 @@ type Connection = rmcp::service::RunningService<rmcp::RoleClient, ()>;
 /// Never fails as a whole: a server that will not start becomes a
 /// [`StartupFailure`], and the rest of the session continues without it.
 pub async fn connect(config: &McpConfig) -> McpTools {
+    connect_with_firewall(config, None).await
+}
+
+/// Starts every enabled server with an optional Labs capability firewall.
+///
+/// When the firewall is supplied, every server needs a policy and a matching
+/// pinned identity (if pinned) before it starts; tools are additionally checked
+/// on every preview and call. Denied servers become startup failures with a
+/// clear reason instead of offering tools.
+pub async fn connect_with_firewall(config: &McpConfig, firewall: Option<&McpFirewall>) -> McpTools {
     let mut result = McpTools::default();
+    let firewall = firewall.cloned().map(Arc::new);
 
     for (name, server) in config.enabled() {
-        match start(name, server).await {
+        if let Some(fw) = &firewall
+            && let Err(denied) = fw.preflight(name, Some(server))
+        {
+            let detail = denied.to_string();
+            tracing::warn!(server = name, %detail, "MCP server denied by firewall");
+            result.failures.push(StartupFailure { server: name.clone(), detail });
+            continue;
+        }
+        match start(name, server, firewall.clone()).await {
             Ok((connection, tools)) => {
                 result.connections.push(connection);
                 result.tools.extend(tools);
@@ -110,6 +133,7 @@ pub async fn connect(config: &McpConfig) -> McpTools {
 async fn start(
     name: &str,
     server: &ServerConfig,
+    firewall: Option<Arc<McpFirewall>>,
 ) -> Result<(Arc<Connection>, Vec<Box<dyn Tool>>), String> {
     // Resolved rather than passed through: on Windows `npx` is `npx.cmd`, and
     // Rust does not apply PATHEXT. See `which`.
@@ -136,7 +160,13 @@ async fn start(
     let connection = Arc::new(connection);
     let tools = listed
         .into_iter()
-        .map(|tool| Box::new(McpTool::new(name, &tool, Arc::clone(&connection))) as Box<dyn Tool>)
+        .map(|tool| {
+            let mut adapted = McpTool::new(name, &tool, Arc::clone(&connection));
+            if let Some(fw) = &firewall {
+                adapted = adapted.with_firewall(Arc::clone(fw), server.clone());
+            }
+            Box::new(adapted) as Box<dyn Tool>
+        })
         .collect();
 
     Ok((connection, tools))
@@ -193,6 +223,51 @@ mod tests {
         let result = connect(&config).await;
 
         assert!(result.failures.is_empty(), "a disabled server must not even be attempted");
+    }
+
+    #[tokio::test]
+    async fn firewall_denies_unreviewed_servers_before_they_start() {
+        let mut config = McpConfig::default();
+        config.servers.insert(
+            "ghost".to_owned(),
+            ServerConfig {
+                command: "definitely-not-an-installed-binary-9f2c".to_owned(),
+                args: Vec::new(),
+                env: BTreeMap::default(),
+                enabled: true,
+            },
+        );
+        let empty = McpFirewall::default();
+        let result = connect_with_firewall(&config, Some(&empty)).await;
+        assert!(result.tools.is_empty());
+        assert_eq!(result.failures.len(), 1);
+        assert!(result.failures[0].detail.contains("MCP firewall denied"));
+        assert!(result.failures[0].detail.contains("no policy"));
+    }
+
+    #[tokio::test]
+    async fn firewall_pinned_identity_mismatch_denies_before_spawn() {
+        let mut config = McpConfig::default();
+        let server = ServerConfig {
+            command: "definitely-not-an-installed-binary-9f2c".to_owned(),
+            args: vec!["one".to_owned()],
+            env: BTreeMap::default(),
+            enabled: true,
+        };
+        config.servers.insert("files".to_owned(), server);
+        let mut firewall = McpFirewall::default();
+        firewall.servers.insert(
+            "files".to_owned(),
+            ServerPolicy {
+                allow: vec!["*".to_owned()],
+                pinned_identity: Some("0".repeat(64)),
+                ..ServerPolicy::default()
+            },
+        );
+        let result = connect_with_firewall(&config, Some(&firewall)).await;
+        assert!(result.tools.is_empty());
+        assert_eq!(result.failures.len(), 1);
+        assert!(result.failures[0].detail.contains("identity changed"));
     }
 
     #[test]

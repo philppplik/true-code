@@ -38,8 +38,9 @@ use tc_config::{ModelRole, about};
 use tc_tools::TodoStatus;
 
 use crate::app::{
-    ABOUT_TABS, AboutState, App, COLOR_FIELDS, ChatPickerState, Entry, ModelPickerState,
-    PendingApproval, SETTINGS_TABS, SettingsState, Status, ToolState,
+    ABOUT_TABS, AboutState, App, COLOR_FIELDS, ChatPickerState, CommandPaletteState,
+    DiffReviewState, Entry, ErrorDrawerState, MarkerKind, ModelPickerState, PendingApproval,
+    SETTINGS_TABS, SettingsState, Status, TimelineState, ToolState, WorktreeSwitcherState,
 };
 use crate::components;
 use crate::theme;
@@ -103,10 +104,31 @@ pub fn draw(frame: &mut Frame, app: &App) {
         draw_palette(frame, input, app);
     }
 
+    // Labs modals sit above the transcript but below a pending approval: an
+    // approval or safety warning must never be hidden by another panel.
+    if let Some(state) = &app.palette {
+        draw_command_palette(frame, frame.area(), state, app.ascii_ui());
+    }
+    if let Some(state) = &app.diff_review {
+        draw_diff_review(frame, frame.area(), state);
+    }
+    if let Some(state) = &app.timeline {
+        draw_timeline(frame, frame.area(), state, app.ascii_ui());
+    }
+    if let Some(state) = &app.error_drawer {
+        draw_error_drawer(frame, frame.area(), state);
+    }
+    if let Some(state) = &app.worktrees {
+        draw_worktree_switcher(frame, frame.area(), state, app.ascii_ui());
+    }
+    if let Some(text) = &app.budget_editor {
+        draw_budget_editor(frame, frame.area(), text);
+    }
+
     // Drawn last so it sits above everything: a confirmation that can be missed
     // behind other content is not a confirmation.
     if let Some(pending) = &app.pending {
-        draw_approval(frame, frame.area(), pending);
+        draw_approval(frame, frame.area(), pending, app);
     } else if let Some(question) = &app.question {
         draw_question(frame, frame.area(), question);
     }
@@ -271,6 +293,12 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
     if !chip.is_empty() {
         title_spans.push(Span::styled(chip, theme::muted()));
     }
+    if app.focus_mode {
+        title_spans.push(Span::styled(" · FOCUS ", Style::new().fg(theme::accent())));
+    }
+    if app.accessible_mode {
+        title_spans.push(Span::styled(" · ACCESSIBLE ", theme::muted()));
+    }
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(theme::border_type())
@@ -295,7 +323,12 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
             } else {
                 None
             };
-            out.extend(entry_lines(entry, width, app, time));
+            let lines = entry_lines(entry, width, app, time);
+            if app.focus_mode && last_user.is_some_and(|last| index < last) {
+                out.extend(lines.into_iter().map(dim_line));
+            } else {
+                out.extend(lines);
+            }
             if Some(index) == last_user && app.status == Status::Working && app.ui.loader {
                 out.extend(components::loader_lines(
                     loader_label(app),
@@ -317,7 +350,9 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
         .scroll((u16::try_from(offset).unwrap_or(u16::MAX), 0));
     frame.render_widget(paragraph, area);
 
-    if max_offset > 0 && area.width > 3 && area.height > 3 {
+    if app.lab_enabled("transcript-minimap") && area.width > 4 && area.height > 3 {
+        draw_minimap(frame, area, app);
+    } else if max_offset > 0 && area.width > 3 && area.height > 3 {
         let mut state = ScrollbarState::new(max_offset).position(offset);
         let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
@@ -331,6 +366,85 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &App) {
             &mut state,
         );
     }
+}
+
+/// Applies the dim style used by focus mode to an already rendered line.
+fn dim_line(line: Line<'static>) -> Line<'static> {
+    let spans: Vec<Span<'static>> = line
+        .spans
+        .into_iter()
+        .map(|span| {
+            let style = span.style.fg(theme::muted_colour()).add_modifier(Modifier::DIM);
+            Span::styled(span.content.into_owned(), style)
+        })
+        .collect();
+    Line::from(spans)
+}
+
+/// Draws the right-edge transcript minimap keyed to turns, changes, failures and
+/// pending approvals.
+fn draw_minimap(frame: &mut Frame, area: Rect, app: &App) {
+    let markers = app.minimap_markers();
+    if markers.is_empty() || area.height < 4 {
+        return;
+    }
+    let inner = area.inner(ratatui::layout::Margin::new(0, 1));
+    let height = usize::from(inner.height).max(1);
+    let total = app.entries.len().max(1);
+    let ascii = app.ascii_ui();
+    let mut rows: Vec<Line<'static>> = (0..height).map(|_| Line::raw(" ")).collect();
+    if !ascii {
+        for row in &mut rows {
+            *row = Line::from(Span::styled("│", Style::new().fg(theme::muted_colour())));
+        }
+    }
+    for (marker_index, marker) in markers.iter().enumerate() {
+        let row = (marker.entry_index.saturating_mul(height) / total).min(height - 1);
+        let symbol = match marker.kind {
+            MarkerKind::Turn => {
+                if ascii {
+                    "o"
+                } else {
+                    "●"
+                }
+            }
+            MarkerKind::Change => {
+                if ascii {
+                    "+"
+                } else {
+                    "◆"
+                }
+            }
+            MarkerKind::Failure => {
+                if ascii {
+                    "x"
+                } else {
+                    "✗"
+                }
+            }
+            MarkerKind::Approval => "!",
+        };
+        let selected = app.minimap_focus == Some(marker_index);
+        let colour = match marker.kind {
+            MarkerKind::Turn => theme::accent(),
+            MarkerKind::Change => theme::mint(),
+            MarkerKind::Failure => theme::danger(),
+            MarkerKind::Approval => theme::warn(),
+        };
+        let style = if selected {
+            Style::new().fg(theme::on_accent()).bg(colour).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(colour)
+        };
+        rows[row] = Line::from(Span::styled(symbol, style));
+    }
+    let rect = Rect {
+        x: inner.x + inner.width.saturating_sub(1),
+        y: inner.y,
+        width: 1,
+        height: inner.height,
+    };
+    frame.render_widget(Paragraph::new(rows), rect);
 }
 
 /// Label for the transcript loader, based on what the run is doing.
@@ -359,16 +473,36 @@ fn context_line(app: &App) -> Line<'static> {
         .usage
         .cache_hit_rate()
         .map_or_else(|| "cache —".to_owned(), |rate| format!("cache {:.0}%", rate * 100.0));
-    Line::from(vec![
+    let bar = if app.ascii_ui() { gauge_ascii(fill) } else { gauge(fill) };
+    let mut spans = vec![
         Span::styled(" ctx ", theme::muted()),
-        Span::styled(gauge(fill), Style::new().fg(gauge_colour(fill))),
+        Span::styled(bar, Style::new().fg(gauge_colour(fill))),
         Span::styled(format!(" {} ", format_tokens(app.usage.total_input())), theme::muted()),
         Span::styled("· ", theme::muted()),
         Span::styled(format!("{cache} "), theme::muted()),
         Span::styled("· ", theme::muted()),
         Span::styled(app.cost.display(), Style::new().fg(cost_colour(app))),
         Span::styled(format!("/{:.2} ", app.budget.session_limit_usd), theme::muted()),
-    ])
+    ];
+    if app.lab_enabled("cost-heatbar") {
+        spans.push(Span::styled("· ", theme::muted()));
+        spans.push(Span::styled(app.cost_heatbar_text(), theme::muted()));
+    }
+    Line::from(spans)
+}
+
+/// ASCII-only gauge used by accessible mode.
+fn gauge_ascii(fill: f64) -> String {
+    let clamped = fill.clamp(0.0, 1.0);
+    let mut filled = 0_usize;
+    let mut threshold = 0.0_f64;
+    for _ in 0..GAUGE_WIDTH {
+        threshold += GAUGE_STEP;
+        if clamped >= threshold - GAUGE_STEP / 2.0 {
+            filled += 1;
+        }
+    }
+    format!("{}{}", "#".repeat(filled), "-".repeat(GAUGE_WIDTH.saturating_sub(filled)))
 }
 
 /// Draws the session sidebar: what this session is, what it is doing, and what
@@ -744,14 +878,30 @@ fn draw_chat_picker(frame: &mut Frame, area: Rect, state: &ChatPickerState) {
 }
 
 /// Draws the change-confirmation modal.
-fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
+#[allow(clippy::too_many_lines)]
+fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval, app: &App) {
     let modal = centred(area, MODAL_WIDTH_PERCENT, MODAL_HEIGHT_PERCENT);
     cover_background(frame);
     frame.render_widget(Clear, modal);
-
-    let (title, mut body, mut accent) = match &pending.request.effect {
+    let split = app.lab_enabled("split-diff");
+    let mut body;
+    let mut accent;
+    let title;
+    match &pending.request.effect {
+        Effect::Write(diff) if split => {
+            title = format!(" {} · split diff ", diff.summary());
+            body = split_diff_lines(
+                &diff.text,
+                &pending.hunk_accept,
+                pending.selected_hunk,
+                usize::from(modal.width.saturating_sub(6)),
+            );
+            accent = theme::accent();
+        }
         Effect::Write(diff) => {
-            (format!(" {} ", diff.summary()), diff_lines(&diff.text), theme::accent())
+            title = format!(" {} ", diff.summary());
+            body = diff_lines(&diff.text);
+            accent = theme::accent();
         }
         Effect::Execute { command, risk } => {
             let mut lines = vec![
@@ -762,7 +912,7 @@ fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
                 )),
                 Line::raw(""),
             ];
-            let accent = match risk {
+            let tone = match risk {
                 Risk::Normal => theme::accent(),
                 Risk::High { reason } => {
                     lines.push(Line::from(Span::styled(
@@ -773,11 +923,13 @@ fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
                     theme::danger()
                 }
             };
-            (" run a command ".to_owned(), lines, accent)
+            title = " run a command ".to_owned();
+            body = lines;
+            accent = tone;
         }
-        Effect::Fetch { url } => (
-            " fetch a URL ".to_owned(),
-            vec![
+        Effect::Fetch { url } => {
+            title = " fetch a URL ".to_owned();
+            body = vec![
                 Line::raw(""),
                 Line::from(Span::styled(
                     format!("  GET {url}"),
@@ -789,12 +941,16 @@ fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
                     theme::muted(),
                 )),
                 Line::raw(""),
-            ],
-            theme::accent_alt(),
-        ),
+            ];
+            accent = theme::accent_alt();
+        }
         // Never shown: read-only effects are not sent for approval.
-        Effect::ReadOnly => (" no change ".to_owned(), Vec::new(), theme::muted_colour()),
-    };
+        Effect::ReadOnly => {
+            title = " no change ".to_owned();
+            body = Vec::new();
+            accent = theme::muted_colour();
+        }
+    }
 
     // Broken rules go at the very top, above the diff, and turn the whole modal
     // red. A warning below a forty-line diff is a warning nobody reads.
@@ -815,18 +971,76 @@ fn draw_approval(frame: &mut Frame, area: Rect, pending: &PendingApproval) {
         body = header;
     }
 
+    if app.lab_enabled("approval-queue") {
+        let queue = app.approval_queue_summary();
+        if !queue.trim().is_empty() {
+            if !body.is_empty() {
+                body.push(Line::raw(""));
+            }
+            for line in queue.lines() {
+                body.push(Line::from(Span::styled(format!("  {line}"), theme::muted())));
+            }
+        }
+    }
+    let footer = if split {
+        " [y] apply all  ·  [n] skip  ·  [←/→] hunk  ·  [Space] accept/reject  ·  [Esc] stop "
+    } else {
+        " [y] apply  ·  [n] skip  ·  [a] always for this tool  ·  [Esc] stop "
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(theme::border_type())
         .border_style(Style::new().fg(accent))
         .style(Style::new().bg(theme::surface()))
         .title(Span::styled(title, Style::new().fg(accent).add_modifier(Modifier::BOLD)))
-        .title_bottom(Line::from(Span::styled(
-            " [y] apply  ·  [n] skip  ·  [a] always for this tool  ·  [Esc] stop ",
-            theme::text(),
-        )));
+        .title_bottom(Line::from(Span::styled(footer, theme::text())));
 
     frame.render_widget(Paragraph::new(body).block(block).scroll((pending.scroll, 0)), modal);
+}
+
+/// Side-by-side split diff for proposed file changes with hunk decisions.
+fn split_diff_lines(
+    text: &str,
+    accepted: &[bool],
+    selected: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let hunks = crate::labs::hunks_from_file_diff(text);
+    if hunks.is_empty() {
+        return diff_lines(text);
+    }
+    let column = width.saturating_sub(3) / 2;
+    let mut lines = Vec::new();
+    for (index, hunk) in hunks.iter().enumerate() {
+        let flag = accepted.get(index).copied().unwrap_or(true);
+        let marker = if index == selected { ">" } else { " " };
+        let title = format!(
+            "{marker} [{}] {}  (-{} / +{})",
+            if flag { "x" } else { " " },
+            hunk.header,
+            hunk.changed_lines().1,
+            hunk.changed_lines().0
+        );
+        lines.push(Line::from(Span::styled(
+            title,
+            Style::new()
+                .fg(if flag { theme::mint() } else { theme::danger() })
+                .add_modifier(Modifier::BOLD),
+        )));
+        let (left, right) = hunk.side_by_side();
+        for row in 0..left.len().max(right.len()) {
+            let l = left.get(row).map_or("", String::as_str);
+            let r = right.get(row).map_or("", String::as_str);
+            let l = shorten(l, column);
+            let r = shorten(r, column);
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {l:<column$}"), theme::danger()),
+                Span::styled(" | ", theme::muted()),
+                Span::styled(r, theme::mint()),
+            ]));
+        }
+    }
+    lines
 }
 
 /// Colours a unified diff line by line.
@@ -859,6 +1073,266 @@ fn centred_height(area: Rect, width_percent: u16, height: u16) -> Rect {
     let width = area.width * width_percent / 100;
     let left = area.x + (area.width.saturating_sub(width)) / 2;
     Rect { x: left, y: top, width, height }
+}
+
+fn modal_block(title: &str, accent: Color) -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(theme::border_type())
+        .border_style(Style::new().fg(accent))
+        .style(Style::new().bg(theme::surface()))
+        .title(Span::styled(title.to_owned(), Style::new().fg(accent).add_modifier(Modifier::BOLD)))
+}
+
+fn draw_command_palette(frame: &mut Frame, area: Rect, state: &CommandPaletteState, ascii: bool) {
+    let rows = state.entries.len().min(14);
+    let height = u16::try_from(rows).unwrap_or(14) + 5;
+    let modal = centred_height(area, 76, height);
+    cover_background(frame);
+    frame.render_widget(Clear, modal);
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("  > ", Style::new().fg(theme::accent())),
+            Span::styled(state.query.clone(), Style::new().fg(theme::text_colour())),
+            Span::styled("▏", theme::muted()),
+        ]),
+        Line::raw(""),
+    ];
+    if state.entries.is_empty() {
+        lines.push(Line::from(Span::styled("  No matching workflow or command.", theme::muted())));
+    }
+    for (index, entry) in state.entries.iter().take(14).enumerate() {
+        let marker = if index == state.selected { if ascii { ">" } else { "▸" } } else { " " };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {marker} "),
+                Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{:<24}", shorten(&entry.name, 24)),
+                Style::new().fg(theme::text_colour()),
+            ),
+            Span::styled(shorten(&entry.description, 44), theme::muted()),
+            Span::styled(format!("  {}", entry.hint), Style::new().fg(theme::accent_alt())),
+        ]));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        "  Type to filter · ↑/↓ select · Enter run · Esc close",
+        theme::muted(),
+    )));
+    let block = modal_block(" workflow palette · Ctrl+P ", theme::accent());
+    frame.render_widget(Paragraph::new(lines).block(block), modal);
+}
+
+fn draw_diff_review(frame: &mut Frame, area: Rect, state: &DiffReviewState) {
+    let modal = centred(area, 96, 86);
+    cover_background(frame);
+    frame.render_widget(Clear, modal);
+    let width = usize::from(modal.width.saturating_sub(6));
+    let mut lines = vec![
+        Line::from(Span::styled(
+            format!("  {} · ", state.summary),
+            Style::new().fg(theme::text_colour()),
+        )),
+        Line::raw(""),
+    ];
+    let mut flat_index = 0;
+    for (file_index, file) in state.files.iter().enumerate() {
+        lines.push(Line::from(Span::styled(
+            format!("  file: {}", file.path),
+            Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD),
+        )));
+        for (hunk_index, hunk) in file.hunks.iter().enumerate() {
+            let accepted = state
+                .accepted
+                .get(file_index)
+                .and_then(|flags| flags.get(hunk_index))
+                .copied()
+                .unwrap_or(false);
+            let selected = flat_index == state.selected;
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  {} [{}] {}  (-{} / +{})",
+                    if selected { ">" } else { " " },
+                    if accepted { "x" } else { " " },
+                    hunk.header,
+                    hunk.changed_lines().1,
+                    hunk.changed_lines().0
+                ),
+                Style::new()
+                    .fg(if accepted { theme::mint() } else { theme::danger() })
+                    .add_modifier(Modifier::BOLD),
+            )));
+            let column = width.saturating_sub(4) / 2;
+            let (left, right) = hunk.side_by_side();
+            for row in 0..left.len().max(right.len()) {
+                let l = shorten(left.get(row).map_or("", String::as_str), column);
+                let r = shorten(right.get(row).map_or("", String::as_str), column);
+                lines.push(Line::from(vec![
+                    Span::styled(format!("    {l:<column$}"), theme::danger()),
+                    Span::styled(" | ", theme::muted()),
+                    Span::styled(r, theme::mint()),
+                ]));
+            }
+            flat_index += 1;
+        }
+    }
+    if state.confirm_pending {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled(
+            "  Confirmation armed: Enter applies accepted hunks only; Esc cancels.",
+            Style::new().fg(theme::warn()).add_modifier(Modifier::BOLD),
+        )));
+    }
+    let block = modal_block(" split diff review · /diff-review ", theme::accent()).title_bottom(
+        Line::from(Span::styled(
+            " ↑/↓ hunk · Space accept/reject · Enter apply accepted · Esc cancel ",
+            theme::text(),
+        )),
+    );
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }).block(block).scroll((0, 0)),
+        modal,
+    );
+}
+
+fn draw_timeline(frame: &mut Frame, area: Rect, state: &TimelineState, ascii: bool) {
+    let modal = centred(area, 90, 80);
+    cover_background(frame);
+    frame.render_widget(Clear, modal);
+    let mut lines = Vec::new();
+    if state.items.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  No proof events yet. Edits, checks and diagnostics appear here.",
+            theme::muted(),
+        )));
+    }
+    for (index, item) in state.items.iter().enumerate() {
+        let selected = index == state.selected;
+        let marker = if ascii { "|" } else { "│" };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(
+                    "  {marker} {} ",
+                    if selected { if ascii { ">" } else { "▸" } } else { " " }
+                ),
+                Style::new().fg(if selected { theme::accent() } else { theme::muted_colour() }),
+            ),
+            Span::styled(
+                item.label.clone(),
+                Style::new()
+                    .fg(if selected { theme::text_colour() } else { theme::muted_colour() })
+                    .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
+            ),
+        ]));
+    }
+    if let Some(item) = state.items.get(state.selected) {
+        lines.push(Line::raw(""));
+        for line in item.detail.lines().take(10) {
+            lines.push(Line::from(Span::styled(format!("  {line}"), theme::text())));
+        }
+    }
+    let block = modal_block(" proof timeline · read-only ", theme::accent()).title_bottom(
+        Line::from(Span::styled(
+            " ↑/↓ select event · Esc close · commands are never re-run ",
+            theme::text(),
+        )),
+    );
+    frame.render_widget(Paragraph::new(lines).block(block), modal);
+}
+
+fn draw_error_drawer(frame: &mut Frame, area: Rect, state: &ErrorDrawerState) {
+    let modal = centred(area, 86, 64);
+    cover_background(frame);
+    frame.render_widget(Clear, modal);
+    let mut lines = vec![
+        Line::from(Span::styled(
+            format!("  {}", state.title),
+            Style::new().fg(theme::danger()).add_modifier(Modifier::BOLD),
+        )),
+        Line::raw(""),
+        Line::from(Span::styled(
+            format!("  first error: {}", state.first_error),
+            Style::new().fg(theme::text_colour()),
+        )),
+    ];
+    if !state.locations.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled("  likely files:", theme::muted())));
+        for location in &state.locations {
+            lines.push(Line::from(Span::styled(format!("    - {location}"), theme::text())));
+        }
+    }
+    if !state.related.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled("  related diagnostics:", theme::muted())));
+        for item in &state.related {
+            for line in item.lines().take(4) {
+                lines.push(Line::from(Span::styled(format!("    {line}"), theme::text())));
+            }
+        }
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(format!("  {}", state.retry_hint), theme::warn())));
+    let block = modal_block(" error explanation · read-only ", theme::warn())
+        .title_bottom(Line::from(Span::styled(" Esc / Enter close ", theme::text())));
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block), modal);
+}
+
+fn draw_worktree_switcher(
+    frame: &mut Frame,
+    area: Rect,
+    state: &WorktreeSwitcherState,
+    ascii: bool,
+) {
+    let modal = centred(area, 86, 70);
+    cover_background(frame);
+    frame.render_widget(Clear, modal);
+    let text = crate::labs::format_worktrees(&state.entries, state.selected, ascii);
+    let lines: Vec<Line<'static>> = text
+        .lines()
+        .map(|line| {
+            let selected = line.trim_start().starts_with('▸') || line.trim_start().starts_with('>');
+            Line::from(Span::styled(
+                format!(" {line}"),
+                Style::new()
+                    .fg(if selected { theme::accent() } else { theme::text_colour() })
+                    .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
+            ))
+        })
+        .collect();
+    let block = modal_block(" worktree switcher · Enter switches context ", theme::accent())
+        .title_bottom(Line::from(Span::styled(
+            " ↑/↓ select · Enter switch · Esc close · creating/removing needs git approval ",
+            theme::text(),
+        )));
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block), modal);
+}
+
+fn draw_budget_editor(frame: &mut Frame, area: Rect, text: &str) {
+    let modal = centred_height(area, 64, 7);
+    cover_background(frame);
+    frame.render_widget(Clear, modal);
+    let lines = vec![
+        Line::from(Span::styled("  Session spend limit in USD (0 = unlimited):", theme::muted())),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("  $ ", Style::new().fg(theme::accent())),
+            Span::styled(
+                text.to_owned(),
+                Style::new().fg(theme::text_colour()).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("▏", theme::muted()),
+        ]),
+    ];
+    let block = modal_block(" budget editor · estimate only ", theme::accent()).title_bottom(
+        Line::from(Span::styled(
+            " Enter save · Esc cancel · limits never change automatically ",
+            theme::text(),
+        )),
+    );
+    frame.render_widget(Paragraph::new(lines).block(block), modal);
 }
 
 /// Renders a fill ratio as a text gauge.
@@ -953,7 +1427,7 @@ fn entry_lines(entry: &Entry, width: usize, app: &App, time: Option<&str>) -> Ve
         Entry::Proof(proof) => proof_lines(proof, detail),
         Entry::Tool { tool, summary, state } => {
             let mut spans = vec![Span::styled(
-                format!("  {} ", tool_marker(*state)),
+                format!("  {} ", tool_marker_for(*state, app.ascii_ui())),
                 Style::new().fg(tool_colour(*state)),
             )];
             if let Some(time) = time {
@@ -1145,6 +1619,17 @@ fn tool_marker(state: ToolState) -> &'static str {
         ToolState::Done => "●",
         ToolState::Failed => "✗",
     }
+}
+
+fn tool_marker_for(state: ToolState, ascii: bool) -> &'static str {
+    if ascii {
+        return match state {
+            ToolState::Running => "~",
+            ToolState::Done => "+",
+            ToolState::Failed => "x",
+        };
+    }
+    tool_marker(state)
 }
 
 /// Colour for a tool's state.

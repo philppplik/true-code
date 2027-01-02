@@ -31,6 +31,7 @@ pub mod hooks;
 pub mod learn;
 pub mod plugins;
 pub mod proof;
+pub mod replay;
 pub mod report;
 pub mod review;
 pub mod session;
@@ -321,11 +322,17 @@ const THREAD_TOOL_DESCRIPTION: &str = "Inspect and coordinate subagent threads. 
 #[allow(clippy::struct_excessive_bools)]
 pub struct Agent {
     provider: std::sync::Arc<dyn Provider>,
+    /// The main provider before any `edit` role override; kept so live model
+    /// routing changes can switch back to the main model.
+    base_provider: std::sync::Arc<dyn Provider>,
     hooks: hooks::HookSet,
     mode: PermissionMode,
     tools: ToolSet,
     tool_ctx: ToolContext,
     schemas: Vec<ToolSchema>,
+    /// Stable prompt prefix (mode, rules, instructions, hints) without the
+    /// repository map, so live context changes can rebuild the map section.
+    prompt_base: String,
     system_prompt: String,
     budget: tc_config::Budget,
     /// Decides whether a mutating tool call may proceed.
@@ -377,6 +384,24 @@ pub struct Agent {
     redact_secrets: bool,
     /// Maximum attempts for `/fix`.
     repair_attempts: usize,
+    /// Pending `/settings` changes shared with the TUI, applied before the
+    /// next model request even while a longer run is still executing.
+    live_settings: std::sync::Arc<std::sync::Mutex<Option<LiveSettings>>>,
+}
+
+/// `/settings` sections that can be applied to a running agent session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveSettings {
+    /// Model routing overrides per role.
+    pub models: tc_config::ModelsConfig,
+    /// Repository-map settings.
+    pub context: tc_config::ContextConfig,
+    /// LSP diagnostics settings.
+    pub lsp: tc_config::LspConfig,
+    /// Secret-redaction settings.
+    pub security: tc_config::SecurityConfig,
+    /// Repair attempt limits.
+    pub repair: tc_config::RepairConfig,
 }
 
 /// Everything an [`Agent`] needs to exist.
@@ -537,6 +562,7 @@ impl Agent {
         }
 
         let role_providers = build_role_providers(config);
+        let base_provider = Arc::clone(&provider);
         let mut provider = provider;
         if let Some(edit) = role_providers.get("edit") {
             provider = Arc::clone(edit);
@@ -556,8 +582,13 @@ impl Agent {
         let subagents = subagents::load(tool_ctx.root());
 
         let repo_map_section = if config.context.repo_map {
-            let map = repomap::load_or_build(tool_ctx.root(), config.context.max_files);
-            let summary = map.summary(4_000);
+            let summary = if config.labs_enabled("repo-map-focus") {
+                let ranked = tc_tools::labs_context::rank_repo_map(tool_ctx.root(), "", 40);
+                tc_tools::labs::redacted_preview(&ranked, 4_000)
+            } else {
+                let map = repomap::load_or_build(tool_ctx.root(), config.context.max_files);
+                map.summary(4_000)
+            };
             if summary.trim().is_empty() { String::new() } else { format!("\n\n{summary}") }
         } else {
             String::new()
@@ -568,8 +599,26 @@ impl Agent {
         } else {
             ""
         };
+        let memory_section = if config.labs_enabled("episodic-memory") {
+            let section = tc_tools::labs_context::memory_prompt_section(tool_ctx.root());
+            if section.trim().is_empty() { String::new() } else { format!("\n\n{section}") }
+        } else {
+            String::new()
+        };
+        let lab_sections = format!("{lab_hints}{memory_section}");
+        let prompt_base = config.system_prompt.clone().unwrap_or_else(|| {
+            format!(
+                "{SYSTEM_PROMPT}{}{}{}{}",
+                mode_prompt(mode),
+                ledger.prompt_section(),
+                instructions_section(&instructions),
+                lab_sections
+            )
+        });
+        let system_prompt = format!("{prompt_base}{repo_map_section}");
         let mut agent = Self {
             provider,
+            base_provider,
             hooks,
             mode,
             tools,
@@ -580,16 +629,8 @@ impl Agent {
             // cache still hits — and the rules are restated in full on every
             // request instead of decaying with the conversation. The repo map is
             // built once at session start for the same reason.
-            system_prompt: config.system_prompt.clone().unwrap_or_else(|| {
-                format!(
-                    "{SYSTEM_PROMPT}{}{}{}{}{}",
-                    mode_prompt(mode),
-                    ledger.prompt_section(),
-                    instructions_section(&instructions),
-                    repo_map_section,
-                    lab_hints
-                )
-            }),
+            prompt_base,
+            system_prompt,
             budget: config.budget,
             approver,
             approved_tools: std::collections::HashSet::new(),
@@ -618,6 +659,7 @@ impl Agent {
             lsp_timeout_ms: config.lsp.timeout_ms,
             redact_secrets: config.security.redact_secrets,
             repair_attempts: config.repair.attempts.max(1),
+            live_settings: std::sync::Arc::new(std::sync::Mutex::new(None)),
         };
 
         agent.log.append(EventKind::SessionStarted {
@@ -653,6 +695,103 @@ impl Agent {
     /// Changes the session budget. Takes effect on the next request.
     pub fn set_budget(&mut self, budget: tc_config::Budget) {
         self.budget = budget;
+    }
+
+    /// Changes the workspace root for a worktree switched from the TUI.
+    pub fn set_workspace_root(&mut self, root: std::path::PathBuf) {
+        self.tool_ctx = ToolContext::new(root);
+    }
+
+    /// Applies `/settings` changes from the running session immediately.
+    ///
+    /// The next request uses the new model routing, context map, LSP timeout,
+    /// redaction policy and repair limit; no restart is needed.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn apply_live_settings(
+        &mut self,
+        models: tc_config::ModelsConfig,
+        context: tc_config::ContextConfig,
+        lsp: tc_config::LspConfig,
+        security: tc_config::SecurityConfig,
+        repair: tc_config::RepairConfig,
+    ) {
+        self.config.models = models;
+        self.config.context = context.clone();
+        self.config.lsp = lsp.clone();
+        self.config.security = security.clone();
+        self.config.repair = repair.clone();
+
+        self.role_providers = build_role_providers(&self.config);
+        self.provider = self
+            .role_providers
+            .get("edit")
+            .cloned()
+            .unwrap_or_else(|| Arc::clone(&self.base_provider));
+
+        self.lsp_enabled = lsp.enabled;
+        self.lsp_timeout_ms = lsp.timeout_ms.max(100);
+        self.redact_secrets = security.redact_secrets;
+        self.log.set_redact(security.redact_secrets);
+        self.repair_attempts = repair.attempts.max(1);
+
+        // User-written system prompts stay untouched; otherwise refresh only the
+        // repository-map section so the cached prefix remains stable.
+        if self.config.system_prompt.is_none() {
+            let repo_map_section = if context.repo_map {
+                let summary = if self.config.labs_enabled("repo-map-focus") {
+                    let ranked =
+                        tc_tools::labs_context::rank_repo_map(self.tool_ctx.root(), "", 40);
+                    tc_tools::labs::redacted_preview(&ranked, 4_000)
+                } else {
+                    let map =
+                        tc_tools::repomap::load_or_build(self.tool_ctx.root(), context.max_files);
+                    map.summary(4_000)
+                };
+                if summary.trim().is_empty() { String::new() } else { format!("\n\n{summary}") }
+            } else {
+                String::new()
+            };
+            self.system_prompt = format!("{}{repo_map_section}", self.prompt_base);
+        }
+    }
+
+    /// Current live-applicable settings of this session.
+    #[must_use]
+    pub fn live_settings_snapshot(&self) -> LiveSettings {
+        LiveSettings {
+            models: self.config.models.clone(),
+            context: self.config.context.clone(),
+            lsp: self.config.lsp.clone(),
+            security: self.config.security.clone(),
+            repair: self.config.repair.clone(),
+        }
+    }
+
+    /// Shared slot used by the TUI to hand `/settings` changes to a busy run.
+    #[must_use]
+    pub fn live_settings_handle(&self) -> std::sync::Arc<std::sync::Mutex<Option<LiveSettings>>> {
+        std::sync::Arc::clone(&self.live_settings)
+    }
+
+    /// Queues `/settings` changes without needing the agent lock.
+    pub fn queue_live_settings(&self, settings: LiveSettings) {
+        if let Ok(mut slot) = self.live_settings.lock() {
+            *slot = Some(settings);
+        }
+    }
+
+    /// Applies queued `/settings` changes before the next model request.
+    pub fn apply_pending_live_settings(&mut self) {
+        let pending = self.live_settings.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(settings) = pending {
+            self.apply_live_settings(
+                settings.models,
+                settings.context,
+                settings.lsp,
+                settings.security,
+                settings.repair,
+            );
+        }
     }
 
     /// Replaces the conversation history, e.g. when a saved chat is resumed.
@@ -723,6 +862,7 @@ impl Agent {
     ///
     /// Returns when the model has nothing left to do or a guard rail fired.
     pub async fn run(&mut self, prompt: &str, events: &mpsc::Sender<AgentEvent>) {
+        self.apply_pending_live_settings();
         let _ = self.run_inner(prompt, events, true).await;
     }
 
@@ -1206,6 +1346,7 @@ impl Agent {
         base: Option<&str>,
         events: &mpsc::Sender<AgentEvent>,
     ) -> Result<String, String> {
+        self.apply_pending_live_settings();
         let diff = match review::collect_diff(self.tool_ctx.root(), base) {
             Ok(diff) => diff,
             Err(message) => {
@@ -1755,6 +1896,45 @@ impl Agent {
             Err(detail) => send(events, AgentEvent::Notice { text: detail }).await,
         }
 
+        if self.config.labs_enabled("episodic-memory")
+            && let Some(path) = self.log.path()
+            && let Err(err) =
+                tc_tools::labs_context::record_session_memory(self.tool_ctx.root(), path)
+        {
+            tracing::warn!(error = %err, "could not record episodic memory");
+        }
+        if self.config.labs_enabled("repo-map-focus") && !self.proof.changed.is_empty() {
+            tc_tools::labs_context::record_map_use(self.tool_ctx.root(), &self.proof.changed);
+        }
+        if self.config.labs_enabled("context-checkpoints") {
+            let goal = self
+                .history
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::User)
+                .map(Message::text_content)
+                .unwrap_or_default();
+            let constraints: Vec<String> =
+                self.ledger.constraints().iter().map(|rule| rule.description.clone()).collect();
+            let observed: Vec<(String, i32)> = self
+                .proof
+                .checks
+                .iter()
+                .map(|check| (check.command.clone(), i32::from(!check.passed())))
+                .collect();
+            let previous = tc_tools::labs_context::latest_context_checkpoint(self.tool_ctx.root());
+            let checkpoint = tc_tools::labs_context::build_context_checkpoint(
+                &goal,
+                &constraints,
+                &self.proof.changed,
+                &[],
+                &observed,
+                previous.as_deref(),
+            );
+            let _ =
+                tc_tools::labs_context::save_context_checkpoint(self.tool_ctx.root(), &checkpoint);
+        }
+
         let summary = self
             .history
             .iter()
@@ -1777,6 +1957,7 @@ impl Agent {
 
     /// Streams a single model turn and collects what it produced.
     async fn one_turn(&mut self, events: &mpsc::Sender<AgentEvent>) -> Result<Turn, String> {
+        self.apply_pending_live_settings();
         let request = Request::new(Some(self.system_prompt.clone()), self.history.clone())
             .with_tools(self.schemas.clone())
             .with_effort(self.effort);
@@ -2036,7 +2217,9 @@ impl Agent {
     /// from that note. The original messages stay in the session log.
     ///
     /// Returns the message to show the user.
+    #[allow(clippy::too_many_lines)]
     pub async fn compact(&mut self, events: &mpsc::Sender<AgentEvent>) -> Result<String, String> {
+        self.apply_pending_live_settings();
         // Nothing worth summarising: one exchange is already minimal.
         if self.history.len() <= 2 {
             return Ok("Nothing to compact yet — the conversation is already short.".to_owned());
@@ -2107,10 +2290,42 @@ impl Agent {
             return Err("the model returned an empty summary — nothing was compacted".to_owned());
         }
 
-        let note = format!(
+        let mut note = format!(
             "Summary of the earlier conversation, which was compacted to save context. \
              Treat it as accurate and continue from it:\n\n{summary}"
         );
+        if self.config.labs_enabled("context-checkpoints") {
+            let goal = self
+                .history
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::User)
+                .map(Message::text_content)
+                .unwrap_or_default();
+            let constraints: Vec<String> =
+                self.ledger.constraints().iter().map(|rule| rule.description.clone()).collect();
+            let observed: Vec<(String, i32)> = self
+                .proof
+                .checks
+                .iter()
+                .map(|check| (check.command.clone(), i32::from(!check.passed())))
+                .collect();
+            let previous = tc_tools::labs_context::latest_context_checkpoint(self.tool_ctx.root());
+            let checkpoint = tc_tools::labs_context::build_context_checkpoint(
+                &goal,
+                &constraints,
+                &self.proof.changed,
+                &[],
+                &observed,
+                previous.as_deref(),
+            );
+            if let Err(err) =
+                tc_tools::labs_context::save_context_checkpoint(self.tool_ctx.root(), &checkpoint)
+            {
+                tracing::warn!(error = %err, "could not save context checkpoint");
+            }
+            let _ = write!(note, "\n\n[Context checkpoint]\n{checkpoint}");
+        }
         self.history = vec![Message::user(note)];
         self.log
             .append(EventKind::Compacted { replaced_messages: replaced, summary: summary.clone() });

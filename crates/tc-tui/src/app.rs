@@ -25,6 +25,136 @@ pub struct PendingApproval {
     pub request: ApprovalRequest,
     /// Lines scrolled within the diff, for changes taller than the modal.
     pub scroll: u16,
+    /// Per-hunk decisions for the split-diff review (all accepted by default).
+    pub hunk_accept: Vec<bool>,
+    /// Hunk currently highlighted in the split review.
+    pub selected_hunk: usize,
+}
+
+/// What a minimap marker stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerKind {
+    /// A user turn.
+    Turn,
+    /// A file-changing tool call.
+    Change,
+    /// A failed tool call or check.
+    Failure,
+    /// A pending approval.
+    Approval,
+}
+
+/// One right-edge minimap marker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MinimapMarker {
+    /// Index into the transcript entries (or the next index for approvals).
+    pub entry_index: usize,
+    /// What the marker means.
+    pub kind: MarkerKind,
+    /// Short label for the jump notice and tests.
+    pub label: String,
+}
+
+/// One selectable event in the proof timeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineItem {
+    /// Short label shown on the timeline.
+    pub label: String,
+    /// Detail shown when selected.
+    pub detail: String,
+}
+
+/// State of the interactive proof timeline.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TimelineState {
+    /// Events in order.
+    pub items: Vec<TimelineItem>,
+    /// Highlighted event.
+    pub selected: usize,
+}
+
+/// What selecting a palette entry does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaletteAction {
+    /// Put this slash command in the input and run it.
+    Command(String),
+    /// Toggle focus mode.
+    Focus,
+    /// Toggle accessible mode.
+    Accessible,
+    /// Open the proof timeline.
+    Timeline,
+    /// Open the error drawer.
+    ErrorDrawer,
+    /// Open the worktree switcher.
+    Worktrees,
+    /// Open the budget editor.
+    Budget,
+    /// Open the split diff review.
+    DiffReview,
+}
+
+/// One entry in the Ctrl+P workflow palette.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteEntry {
+    /// Command or action name.
+    pub name: String,
+    /// What it does.
+    pub description: String,
+    /// Key hint.
+    pub hint: String,
+    /// Slash command or internal action.
+    pub action: PaletteAction,
+}
+
+/// State of the fuzzy workflow palette.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommandPaletteState {
+    /// Current query.
+    pub query: String,
+    /// Ranked entries.
+    pub entries: Vec<PaletteEntry>,
+    /// Highlighted row.
+    pub selected: usize,
+}
+
+/// State of the visual worktree switcher.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WorktreeSwitcherState {
+    /// Worktrees reported by git.
+    pub entries: Vec<crate::labs::WorktreeEntry>,
+    /// Highlighted row.
+    pub selected: usize,
+}
+
+/// State of the inline error explanation drawer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ErrorDrawerState {
+    /// What failed.
+    pub title: String,
+    /// First error-looking line.
+    pub first_error: String,
+    /// Likely file:line locations.
+    pub locations: Vec<String>,
+    /// Related LSP diagnostics or check detail.
+    pub related: Vec<String>,
+    /// Retry guidance (still needs approval).
+    pub retry_hint: String,
+}
+
+/// State of the interactive split-diff review.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DiffReviewState {
+    /// Parsed files and hunks.
+    pub files: Vec<crate::labs::DiffFile>,
+    /// Accepted flags per file, parallel to each file's hunks.
+    pub accepted: Vec<Vec<bool>>,
+    /// Flat index of the highlighted hunk.
+    pub selected: usize,
+    /// True after the first apply press, waiting for confirmation.
+    pub confirm_pending: bool,
+    /// Remaining-risk summary.
+    pub summary: String,
 }
 
 /// How a tool call is going.
@@ -139,6 +269,20 @@ pub enum Submission {
     Plugins,
     /// Run a read-only git inspection action.
     Git(Option<String>),
+    /// Open the split-diff review for uncommitted changes.
+    DiffReview,
+    /// Toggle theme-aware focus mode.
+    Focus,
+    /// Toggle accessible mode.
+    Accessible,
+    /// Open the proof timeline.
+    Timeline,
+    /// Open the error drawer.
+    ErrorDrawer,
+    /// Open the worktree switcher.
+    Worktrees,
+    /// Open the session budget editor.
+    BudgetEditor,
     /// Leave the TUI.
     Quit,
 }
@@ -329,6 +473,7 @@ pub enum Status {
 
 /// Complete UI state.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct App {
     /// Visible conversation.
     pub entries: Vec<Entry>,
@@ -412,6 +557,37 @@ pub struct App {
     pub security: SecurityConfig,
     /// Repair settings as configured.
     pub repair: RepairConfig,
+    /// Enabled Labs ids for this session (all TUI Labs features are gated).
+    pub labs_enabled: Vec<String>,
+    /// Focus mode: dims history while keeping the active prompt and proof.
+    pub focus_mode: bool,
+    /// Accessible mode: ASCII glyphs, text labels, reduced motion, linear view.
+    pub accessible_mode: bool,
+    /// Cost of each completed turn, for the heat bar and projection.
+    pub turn_costs: Vec<f64>,
+    /// Highlighted minimap marker.
+    pub minimap_focus: Option<usize>,
+    /// Approval requests waiting behind the one on screen.
+    pub queued_approvals: Vec<ApprovalRequest>,
+    /// Proof timeline modal.
+    pub timeline: Option<TimelineState>,
+    /// Ctrl+P workflow palette.
+    pub palette: Option<CommandPaletteState>,
+    /// Worktree switcher modal.
+    pub worktrees: Option<WorktreeSwitcherState>,
+    /// Inline error drawer.
+    pub error_drawer: Option<ErrorDrawerState>,
+    /// Split-diff review modal.
+    pub diff_review: Option<DiffReviewState>,
+    /// Session budget text editor.
+    pub budget_editor: Option<String>,
+    /// First typed character replaces the prefilled budget value.
+    pub budget_editor_replace: bool,
+    /// Shared live-settings slot so `/settings` changes reach a busy agent
+    /// before its next model request.
+    pub live_settings: Option<std::sync::Arc<std::sync::Mutex<Option<tc_agent::LiveSettings>>>>,
+    /// Fallback slot for tests that apply settings without an attached agent.
+    pub pending_live_settings: Option<tc_agent::LiveSettings>,
 }
 
 impl App {
@@ -467,7 +643,41 @@ impl App {
             lsp: LspConfig::default(),
             security: SecurityConfig::default(),
             repair: RepairConfig::default(),
+            labs_enabled: Vec::new(),
+            focus_mode: false,
+            accessible_mode: false,
+            turn_costs: Vec::new(),
+            minimap_focus: None,
+            queued_approvals: Vec::new(),
+            timeline: None,
+            palette: None,
+            worktrees: None,
+            error_drawer: None,
+            diff_review: None,
+            budget_editor: None,
+            budget_editor_replace: false,
+            live_settings: None,
+            pending_live_settings: None,
         }
+    }
+
+    /// Whether an opt-in Labs feature is enabled for this session.
+    #[must_use]
+    pub fn lab_enabled(&self, id: &str) -> bool {
+        self.labs_enabled.iter().any(|item| item.eq_ignore_ascii_case(id))
+    }
+
+    /// Enables a Labs feature in the in-memory state (used by config and tests).
+    pub fn enable_lab(&mut self, id: &str) {
+        if !self.lab_enabled(id) {
+            self.labs_enabled.push(id.to_owned());
+        }
+    }
+
+    /// Whether the accessible glyph/text mode should override presentation.
+    #[must_use]
+    pub fn ascii_ui(&self) -> bool {
+        self.accessible_mode || crate::theme::active().is_ascii()
     }
 
     /// Applies one event from the agent.
@@ -501,6 +711,7 @@ impl App {
             AgentEvent::TurnCompleted { usage, cost } => {
                 self.usage = self.usage.saturating_add(usage);
                 self.cost = self.cost.add(cost);
+                self.turn_costs.push(cost.usd);
             }
 
             AgentEvent::Proven { proof } => self.push_entry(Entry::Proof(proof)),
@@ -580,12 +791,770 @@ impl App {
 
     /// Shows a change and waits for a decision.
     pub fn ask(&mut self, request: ApprovalRequest) {
-        self.pending = Some(PendingApproval { request, scroll: 0 });
+        let hunk_count = match &request.effect {
+            tc_agent::Effect::Write(diff) => crate::labs::hunks_from_file_diff(&diff.text).len(),
+            _ => 0,
+        };
+        self.pending = Some(PendingApproval {
+            request,
+            scroll: 0,
+            hunk_accept: vec![true; hunk_count],
+            selected_hunk: 0,
+        });
     }
 
     /// Clears the pending change once it has been decided.
     pub fn clear_pending(&mut self) {
         self.pending = None;
+    }
+
+    /// Toggles one hunk in the pending split-diff review.
+    pub fn pending_toggle_hunk(&mut self, index: usize) -> bool {
+        let Some(pending) = &mut self.pending else {
+            return false;
+        };
+        let Some(flag) = pending.hunk_accept.get_mut(index) else {
+            return false;
+        };
+        *flag = !*flag;
+        true
+    }
+
+    /// Whether every hunk in the pending diff is accepted.
+    #[must_use]
+    pub fn pending_all_accepted(&self) -> bool {
+        self.pending.as_ref().is_none_or(|pending| pending.hunk_accept.iter().all(|flag| *flag))
+    }
+
+    /// Moves the highlighted pending hunk by `delta`.
+    pub fn pending_move_hunk(&mut self, delta: isize) {
+        let Some(pending) = &mut self.pending else {
+            return;
+        };
+        let count = pending.hunk_accept.len();
+        if count == 0 {
+            return;
+        }
+        let current = isize::try_from(pending.selected_hunk).unwrap_or(0);
+        let max = isize::try_from(count - 1).unwrap_or(0);
+        pending.selected_hunk = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+    }
+
+    /// Appends a request to the approval queue.
+    pub fn queue_approval(&mut self, request: ApprovalRequest) {
+        self.queued_approvals.push(request);
+    }
+
+    /// Removes and returns the next queued approval.
+    pub fn pop_queued_approval(&mut self) -> Option<ApprovalRequest> {
+        if self.queued_approvals.is_empty() { None } else { Some(self.queued_approvals.remove(0)) }
+    }
+
+    /// Approval queue labels grouped by tool for the queue view.
+    #[must_use]
+    pub fn approval_queue_summary(&self) -> String {
+        let mut items: Vec<(String, String)> = self
+            .queued_approvals
+            .iter()
+            .map(|request| (request.tool.clone(), request.summary()))
+            .collect();
+        if let Some(pending) = &self.pending {
+            items.insert(0, (pending.request.tool.clone(), pending.request.summary()));
+        }
+        let groups = crate::labs::group_by_task(&items);
+        if groups.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from("Approval queue (one decision at a time):\n");
+        for (group, labels) in groups {
+            let _ = writeln!(out, "  [{group}]");
+            for label in labels {
+                let _ = writeln!(out, "    - {label}");
+            }
+        }
+        out
+    }
+
+    /// Right-edge minimap markers for turns, changes, failures and approvals.
+    #[must_use]
+    pub fn minimap_markers(&self) -> Vec<MinimapMarker> {
+        let mut markers = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            match entry {
+                Entry::User(_) => markers.push(MinimapMarker {
+                    entry_index: index,
+                    kind: MarkerKind::Turn,
+                    label: format!("turn {}", index + 1),
+                }),
+                Entry::Tool { tool, state, .. } => {
+                    if *state == ToolState::Failed {
+                        markers.push(MinimapMarker {
+                            entry_index: index,
+                            kind: MarkerKind::Failure,
+                            label: format!("failed {tool}"),
+                        });
+                    } else if matches!(tool.as_str(), "write_file" | "patch" | "multi_edit")
+                        && *state == ToolState::Done
+                    {
+                        markers.push(MinimapMarker {
+                            entry_index: index,
+                            kind: MarkerKind::Change,
+                            label: format!("changed via {tool}"),
+                        });
+                    }
+                }
+                Entry::Proof(proof) => {
+                    if proof.checks.iter().any(|check| !check.passed())
+                        || proof.diagnostics.iter().any(|diag| diag.errors() > 0)
+                    {
+                        markers.push(MinimapMarker {
+                            entry_index: index,
+                            kind: MarkerKind::Failure,
+                            label: "proof failure".to_owned(),
+                        });
+                    }
+                }
+                Entry::Assistant(_) => {}
+            }
+        }
+        if self.pending.is_some() {
+            markers.push(MinimapMarker {
+                entry_index: self.entries.len(),
+                kind: MarkerKind::Approval,
+                label: "pending approval".to_owned(),
+            });
+        }
+        markers
+    }
+
+    /// Jumps to the next/previous minimap marker and scrolls approximately to it.
+    pub fn minimap_jump(&mut self, delta: isize) -> Option<MinimapMarker> {
+        if !self.lab_enabled("transcript-minimap") {
+            return None;
+        }
+        let markers = self.minimap_markers();
+        if markers.is_empty() {
+            return None;
+        }
+        let next = match (self.minimap_focus, delta >= 0) {
+            (None, true) => 0,
+            (None, false) => markers.len() - 1,
+            (Some(index), true) => (index + 1).min(markers.len() - 1),
+            (Some(index), false) => index.saturating_sub(1),
+        };
+        let marker = markers[next].clone();
+        self.minimap_focus = Some(next);
+        let distance = self.entries.len().saturating_sub(marker.entry_index);
+        self.scroll = u16::try_from(distance.saturating_mul(2)).unwrap_or(u16::MAX);
+        self.notice = Some(format!("Minimap: {}", marker.label));
+        Some(marker)
+    }
+
+    /// Toggles focus mode when its Labs feature is enabled.
+    pub fn toggle_focus(&mut self) -> bool {
+        if !self.lab_enabled("focus-mode") {
+            return false;
+        }
+        self.focus_mode = !self.focus_mode;
+        self.notice = Some(
+            if self.focus_mode {
+                "Focus mode on: history dimmed; approvals and warnings stay visible."
+            } else {
+                "Focus mode off."
+            }
+            .to_owned(),
+        );
+        true
+    }
+
+    /// Toggles accessible mode when its Labs feature is enabled.
+    pub fn toggle_accessible(&mut self) -> bool {
+        if !self.lab_enabled("accessible-mode") {
+            return false;
+        }
+        self.accessible_mode = !self.accessible_mode;
+        self.notice = Some(
+            if self.accessible_mode {
+                "Accessible mode on: ASCII glyphs, text labels, reduced motion, linear output."
+            } else {
+                "Accessible mode off."
+            }
+            .to_owned(),
+        );
+        true
+    }
+
+    /// Builds timeline events from the current transcript and proof data.
+    #[must_use]
+    pub fn timeline_items(&self) -> Vec<TimelineItem> {
+        let mut items = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            match entry {
+                Entry::User(text) => items.push(TimelineItem {
+                    label: format!("turn {}", index + 1),
+                    detail: format!("You: {}", shorten_text(text, 300)),
+                }),
+                Entry::Assistant(text) => items.push(TimelineItem {
+                    label: "response".to_owned(),
+                    detail: format!("true-code: {}", shorten_text(text, 300)),
+                }),
+                Entry::Tool { tool, summary, state } => {
+                    if *state != ToolState::Running {
+                        items.push(TimelineItem {
+                            label: format!("{tool} ({state:?})"),
+                            detail: summary.clone(),
+                        });
+                    }
+                }
+                Entry::Proof(proof) => {
+                    for path in &proof.changed {
+                        items.push(TimelineItem {
+                            label: format!("changed {path}"),
+                            detail: "File change recorded in the proof panel.".to_owned(),
+                        });
+                    }
+                    for check in &proof.checks {
+                        items.push(TimelineItem {
+                            label: format!(
+                                "check {} exit {}",
+                                if check.passed() { "ok" } else { "FAILED" },
+                                check.exit_code
+                            ),
+                            detail: format!(
+                                "Command: {}\nExit code: {}",
+                                check.command, check.exit_code
+                            ),
+                        });
+                    }
+                    for diagnostics in &proof.diagnostics {
+                        items.push(TimelineItem {
+                            label: format!("lsp {} ({})", diagnostics.path, diagnostics.counts()),
+                            detail: diagnostics.summary(),
+                        });
+                    }
+                }
+            }
+        }
+        items
+    }
+
+    /// Opens the read-only proof timeline modal.
+    pub fn open_timeline(&mut self) -> bool {
+        if !self.lab_enabled("proof-timeline") {
+            return false;
+        }
+        let items = self.timeline_items();
+        self.timeline = Some(TimelineState { selected: items.len().saturating_sub(1), items });
+        true
+    }
+
+    /// Closes the proof timeline modal.
+    pub fn close_timeline(&mut self) {
+        self.timeline = None;
+    }
+
+    /// Moves the timeline selection by `delta`.
+    pub fn timeline_move(&mut self, delta: isize) {
+        if let Some(state) = &mut self.timeline {
+            let count = state.items.len();
+            if count == 0 {
+                return;
+            }
+            let current = isize::try_from(state.selected).unwrap_or(0);
+            let max = isize::try_from(count - 1).unwrap_or(0);
+            state.selected = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+        }
+    }
+
+    /// Builds palette entries from built-in commands, user commands and Labs.
+    #[must_use]
+    pub fn palette_entries(&self) -> Vec<PaletteEntry> {
+        let mut entries: Vec<PaletteEntry> = self
+            .completions_all()
+            .into_iter()
+            .map(|(name, description)| PaletteEntry {
+                hint: "Enter".to_owned(),
+                action: PaletteAction::Command(name.clone()),
+                name,
+                description,
+            })
+            .collect();
+        let labs: &[(&str, &str, PaletteAction, &str)] = &[
+            (
+                "Split diff review",
+                "accept or reject hunks; rejected hunks stay unapplied",
+                PaletteAction::DiffReview,
+                "/diff-review",
+            ),
+            (
+                "Focus mode",
+                "dim history; keep approvals and proof visible",
+                PaletteAction::Focus,
+                "F6",
+            ),
+            (
+                "Proof timeline",
+                "review edits, checks and diagnostics in order",
+                PaletteAction::Timeline,
+                "F7",
+            ),
+            (
+                "Accessible mode",
+                "ASCII glyphs, text labels, reduced motion",
+                PaletteAction::Accessible,
+                "F8",
+            ),
+            (
+                "Error drawer",
+                "first error, likely locations and retry hint",
+                PaletteAction::ErrorDrawer,
+                "F9",
+            ),
+            (
+                "Worktree switcher",
+                "switch working context between git worktrees",
+                PaletteAction::Worktrees,
+                "F10",
+            ),
+            ("Budget editor", "edit the session spend limit", PaletteAction::Budget, "F5"),
+        ];
+        for (name, description, action, hint) in labs {
+            let id = match action {
+                PaletteAction::DiffReview => Some("split-diff"),
+                PaletteAction::Focus => Some("focus-mode"),
+                PaletteAction::Timeline => Some("proof-timeline"),
+                PaletteAction::Accessible => Some("accessible-mode"),
+                PaletteAction::ErrorDrawer => Some("error-drawer"),
+                PaletteAction::Worktrees => Some("worktree-switcher"),
+                PaletteAction::Budget => Some("cost-heatbar"),
+                PaletteAction::Command(_) => None,
+            };
+            if id.is_some_and(|id| self.lab_enabled(id)) {
+                entries.push(PaletteEntry {
+                    name: (*name).to_owned(),
+                    description: (*description).to_owned(),
+                    hint: (*hint).to_owned(),
+                    action: action.clone(),
+                });
+            }
+        }
+        entries
+    }
+
+    /// Opens the Ctrl+P workflow palette.
+    pub fn open_palette(&mut self) -> bool {
+        if !self.lab_enabled("workflow-palette") {
+            return false;
+        }
+        self.palette = Some(CommandPaletteState::default());
+        self.refresh_palette();
+        true
+    }
+
+    /// Recomputes palette entries for the current query.
+    pub fn refresh_palette(&mut self) {
+        let all = self.palette_entries();
+        let query = self.palette.as_ref().map(|state| state.query.clone()).unwrap_or_default();
+        let ranked: Vec<(String, String)> =
+            all.iter().map(|entry| (entry.name.clone(), entry.description.clone())).collect();
+        let filtered: Vec<PaletteEntry> = if query.trim().is_empty() {
+            all
+        } else {
+            crate::labs::fuzzy_rank(&query, &ranked)
+                .into_iter()
+                .filter_map(|(name, description)| {
+                    all.iter()
+                        .find(|entry| entry.name == name && entry.description == description)
+                        .cloned()
+                })
+                .collect()
+        };
+        if let Some(state) = &mut self.palette {
+            state.selected = state.selected.min(filtered.len().saturating_sub(1));
+            state.entries = filtered;
+        }
+    }
+
+    /// Closes the workflow palette.
+    pub fn close_palette(&mut self) {
+        self.palette = None;
+    }
+
+    /// Appends typed characters to the palette query.
+    pub fn palette_insert(&mut self, ch: char) {
+        if let Some(state) = &mut self.palette {
+            state.query.push(ch);
+            state.selected = 0;
+        }
+        self.refresh_palette();
+    }
+
+    /// Removes the last character from the palette query.
+    pub fn palette_backspace(&mut self) {
+        if let Some(state) = &mut self.palette {
+            state.query.pop();
+            state.selected = 0;
+        }
+        self.refresh_palette();
+    }
+
+    /// Moves the palette selection.
+    pub fn palette_move(&mut self, delta: isize) {
+        if let Some(state) = &mut self.palette {
+            let count = state.entries.len();
+            if count == 0 {
+                return;
+            }
+            let current = isize::try_from(state.selected).unwrap_or(0);
+            let max = isize::try_from(count - 1).unwrap_or(0);
+            state.selected = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+        }
+    }
+
+    /// Selected palette entry.
+    #[must_use]
+    pub fn selected_palette(&self) -> Option<&PaletteEntry> {
+        let state = self.palette.as_ref()?;
+        state.entries.get(state.selected)
+    }
+
+    /// Closes the palette and returns the selected action.
+    pub fn take_palette_action(&mut self) -> Option<PaletteAction> {
+        let action = self.selected_palette().map(|entry| entry.action.clone());
+        self.palette = None;
+        action
+    }
+
+    /// Opens the worktree switcher with parsed entries.
+    pub fn open_worktree_switcher(&mut self, entries: Vec<crate::labs::WorktreeEntry>) -> bool {
+        if !self.lab_enabled("worktree-switcher") {
+            return false;
+        }
+        self.worktrees = Some(WorktreeSwitcherState { entries, selected: 0 });
+        true
+    }
+
+    /// Closes the worktree switcher.
+    pub fn close_worktree_switcher(&mut self) {
+        self.worktrees = None;
+    }
+
+    /// Moves the worktree selection.
+    pub fn worktree_move(&mut self, delta: isize) {
+        if let Some(state) = &mut self.worktrees {
+            let count = state.entries.len();
+            if count == 0 {
+                return;
+            }
+            let current = isize::try_from(state.selected).unwrap_or(0);
+            let max = isize::try_from(count - 1).unwrap_or(0);
+            state.selected = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+        }
+    }
+
+    /// Selected worktree, if any.
+    #[must_use]
+    pub fn selected_worktree(&self) -> Option<&crate::labs::WorktreeEntry> {
+        let state = self.worktrees.as_ref()?;
+        state.entries.get(state.selected)
+    }
+
+    /// Builds the detail shown in the error drawer from the last failure.
+    #[must_use]
+    pub fn error_drawer_state(&self) -> ErrorDrawerState {
+        let mut state = ErrorDrawerState {
+            title: "Last failure".to_owned(),
+            retry_hint: "Retry with /fix or ask the agent to run the failing check again. Retry still needs approval and budget.".to_owned(),
+            ..ErrorDrawerState::default()
+        };
+        let mut error_text = String::new();
+        let mut tool_fallback = String::new();
+        for entry in self.entries.iter().rev() {
+            match entry {
+                Entry::Assistant(text) if error_text.is_empty() => error_text.clone_from(text),
+                Entry::Tool { tool, state: ToolState::Failed, summary } => {
+                    if state.title == "Last failure" {
+                        state.title = format!("Failed tool: {tool}");
+                    }
+                    if tool_fallback.is_empty() {
+                        tool_fallback.clone_from(summary);
+                    }
+                }
+                Entry::Proof(proof) => {
+                    for check in &proof.checks {
+                        if !check.passed() {
+                            if state.title == "Last failure" {
+                                state.title = format!("Failed check: {}", check.command);
+                            }
+                            state.related.push(format!(
+                                "check `{}` exited {}",
+                                check.command, check.exit_code
+                            ));
+                        }
+                    }
+                    for diagnostics in &proof.diagnostics {
+                        if diagnostics.errors() > 0 {
+                            state.related.push(diagnostics.summary());
+                        }
+                    }
+                    if !proof.changed.is_empty() && state.related.is_empty() {
+                        state.related.push(format!("changed files: {}", proof.changed.join(", ")));
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if error_text.trim().is_empty() {
+            error_text = tool_fallback;
+        }
+        let summary = crate::labs::parse_error_output(&error_text);
+        state.first_error = if summary.first_error.is_empty() {
+            "No error headline recorded in the transcript.".to_owned()
+        } else {
+            summary.first_error
+        };
+        state.locations = summary.locations;
+        state
+    }
+
+    /// Opens the inline error explanation drawer.
+    pub fn open_error_drawer(&mut self) -> bool {
+        if !self.lab_enabled("error-drawer") {
+            return false;
+        }
+        self.error_drawer = Some(self.error_drawer_state());
+        true
+    }
+
+    /// Closes the error drawer.
+    pub fn close_error_drawer(&mut self) {
+        self.error_drawer = None;
+    }
+
+    /// Opens the split diff review with parsed files from `git diff HEAD`.
+    pub fn open_diff_review(&mut self, files: Vec<crate::labs::DiffFile>) -> bool {
+        if !self.lab_enabled("split-diff") || files.is_empty() {
+            return false;
+        }
+        let accepted: Vec<Vec<bool>> =
+            files.iter().map(|file| vec![true; file.hunks.len()]).collect();
+        self.diff_review = Some(DiffReviewState {
+            files,
+            accepted,
+            selected: 0,
+            confirm_pending: false,
+            summary: String::new(),
+        });
+        self.refresh_diff_summary();
+        true
+    }
+
+    /// Closes the split diff review without writing anything.
+    pub fn close_diff_review(&mut self) {
+        self.diff_review = None;
+    }
+
+    /// Flat map of hunk selections: (file index, hunk index) and acceptance.
+    #[must_use]
+    pub fn diff_review_flat(&self) -> Vec<(usize, usize, bool)> {
+        let Some(state) = &self.diff_review else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (file_index, file) in state.files.iter().enumerate() {
+            for hunk_index in 0..file.hunks.len() {
+                let accepted = state
+                    .accepted
+                    .get(file_index)
+                    .and_then(|flags| flags.get(hunk_index))
+                    .copied()
+                    .unwrap_or(false);
+                out.push((file_index, hunk_index, accepted));
+            }
+        }
+        out
+    }
+
+    /// Toggles the currently selected hunk in the split diff review.
+    pub fn diff_review_toggle(&mut self) -> bool {
+        let Some(state) = &self.diff_review else {
+            return false;
+        };
+        let selected = state.selected;
+        let flat = self.diff_review_flat();
+        let Some(&(file_index, hunk_index, _)) = flat.get(selected) else {
+            return false;
+        };
+        if let Some(state) = &mut self.diff_review {
+            if let Some(flags) = state.accepted.get_mut(file_index)
+                && let Some(flag) = flags.get_mut(hunk_index)
+            {
+                *flag = !*flag;
+            }
+            state.confirm_pending = false;
+        }
+        self.refresh_diff_summary();
+        true
+    }
+
+    /// Moves the selected hunk in the split diff review.
+    pub fn diff_review_move(&mut self, delta: isize) {
+        let count = self.diff_review_flat().len();
+        if let Some(state) = &mut self.diff_review {
+            if count == 0 {
+                return;
+            }
+            let current = isize::try_from(state.selected).unwrap_or(0);
+            let max = isize::try_from(count - 1).unwrap_or(0);
+            state.selected = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+            state.confirm_pending = false;
+        }
+    }
+
+    /// Recomputes the remaining-risk summary for the split diff review.
+    pub fn refresh_diff_summary(&mut self) {
+        let flat = self.diff_review_flat();
+        let Some(state) = &mut self.diff_review else {
+            return;
+        };
+        let accepted = flat.iter().filter(|(_, _, flag)| *flag).count();
+        let rejected = flat.len().saturating_sub(accepted);
+        let mut summary = format!("{accepted} hunk(s) accepted, {rejected} rejected.");
+        if rejected > 0 {
+            summary
+                .push_str(" Rejected hunks stay unapplied. Review remaining risk before applying.");
+        } else if accepted > 0 {
+            summary.push_str(" All hunks accepted; changes still create checkpoints.");
+        }
+        state.summary = summary;
+    }
+
+    /// First apply press arms confirmation; second press writes accepted hunks.
+    pub fn diff_review_apply(&mut self) -> Result<String, String> {
+        let flat = self.diff_review_flat();
+        let Some(state) = &mut self.diff_review else {
+            return Err("no diff review open".to_owned());
+        };
+        if !state.confirm_pending {
+            let accepted = flat.iter().filter(|(_, _, flag)| *flag).count();
+            state.confirm_pending = true;
+            return Ok(format!(
+                "Press Enter again to apply {accepted} accepted hunk(s). Rejected hunks stay unapplied. Esc cancels."
+            ));
+        }
+        let files = state.files.clone();
+        let accepted = state.accepted.clone();
+        let cwd = self.cwd.clone();
+        let mut written = Vec::new();
+        for (file_index, file) in files.iter().enumerate() {
+            let flags = accepted.get(file_index).cloned().unwrap_or_default();
+            if !flags.iter().any(|flag| *flag) {
+                continue;
+            }
+            let target = crate::labs::safe_diff_path(&cwd, &file.path)?;
+            let original = std::fs::read_to_string(&target).unwrap_or_default();
+            let updated = crate::labs::apply_hunks(&original, file, &flags)?;
+            if file.deleted && updated.is_empty() {
+                if let Err(err) = std::fs::remove_file(&target) {
+                    return Err(format!("cannot remove {}: {err}", target.display()));
+                }
+            } else {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+                }
+                std::fs::write(&target, updated)
+                    .map_err(|err| format!("cannot write {}: {err}", target.display()))?;
+            }
+            written.push(file.path.clone());
+        }
+        self.diff_review = None;
+        Ok(format!(
+            "Applied accepted hunks to {} file(s): {}. Rejected hunks were left untouched.",
+            written.len(),
+            if written.is_empty() { "none".to_owned() } else { written.join(", ") }
+        ))
+    }
+
+    /// Opens the budget editor with the current session limit prefilled.
+    pub fn open_budget_editor(&mut self) -> bool {
+        if !self.lab_enabled("cost-heatbar") {
+            return false;
+        }
+        self.budget_editor = Some(format!("{:.2}", self.budget.session_limit_usd));
+        self.budget_editor_replace = true;
+        true
+    }
+
+    /// Closes the budget editor without changing limits.
+    pub fn close_budget_editor(&mut self) {
+        self.budget_editor = None;
+        self.budget_editor_replace = false;
+    }
+
+    /// Appends a character to the budget editor (first key replaces prefill).
+    pub fn budget_editor_insert(&mut self, ch: char) {
+        if !(ch.is_ascii_digit() || ch == '.') {
+            return;
+        }
+        if self.budget_editor_replace {
+            self.budget_editor = Some(String::new());
+            self.budget_editor_replace = false;
+        }
+        if let Some(text) = &mut self.budget_editor {
+            text.push(ch);
+        }
+    }
+
+    /// Removes the last character from the budget editor.
+    pub fn budget_editor_backspace(&mut self) {
+        self.budget_editor_replace = false;
+        if let Some(text) = &mut self.budget_editor {
+            text.pop();
+        }
+    }
+
+    /// Parses and commits the budget editor value; `0` means unlimited.
+    pub fn budget_editor_commit(&mut self) -> Result<f64, String> {
+        self.budget_editor_replace = false;
+        let raw = self.budget_editor.take().unwrap_or_default();
+        let parsed: f64 = raw.trim().parse().map_err(|_| format!("invalid budget `{raw}`"))?;
+        if !parsed.is_finite() || parsed < 0.0 {
+            return Err("budget must be a non-negative number".to_owned());
+        }
+        self.budget.session_limit_usd = parsed;
+        Ok(parsed)
+    }
+
+    /// Estimated session total based on the average completed turn.
+    #[must_use]
+    pub fn projected_cost(&self) -> Option<f64> {
+        crate::labs::projected_cost(self.cost.usd, &self.turn_costs, 3)
+    }
+
+    /// Cost heat-bar labels per completed turn with estimate marker.
+    #[must_use]
+    pub fn cost_heatbar_text(&self) -> String {
+        let mut out = String::from("Cost heat bar (estimate): ");
+        for cost in &self.turn_costs {
+            let level = if *cost >= 1.0 {
+                '#'
+            } else if *cost >= 0.1 {
+                '+'
+            } else if *cost > 0.0 {
+                '.'
+            } else {
+                '_'
+            };
+            out.push(level);
+        }
+        if let Some(projected) = self.projected_cost() {
+            let _ = write!(out, "  projected total ≈ ${projected:.4}");
+        } else {
+            out.push_str("  projected total ≈ —");
+        }
+        out
     }
 
     /// Scrolls the pending diff up by `lines`.
@@ -674,6 +1643,13 @@ impl App {
             "/skills" => Some(Submission::Skills),
             "/plugins" => Some(Submission::Plugins),
             "/git" => Some(Submission::Git(None)),
+            "/diff-review" if self.lab_enabled("split-diff") => Some(Submission::DiffReview),
+            "/focus" if self.lab_enabled("focus-mode") => Some(Submission::Focus),
+            "/accessible" if self.lab_enabled("accessible-mode") => Some(Submission::Accessible),
+            "/timeline" if self.lab_enabled("proof-timeline") => Some(Submission::Timeline),
+            "/errors" if self.lab_enabled("error-drawer") => Some(Submission::ErrorDrawer),
+            "/worktrees" if self.lab_enabled("worktree-switcher") => Some(Submission::Worktrees),
+            "/budget" if self.lab_enabled("cost-heatbar") => Some(Submission::BudgetEditor),
             "/quit" | "/exit" => Some(Submission::Quit),
             other if other.starts_with("/effort ") => {
                 Some(Submission::Effort(Some(other["/effort ".len()..].trim().to_owned())))
@@ -822,8 +1798,11 @@ impl App {
     }
 
     /// Advances the animation tick. Called once per rendered frame.
+    /// Accessible mode reduces motion by keeping the tick still.
     pub fn tick_frame(&mut self) {
-        self.tick = self.tick.wrapping_add(1);
+        if !self.accessible_mode {
+            self.tick = self.tick.wrapping_add(1);
+        }
     }
 
     /// Opens the saved-chat picker.
@@ -1323,6 +2302,67 @@ impl App {
         out
     }
 
+    /// Every built-in and project slash command, unfiltered (used by Ctrl+P).
+    #[must_use]
+    pub fn completions_all(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = [
+            ("/model", "pick a model; /model <id> switches"),
+            ("/chats", "find and resume an earlier conversation"),
+            ("/spent", "spend totals, last 14 days and cost by model"),
+            ("/limit", "show or set session, daily and monthly spend limits"),
+            ("/settings", "themes, colours, fonts, chat, models, LSP and security"),
+            ("/effort", "reasoning effort: off, low, medium, high or ultra"),
+            ("/about", "about true-code, the developer and licenses"),
+            ("/help", "list every command"),
+            ("/undo", "revert the last change true-code made"),
+            ("/compact", "summarise the conversation to free context"),
+            ("/handoff", "write a session summary to a file"),
+            ("/new", "start a fresh conversation in this window"),
+            ("/clear", "empty the visible transcript"),
+            ("/status", "model, mode, effort, context and cost at a glance"),
+            ("/export", "save the transcript as a markdown file"),
+            ("/init", "write a starter .truecode/constraints.toml"),
+            ("/sessions", "list saved sessions for this project"),
+            ("/logs", "show the most recent recorded errors"),
+            ("/agents", "list subagents available to the model"),
+            ("/context", "what is currently in the model's context"),
+            ("/permissions", "show or test project permission rules"),
+            ("/lsp", "local language servers and whether they are installed"),
+            ("/fix", "run checks, repair failures and retry (needs write/full)"),
+            ("/review", "read-only review of the current diff"),
+            ("/report", "write a proof report (md, html or json)"),
+            ("/threads", "subagent thread tree and results"),
+            ("/labs", "experimental Labs features and how to opt in"),
+            ("/deploy", "deployment providers and dry-run plan"),
+            ("/hooks", "configured hooks from TOML, settings and plugins"),
+            ("/mcp", "configured MCP servers"),
+            ("/skills", "available skills"),
+            ("/plugins", "installed plugins and what they add"),
+            ("/git", "read-only git status, diff or log"),
+            ("/quit", "leave true-code"),
+        ]
+        .iter()
+        .map(|(name, description)| ((*name).to_owned(), (*description).to_owned()))
+        .collect();
+        for (name, description, id) in [
+            ("/diff-review", "split diff review with hunk decisions", "split-diff"),
+            ("/focus", "toggle focus mode", "focus-mode"),
+            ("/timeline", "proof timeline of edits, checks and diagnostics", "proof-timeline"),
+            ("/accessible", "toggle accessible high-contrast mode", "accessible-mode"),
+            ("/errors", "inline error explanation drawer", "error-drawer"),
+            ("/worktrees", "visual git worktree switcher", "worktree-switcher"),
+            ("/budget", "edit the session spend limit", "cost-heatbar"),
+        ] {
+            if self.lab_enabled(id) {
+                out.push((name.to_owned(), description.to_owned()));
+            }
+        }
+        for command in &self.commands {
+            out.push((format!("/{}", command.name), command.description.clone()));
+        }
+        out
+    }
+
     /// Completes the input to the best slash-command match, if there is one.
     ///
     /// Returns whether anything changed.
@@ -1408,6 +2448,13 @@ This project's commands:
   /skills    available skills
   /plugins   installed plugins and what they add
   /git       read-only git status, diff or log; /git status|diff|log
+  /diff-review  split diff review with per-hunk accept/reject (Labs)
+  /focus     toggle theme-aware focus mode (Labs)
+  /timeline  interactive proof timeline (Labs)
+  /accessible  high-contrast ASCII and linear mode (Labs)
+  /errors    inline error explanation drawer (Labs)
+  /worktrees visual git worktree switcher (Labs)
+  /budget    edit the session spend limit (Labs)
   /about     about true-code, the developer, licenses and updates
   /settings  themes, colours, fonts, chat and spend settings
   /quit      leave true-code
@@ -1894,6 +2941,15 @@ fn cycle_boot(boot: &mut BootConfig, selected: usize) {
         "skip_on_key" => boot.skip_on_key = !boot.skip_on_key,
         _ => {}
     }
+}
+
+/// Clips text to `max` characters with an ellipsis marker.
+fn shorten_text(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let clipped: String = text.chars().take(max).collect();
+    format!("{clipped}…")
 }
 
 #[cfg(test)]

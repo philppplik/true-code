@@ -26,6 +26,30 @@ pub struct LabFeature {
 /// Features implemented in this build. Keep sorted by id.
 pub const FEATURES: &[LabFeature] = &[
     LabFeature {
+        id: "accessible-mode",
+        title: "Accessible high-contrast mode",
+        summary: "Text-labelled status tokens, ASCII glyphs, reduced motion and linear transcript output.",
+        risk: "Purely presentational; never changes permissions or safety warnings.",
+    },
+    LabFeature {
+        id: "agent-replay",
+        title: "Deterministic agent replay",
+        summary: "Record normalized request/response fixtures and replay them against a stub provider without writes.",
+        risk: "Fixtures may contain redacted conversation text; replay never executes real tool effects by default.",
+    },
+    LabFeature {
+        id: "approval-queue",
+        title: "Approval queue with bulk context",
+        summary: "Group pending approvals by task and dependency while keeping one-by-one decisions.",
+        risk: "No bulk approve-all exists; write and execute actions still need separate confirmation.",
+    },
+    LabFeature {
+        id: "artifact-vault",
+        title: "Encrypted local artifact vault",
+        summary: "Passphrase-encrypted export of reports and transcripts using an audited AEAD.",
+        risk: "Losing the passphrase loses the data; weak passphrases are rejected.",
+    },
+    LabFeature {
         id: "blood",
         title: "Blood toolchain",
         summary: "Run fixed Blood verbs (version, check, lint, test, guide) through a local compiler.",
@@ -38,10 +62,34 @@ pub const FEATURES: &[LabFeature] = &[
         risk: "Blood is pre-alpha; probes never download tools or guess unsupported flags.",
     },
     LabFeature {
+        id: "blood-scripts",
+        title: "Blood script extensions for Labs",
+        summary: "Run explicitly listed read-only .truecode/labs/*.blood analyzers with bounded input and output.",
+        risk: "Experimental scripts run with local privileges through the pre-alpha Blood toolchain; no shell or network helper is provided.",
+    },
+    LabFeature {
         id: "ci-triage",
         title: "CI failure triage bridge",
         summary: "Map CI log failure headlines to files and lines without fetching anything.",
         risk: "Heuristic log parsing; review the mapped locations before editing.",
+    },
+    LabFeature {
+        id: "claude-hook-bridge",
+        title: "Claude-compatible hook bridge",
+        summary: "Map Claude hook events, tool aliases and exit/JSON decisions, and report unsupported fields.",
+        risk: "Compatibility is explicit; unsupported protocol fields are reported, never silently ignored.",
+    },
+    LabFeature {
+        id: "context-checkpoints",
+        title: "Context compression checkpoints",
+        summary: "Structured goal, constraints, changed files, open threads and verified checks across compaction.",
+        risk: "Checks are only marked verified when the harness observed them.",
+    },
+    LabFeature {
+        id: "cost-heatbar",
+        title: "Session cost heat bar",
+        summary: "Per-turn cost strip with projected spend and a one-key budget editor.",
+        risk: "Projection is an estimate and never changes limits automatically.",
     },
     LabFeature {
         id: "deps-diff",
@@ -68,10 +116,28 @@ pub const FEATURES: &[LabFeature] = &[
         risk: "Static checks only; no build runs.",
     },
     LabFeature {
+        id: "episodic-memory",
+        title: "Episodic session memory graph",
+        summary: "Local redacted graph of files, modules, decisions and open questions across sessions.",
+        risk: "Stores redacted summaries under .truecode/memory; can be cleared at any time.",
+    },
+    LabFeature {
+        id: "error-drawer",
+        title: "Inline error explanation drawer",
+        summary: "Structured drawer with first error, likely file/line, related diagnostics and retry action.",
+        risk: "Read-only triage; retry still requires approval and budget confirmation.",
+    },
+    LabFeature {
         id: "extension-inspector",
         title: "Unified extension manifest inspector",
         summary: "Show settings, hooks, MCP, skills, agents and labs sources and shadow order.",
         risk: "Read-only; commands are redacted and never executed.",
+    },
+    LabFeature {
+        id: "focus-mode",
+        title: "Theme-aware focus mode",
+        summary: "Dim transcript history while keeping the active prompt, pending approval and proof visible.",
+        risk: "Never hides pending approvals or safety warnings.",
     },
     LabFeature {
         id: "format-changed",
@@ -104,16 +170,34 @@ pub const FEATURES: &[LabFeature] = &[
         risk: "Presets run third-party packages through npx/uvx and may download on first use.",
     },
     LabFeature {
+        id: "mcp-firewall",
+        title: "MCP capability firewall",
+        summary: "Per-server tool allowlist, effect classification, argument limits and command-hash pinning.",
+        risk: "Unknown tools are denied until reviewed; approvals still apply to every MCP call.",
+    },
+    LabFeature {
         id: "net-ledger",
         title: "Outbound network ledger",
         summary: "Local JSONL ledger of fetch, hook, MCP and deploy destinations with redacted URLs.",
         risk: "Records destinations and byte counts only; logs stay local and can be cleared.",
     },
     LabFeature {
+        id: "negotiation-round",
+        title: "Multi-agent negotiation round",
+        summary: "Bounded builder/reviewer debate with fixed message, round and cost limits and a decision record.",
+        risk: "Consumes model budget up to the configured cap; orchestrator must cite evidence.",
+    },
+    LabFeature {
         id: "plugin-preview",
         title: "Plugin sandbox capability preview",
         summary: "Static preview of a local plugin's commands, hooks and MCP launchers before install.",
         risk: "Preview activates nothing, but hooks/MCP server commands still run with your privileges after install.",
+    },
+    LabFeature {
+        id: "plugin-trust",
+        title: "Plugin signing and provenance",
+        summary: "Manifest digest, optional Ed25519 signature, source pin and trust-on-first-use warning.",
+        risk: "Unsigned plugins need explicit acceptance; signatures never replace permission checks.",
     },
     LabFeature {
         id: "policy-guard",
@@ -140,10 +224,34 @@ pub const FEATURES: &[LabFeature] = &[
         risk: "Advisory heuristic; never weakens approvals or grants secret access.",
     },
     LabFeature {
+        id: "proof-timeline",
+        title: "Interactive proof timeline",
+        summary: "Vertical timeline of edits, checks and diagnostics with selectable event details.",
+        risk: "Reads session data only; never re-executes commands.",
+    },
+    LabFeature {
         id: "release-notes",
         title: "Release notes from verified history",
         summary: "Draft notes from git history since a tag, with changed files and a verification reminder.",
         risk: "Draft only; no tag, release or publish action is performed.",
+    },
+    LabFeature {
+        id: "repo-map-focus",
+        title: "Progressive repo-map specialisation",
+        summary: "Rank and prune repository-map entries by local usefulness signals and on-demand expansion.",
+        risk: "Ranking stays local; no source content leaves the machine.",
+    },
+    LabFeature {
+        id: "rollback-timeline",
+        title: "Unified timeline of checkpoints, commits and deploy events with restore preview.",
+        summary: "Unified timeline of checkpoints, commits and deploy events with restore preview.",
+        risk: "Restore previews every affected file or branch; destructive steps need confirmation.",
+    },
+    LabFeature {
+        id: "sandbox-profiles",
+        title: "Sandboxed shell profiles",
+        summary: "Named deny-by-default shell profiles with command allowlists and OS sandbox wrapping where available.",
+        risk: "Refuses when a required sandbox is unavailable; never silently falls back to unsandboxed execution.",
     },
     LabFeature {
         id: "secret-gate",
@@ -156,6 +264,18 @@ pub const FEATURES: &[LabFeature] = &[
         title: "Skill compatibility linter",
         summary: "Validate skill frontmatter, descriptions, includes and preview prompt text.",
         risk: "Never edits skills automatically; findings are advisory.",
+    },
+    LabFeature {
+        id: "split-diff",
+        title: "Split diff review with inline decisions",
+        summary: "Side-by-side diff hunks with per-hunk accept/reject decisions and remaining-risk summary.",
+        risk: "Rejected hunks stay unapplied; accepted changes still create checkpoints.",
+    },
+    LabFeature {
+        id: "task-recipes",
+        title: "Portable task recipes",
+        summary: "Declarative recipe files with ordered prompts, tool allowlists, checks and stop conditions.",
+        risk: "Recipes never grant permissions; every effectful step is still approved.",
     },
     LabFeature {
         id: "thread-budget",
@@ -176,10 +296,40 @@ pub const FEATURES: &[LabFeature] = &[
         risk: "Hints only; they never expand permissions or disable shell.",
     },
     LabFeature {
+        id: "transcript-minimap",
+        title: "Transcript minimap",
+        summary: "Right-edge minimap keyed to turns, changed files, failures and pending approvals with key jumps.",
+        risk: "Read-only view; no extra model calls.",
+    },
+    LabFeature {
         id: "tripwire",
         title: "Sensitive-file mutation tripwire",
         summary: "Always confirm edits to .env, SSH keys, secrets, CI workflows and policy files.",
         risk: "Adds approval friction; deny rules still win and cannot be bypassed.",
+    },
+    LabFeature {
+        id: "watch-budget",
+        title: "Watch mode with change budgets",
+        summary: "Re-run a selected verification profile with debounce and hard per-session run/cost limits.",
+        risk: "Off by default; never runs shell commands without an explicit profile and stops on budget.",
+    },
+    LabFeature {
+        id: "workflow-palette",
+        title: "Command palette for workflows",
+        summary: "Fuzzy palette for built-in, user, plugin and Labs actions with descriptions and key hints.",
+        risk: "Palette cannot bypass approvals; destructive entries still need confirmation.",
+    },
+    LabFeature {
+        id: "worktree-switcher",
+        title: "Visual worktree switcher",
+        summary: "Panel of Git worktrees with branch, dirty state, session cost and last activity.",
+        risk: "Switching never creates or removes worktrees; those actions still need approval.",
+    },
+    LabFeature {
+        id: "worktree-task",
+        title: "Worktree-per-task parallelism",
+        summary: "Managed branch and worktree per large task with metadata and safe cleanup.",
+        risk: "Creation and removal use Git with approval; branches are never deleted automatically.",
     },
 ];
 

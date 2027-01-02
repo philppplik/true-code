@@ -1602,10 +1602,15 @@ pub fn labs_manifest(root: &Path) -> Value {
 #[must_use]
 pub fn required_mode(id: &str) -> &'static str {
     match id {
-        "blood" | "deploy-canary" | "secret-gate" | "tripwire" | "policy-guard"
-        | "worktree-task" => "write/full (approval still required)",
+        "blood" | "blood-scripts" | "deploy-canary" | "secret-gate" | "tripwire"
+        | "policy-guard" | "worktree-task" | "sandbox-profiles" | "watch-budget"
+        | "plugin-trust" | "artifact-vault" | "rollback-timeline" | "task-recipes"
+        | "agent-replay" => "write/full (approval still required)",
         "release-notes" | "format-changed" | "diff-summary" | "prompt-shield" | "thread-budget"
-        | "thread-mailbox" => "read-only works; mutating steps need write/full",
+        | "thread-mailbox" | "mcp-firewall" | "negotiation-round" | "approval-queue"
+        | "split-diff" | "cost-heatbar" | "worktree-switcher" => {
+            "read-only works; mutating steps need write/full"
+        }
         _ => "read-only",
     }
 }

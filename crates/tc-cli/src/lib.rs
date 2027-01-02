@@ -10,6 +10,7 @@
 //! inside its own UI cannot be tested in CI, scripted, or driven by an editor.
 
 mod headless;
+mod labs_extra;
 mod remote;
 mod sha256;
 mod update;
@@ -736,6 +737,11 @@ fn start_session(
     // compile must stop the session, not be silently skipped.
     let ledger = Ledger::load(cwd)?;
     let mcp_config = load_mcp_config(cwd)?;
+    let mcp_firewall = if config.labs_enabled("mcp-firewall") {
+        Some(tc_mcp::McpFirewall::load(cwd).map_err(|err| anyhow::anyhow!("{err}"))?)
+    } else {
+        None
+    };
     // Loaded before the runtime starts: a command file that cannot be read is a
     // setup problem, and should say so rather than going missing from /help.
     let commands = tc_agent::commands::load(cwd)?;
@@ -745,7 +751,7 @@ fn start_session(
     // point would kill them the moment setup finished.
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async move {
-        let mcp = tc_mcp::connect(&mcp_config).await;
+        let mcp = tc_mcp::connect_with_firewall(&mcp_config, mcp_firewall.as_ref()).await;
         for failure in &mcp.failures {
             // stderr, not the transcript: it is a setup problem, and a headless
             // run's stdout belongs to the answer.
@@ -1754,7 +1760,7 @@ fn extend_labs_tools(tools: &mut ToolSet, config: &Config, mode: PermissionMode)
 }
 
 /// Loads MCP configuration and merges servers contributed by plugins.
-fn load_mcp_config(cwd: &Path) -> anyhow::Result<tc_mcp::McpConfig> {
+pub(crate) fn load_mcp_config(cwd: &Path) -> anyhow::Result<tc_mcp::McpConfig> {
     let mut config = tc_mcp::McpConfig::load(cwd)?;
     for (name, server) in tc_agent::plugins::collect_mcp_servers(cwd) {
         config.servers.entry(name).or_insert_with(|| tc_mcp::ServerConfig::from_settings(&server));
@@ -2095,6 +2101,7 @@ fn skills_command(
 }
 
 /// Lists, installs, removes, scaffolds, enables or disables plugins.
+#[allow(clippy::too_many_lines)]
 fn plugins_command(
     cwd: &Path,
     action: Option<&str>,
@@ -2110,6 +2117,30 @@ fn plugins_command(
             let path = tc_agent::plugins::install(source, cwd, global, name)
                 .map_err(anyhow::Error::msg)?;
             println!("Installed plugin into {}", path.display());
+            if config_labs_enabled(cwd, "plugin-trust") {
+                let plugin_name = name
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        path.file_name().and_then(|value| value.to_str()).map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| "plugin".to_owned());
+                match tc_config::plugin_trust::verify_plugin(cwd, &path, &plugin_name, true) {
+                    Ok(report) => {
+                        println!("Plugin trust: {:?} (allowed={})", report.status, report.allowed);
+                        if !report.warning.is_empty() {
+                            println!("WARNING: {}", report.warning);
+                        }
+                        if !report.allowed {
+                            println!(
+                                "Review the plugin, then run `truecode labs run plugin-trust trust <path> {plugin_name}`."
+                            );
+                        }
+                    }
+                    Err(err) => println!("WARNING: plugin trust check failed: {err}"),
+                }
+            }
             Ok(())
         }
         "remove" => {
@@ -2565,9 +2596,14 @@ fn run_lab_feature(cwd: &Path, feature: &str, args: &[String]) -> anyhow::Result
             println!("{}", tc_tools::labs::tool_hints_section().trim());
             Ok(())
         }
-        other => anyhow::bail!(
-            "Labs feature `{other}` has no standalone command; use its integrated command or see docs/LABS.md"
-        ),
+        other => {
+            if labs_extra::run_lab_feature(cwd, other, args)? {
+                return Ok(());
+            }
+            anyhow::bail!(
+                "Labs feature `{other}` has no standalone command; use its integrated command or see docs/LABS.md"
+            )
+        }
     }
 }
 
@@ -3368,8 +3404,19 @@ fn print_mcp(cwd: &Path) -> anyhow::Result<bool> {
         return Ok(true);
     }
 
+    let firewall = if Config::load(cwd).is_ok_and(|config| config.labs_enabled("mcp-firewall")) {
+        match tc_mcp::McpFirewall::load(cwd) {
+            Ok(firewall) => Some(firewall),
+            Err(err) => {
+                println!("  FAIL  firewall  {err}");
+                return Ok(false);
+            }
+        }
+    } else {
+        None
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let result = runtime.block_on(tc_mcp::connect(&config));
+    let result = runtime.block_on(tc_mcp::connect_with_firewall(&config, firewall.as_ref()));
 
     for (name, server) in config.enabled() {
         let tools: Vec<&str> = result
