@@ -1,33 +1,33 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
-    <loc>https://trc.philipp-paulik.de/</loc>
+    <loc>https://tc.philipp-paulik.de/</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>1.0</priority>
     <image:image>
-      <image:loc>https://trc.philipp-paulik.de/assets/og-image.png</image:loc>
+      <image:loc>https://tc.philipp-paulik.de/assets/og-image.png</image:loc>
       <image:title>true-code — the open-source AI code harness that proves its work</image:title>
     </image:image>
   </url>
   <url>
-    <loc>https://trc.philipp-paulik.de/entwickler/philipp-paulik/</loc>
+    <loc>https://tc.philipp-paulik.de/entwickler/philipp-paulik/</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <image:image>
-      <image:loc>https://trc.philipp-paulik.de/assets/philipp-paulik-portrait-anzug-nacht.jpg</image:loc>
+      <image:loc>https://tc.philipp-paulik.de/assets/philipp-paulik-portrait-anzug-nacht.jpg</image:loc>
       <image:title>Philipp Paulik, developer of true-code</image:title>
     </image:image>
   </url>
   <url>
-    <loc>https://trc.philipp-paulik.de/impressum.html</loc>
+    <loc>https://tc.philipp-paulik.de/impressum.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.2</priority>
   </url>
   <url>
-    <loc>https://trc.philipp-paulik.de/datenschutz.html</loc>
+    <loc>https://tc.philipp-paulik.de/datenschutz.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.2</priority>
