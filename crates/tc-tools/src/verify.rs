@@ -229,6 +229,9 @@ pub struct CheckPlan {
     pub checks: Vec<PlannedCheck>,
     /// Areas deliberately not covered, kept visible in the output.
     pub not_checked: Vec<String>,
+    /// Test files mapped to the changed sources by the code index.
+    #[doc(hidden)]
+    pub test_files: Vec<String>,
 }
 
 impl CheckPlan {
@@ -252,6 +255,12 @@ impl CheckPlan {
                     check.command,
                     check.reason
                 );
+            }
+        }
+        if !self.test_files.is_empty() {
+            out.push_str("\nRelated tests (mapped from changed files):\n");
+            for test in &self.test_files {
+                let _ = writeln!(out, "  - {test}");
             }
         }
         if !self.not_checked.is_empty() {
@@ -303,6 +312,7 @@ fn rust_plan(root: &Path, changed: &[String]) -> CheckPlan {
         affected: Vec::new(),
         checks: Vec::new(),
         not_checked: Vec::new(),
+        test_files: Vec::new(),
     };
     let has_rs = changed.iter().any(|path| has_extension(path, &["rs"]));
     if changed.is_empty() {
@@ -420,13 +430,16 @@ pub fn plan_checks(root: &Path, changed: &[String]) -> Result<CheckPlan, String>
             .to_owned()
     })?;
     if profile.name == "Rust" {
-        return Ok(rust_plan(root, changed));
+        let mut plan = rust_plan(root, changed);
+        plan.test_files = crate::codeindex::related_tests(root, changed);
+        return Ok(plan);
     }
     let mut plan = CheckPlan {
         project: profile.name.to_owned(),
         affected: Vec::new(),
         checks: Vec::new(),
         not_checked: Vec::new(),
+        test_files: Vec::new(),
     };
     let code_changed = changed.is_empty()
         || changed
@@ -450,6 +463,7 @@ pub fn plan_checks(root: &Path, changed: &[String]) -> Result<CheckPlan, String>
     } else {
         plan.not_checked.push("build, lint and tests: only documentation files changed".to_owned());
     }
+    plan.test_files = crate::codeindex::related_tests(root, changed);
     Ok(plan)
 }
 

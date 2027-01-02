@@ -1187,6 +1187,9 @@ fn handle_key(
                     let _ = tx.send(AgentEvent::Notice { text }).await;
                 });
             }
+            Some(Submission::Memory(request)) => {
+                app.note(memory_text(&app.cwd, request.as_deref()));
+            }
             Some(Submission::Review(base)) => {
                 if let Some(reason) = limit_block(app) {
                     app.status = Status::BudgetExhausted;
@@ -1555,6 +1558,109 @@ fn list_sessions(cwd: &std::path::Path) -> String {
     let lines: Vec<String> =
         files.iter().take(12).map(|(_, name, size)| format!("  {name}  ({size} bytes)")).collect();
     format!("Sessions in {} ({}):\n{}", dir.display(), files.len(), lines.join("\n"))
+}
+
+/// Handles `/memory`: governed memory with explicit controls.
+fn memory_text(cwd: &std::path::Path, request: Option<&str>) -> String {
+    use tc_tools::memory::{self, MemoryScope};
+    let request = request.map_or("", str::trim);
+    let (action, rest) = request.split_once(char::is_whitespace).unwrap_or((request, ""));
+    let rest = rest.trim();
+    let strip_flags = |raw: &str| -> (String, Option<MemoryScope>) {
+        let mut words = Vec::new();
+        let mut scope = None;
+        let mut parts = raw.split_whitespace();
+        while let Some(part) = parts.next() {
+            if part == "--scope" {
+                scope = parts.next().and_then(MemoryScope::parse);
+            } else {
+                words.push(part);
+            }
+        }
+        (words.join(" "), scope)
+    };
+    match action {
+        "" | "list" => memory::render_list(cwd, None),
+        "prompt" => {
+            let selection = memory::selection(cwd, memory::DEFAULT_PROMPT_BUDGET);
+            if selection.included.is_empty() {
+                "No governed memory entries go into the prompt.".to_owned()
+            } else {
+                format!(
+                    "Included {} entr{}; {} skipped by the {}-char budget.\n\n{}",
+                    selection.included.len(),
+                    if selection.included.len() == 1 { "y" } else { "ies" },
+                    selection.skipped.len(),
+                    memory::DEFAULT_PROMPT_BUDGET,
+                    selection.section
+                )
+            }
+        }
+        "add" => {
+            let (text, scope) = strip_flags(rest);
+            let scope = scope.unwrap_or(MemoryScope::Project);
+            match memory::add(cwd, &text, scope, 3) {
+                Ok(entry) => format!(
+                    "Added {} [{} importance {}]: {}",
+                    entry.id,
+                    entry.scope.label(),
+                    entry.importance,
+                    entry.text
+                ),
+                Err(err) => err,
+            }
+        }
+        "forget" | "remove" => {
+            let (query, scope) = strip_flags(rest);
+            match memory::forget(cwd, &query, scope) {
+                Ok(forgotten) if forgotten.removed.is_empty() => {
+                    format!("No memory entries matched `{query}`.")
+                }
+                Ok(forgotten) => format!(
+                    "Removed {} memory entr{}.",
+                    forgotten.removed.len(),
+                    if forgotten.removed.len() == 1 { "y" } else { "ies" }
+                ),
+                Err(err) => err,
+            }
+        }
+        "decay" => {
+            let now = chrono::Utc::now();
+            let mut lines = Vec::new();
+            for scope in [MemoryScope::Project, MemoryScope::Global] {
+                match memory::decay(cwd, scope, now, true) {
+                    Ok(changes) => {
+                        for change in changes {
+                            if change.pruned {
+                                lines.push(format!("pruned {} [{}]", change.id, scope.label()));
+                            } else {
+                                lines.push(format!(
+                                    "{} [{}] importance {} -> {}",
+                                    change.id,
+                                    scope.label(),
+                                    change.before,
+                                    change.after
+                                ));
+                            }
+                        }
+                    }
+                    Err(err) => lines.push(err),
+                }
+            }
+            if lines.is_empty() {
+                "No memory entries needed decay.".to_owned()
+            } else {
+                format!("Memory decay:\n{}", lines.join("\n"))
+            }
+        }
+        "export" => match memory::export(cwd, None, "md") {
+            Ok(text) => text,
+            Err(err) => err,
+        },
+        other => format!(
+            "Unknown /memory action `{other}`. Use: /memory, /memory prompt, /memory add <text>, /memory forget <query>, /memory decay, /memory export."
+        ),
+    }
 }
 
 /// Shows the newest recorded errors, or says there are none.

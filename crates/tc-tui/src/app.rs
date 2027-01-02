@@ -243,6 +243,8 @@ pub enum Submission {
     Agents,
     /// Show what is currently in the model's context.
     Context,
+    /// Governed memory: list, prompt, add, forget, decay or export.
+    Memory(Option<String>),
     /// Show or test project permission rules.
     Permissions(Option<String>),
     /// List local language servers.
@@ -1690,6 +1692,7 @@ impl App {
             "/logs" => Some(Submission::Logs),
             "/agents" => Some(Submission::Agents),
             "/context" => Some(Submission::Context),
+            "/memory" => Some(Submission::Memory(None)),
             "/permissions" => Some(Submission::Permissions(None)),
             "/lsp" => Some(Submission::Lsp),
             "/fix" => {
@@ -1740,6 +1743,9 @@ impl App {
             }
             other if other.starts_with("/chats ") => {
                 Some(Submission::Chats(Some(other["/chats ".len()..].trim().to_owned())))
+            }
+            other if other.starts_with("/memory ") => {
+                Some(Submission::Memory(Some(other["/memory ".len()..].trim().to_owned())))
             }
             other if other.starts_with("/permissions ") => Some(Submission::Permissions(Some(
                 other["/permissions ".len()..].trim().to_owned(),
@@ -2339,6 +2345,7 @@ impl App {
             ("/logs", "show the most recent recorded errors"),
             ("/agents", "list subagents available to the model"),
             ("/context", "what is currently in the model's context"),
+            ("/memory", "governed memory: list, prompt, add, forget, decay, export"),
             ("/permissions", "show or test project permission rules"),
             ("/lsp", "local language servers and whether they are installed"),
             ("/fix", "run checks, repair failures and retry (needs write/full)"),
@@ -2392,6 +2399,7 @@ impl App {
             ("/logs", "show the most recent recorded errors"),
             ("/agents", "list subagents available to the model"),
             ("/context", "what is currently in the model's context"),
+            ("/memory", "governed memory: list, prompt, add, forget, decay, export"),
             ("/permissions", "show or test project permission rules"),
             ("/lsp", "local language servers and whether they are installed"),
             ("/fix", "run checks, repair failures and retry (needs write/full)"),
@@ -2569,6 +2577,7 @@ This project's commands:
   /logs      show the most recent recorded errors
   /agents    list subagents available to the model
   /context   what is currently in the model's context
+  /memory    governed memory: list, prompt, add <text>, forget <q>, decay, export
   /permissions  show or test project permission rules (.truecode/permissions.toml)
   /lsp       local language servers and whether they are installed
   /fix       run project checks, repair failures and retry (needs write or full mode)

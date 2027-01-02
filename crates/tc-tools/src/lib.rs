@@ -22,6 +22,7 @@
 pub const PROJECT_DIR: &str = ".truecode";
 
 pub mod blood;
+pub mod codeindex;
 pub mod constraints;
 pub mod deploy;
 pub mod diff;
@@ -35,9 +36,11 @@ pub mod labs_context;
 pub mod labs_delivery;
 pub mod labs_safety;
 pub mod lsp;
+pub mod memory;
 pub mod path;
 pub mod permissions;
 pub mod repomap;
+pub mod rulebook;
 pub mod search;
 pub mod shell;
 pub mod skills;

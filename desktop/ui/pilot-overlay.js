@@ -1276,7 +1276,7 @@
 
   function exposeApi() {
     window.TrueCodePilotOverlay = {
-      version: '0.7.0-preview',
+      version: '0.8.0-preview',
       modes: () => MODE_ORDER.map((id) => ({ id, ...MODES[id] })),
       getState: () => ({
         mode: state.mode,
