@@ -18,6 +18,7 @@ pub mod catalog;
 pub mod errorlog;
 pub mod instructions;
 pub mod labs;
+pub mod plugin_trust;
 pub mod redact;
 pub mod secrets;
 pub mod settings;

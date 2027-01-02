@@ -36,12 +36,15 @@ Roadmap: [`docs/PLAN-v0.1.md`](docs/PLAN-v0.1.md)
 
 ## Status
 
-**v0.5.0 — a coding agent you can trust with your repository, in a terminal
-UI, the CLI and a native desktop app.** New in this release: 26 opt-in Labs
-features (the 25 highest-value ideas from `docs/LABS-IDEAS.md` plus Blood),
-hardened persistent subagent threads with an orchestrator, project extensions
-overview, the `git` and `deploy` tools, and `/settings` with eleven tabs that
-also cover model routing, context, LSP, secrets and repair. What works today:
+**v0.6.0 — a coding agent you can trust with your repository, in a terminal
+UI, the CLI and a native desktop app.** New in this release: all 50 Labs ideas
+from `docs/LABS-IDEAS.md` plus Blood are implemented and opt-in (51 features),
+including the MCP capability firewall, split-diff review, approval queue,
+deterministic replay, context checkpoints, episodic memory, sandboxed shell
+profiles, plugin signing, encrypted artifact vault, worktree tasks, watch mode,
+task recipes and the reusable TUI workflow tools. Settings for models, context,
+LSP, security and repair now apply immediately to the running session. What
+works today:
 
 - **Agent loop with tools.** The agent reads your actual code before answering:
   `read_file`, `list_dir`, `glob`, `grep`, `todo`, `webfetch` — and in write mode
@@ -99,8 +102,8 @@ also cover model routing, context, LSP, secrets and repair. What works today:
   timestamps, tool arguments, and session, daily and monthly spend limits.
   Custom themes load from `.truecode/themes/<name>.toml` or the user config;
   settings are saved to your user config, never the repository. Models, context,
-  LSP, security and repair settings are persisted there and loaded on the next
-  start.
+  LSP, security and repair settings are pushed into the running agent session
+  immediately; a restart is not needed.
 - **A TUI with a session sidebar** — model, mode, spend, cache hit rate, context
   gauge, active theme, the model's plan and the proof verdict at a glance,
   slash-command suggestions, and an About screen with the licences.
@@ -681,8 +684,8 @@ from young software, we adapt early and aim to be first to build with it.
 **true-code Labs** is where experimental features live that may not be suitable
 for production-critical work because of uncertainty or instability. Labs
 features are **opted out by default** — a fresh install has none active. The
-current build ships 26 opt-in features: the 25 prioritized ideas from
-`docs/LABS-IDEAS.md` plus `blood`.
+current build ships 51 opt-in features: all 50 ideas from `docs/LABS-IDEAS.md`
+plus `blood`.
 
 ```bash
 truecode labs                        # available Labs features and current state
@@ -693,16 +696,29 @@ truecode labs manifest [json]        # machine-readable capability manifest
 truecode labs run <id> [args]        # run a feature on demand
 ```
 
-Implemented Labs features include `secret-gate` (blocks commits and deploys that
-contain secrets), `tripwire` (confirms sensitive-file edits), `policy-guard`
-(warns on weakened permission rules), `prompt-shield` (warns on suspicious tool
-output), `net-ledger` (redacted network log), `deploy-canary` (rollout plan),
-`release-notes`, `ci-triage`, `format-changed`, `deps-diff`,
-`docker-preflight`, `diff-summary`, `hook-templates`, `hook-debugger`,
-`skill-linter`, `extension-inspector`, `plugin-preview`, `mcp-catalog`,
-`prompt-compat`, `prompt-playground`, `tool-hints`, `blood-probe`, `labs-manifest`,
-`thread-budget` and `thread-mailbox`. Every feature is listed by `truecode labs`
-and documented in [docs/LABS.md](docs/LABS.md).
+Security and safety Labs features include `secret-gate` (blocks commits and
+deploys that contain secrets), `tripwire`, `policy-guard`, `prompt-shield`,
+`net-ledger`, **`mcp-firewall`** (per-server tool allowlist, effect classes,
+argument limits and command-hash pinning; unknown tools denied), sandboxed
+shell profiles (`sandbox-profiles`), plugin signing and provenance
+(`plugin-trust`), the encrypted artifact vault (`artifact-vault`), and the
+rollback timeline (`rollback-timeline`).
+
+Agent and context features include deterministic agent replay (`agent-replay`),
+episodic memory graph (`episodic-memory`), progressive repo-map focus
+(`repo-map-focus`), context compression checkpoints (`context-checkpoints`)
+and bounded multi-agent negotiation (`negotiation-round`).
+
+Delivery helpers include `deploy-canary`, `release-notes`, `ci-triage`,
+`format-changed`, `deps-diff`, `docker-preflight`, `diff-summary`, `worktree-task`,
+`watch-budget`, `task-recipes`, `claude-hook-bridge` and `blood-scripts`.
+
+TUI and workflow features include the transcript minimap, split diff review
+with per-hunk decisions (`split-diff`), fuzzy workflow palette (`Ctrl+P`), proof
+timeline, focus mode, cost heat bar, approval queue, visual worktree switcher,
+accessible mode and inline error drawer. Every feature is listed by
+`truecode labs`, documented in [docs/LABS.md](docs/LABS.md), and remains off by
+default.
 
 Blood stays a separate Labs feature: a local `blood` tool (`version`, `check`,
 `lint`, `test`, `guide`) that only appears in full mode after opt-in and never
@@ -844,7 +860,8 @@ Everything applies immediately and is saved to the **user** config
 `%APPDATA%	rue-code\config\config.toml` on Windows), never into the
 repository. The extra tabs edit model routing (`models`), repository-map limits
 (`context`), LSP diagnostics (`lsp`), secret redaction (`security`) and repair
-attempts (`repair`). To make a theme
+attempts (`repair`); those five settings apply to the running agent session
+immediately and are also persisted for the next start. To make a theme
 for a project, drop a TOML file in `.truecode/themes/<name>.toml`: set `name` to
 the built-in theme it starts from and override any colour or style field.
 

@@ -414,7 +414,7 @@ These are 50 precise, stringent candidate Labs ideas for true-code. They are eva
 
 ## Prioritization
 
-The top 25 ideas were selected by benefit (1–5) divided by implementation effort (1–5, lower is cheaper), with security and transparency weighted first. All 25 are implemented in this build and remain opt-in Labs features.
+The top 25 ideas were selected by benefit (1–5) divided by implementation effort (1–5, lower is cheaper), with security and transparency weighted first. All 25 are implemented, and the second wave implements the remaining 25 ideas as well: all 50 ideas are available in v0.6.0 as opt-in Labs features (51 with Blood).
 
 | Rank | Idea | Lab id | Benefit | Effort | Benefit ÷ effort | Concrete entry point |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -446,4 +446,36 @@ The top 25 ideas were selected by benefit (1–5) divided by implementation effo
 
 Enable one feature with `truecode labs enable <id>` or all with `truecode labs enable all`. Every feature remains opted out by default; enabling one never bypasses approval prompts, deny rules or secret redaction.
 
-Ideas not in the top 25 stay in the catalogue for later waves because they need deeper UI work, OS sandboxing, audited cryptography or long-running runtimes: for example split diff review, approval queues, sandboxed shell profiles, plugin signing, encrypted vaults, agent replay, episodic memory and Blood script extensions.
+## Second wave: remaining 25 ideas (all implemented)
+
+These 25 ideas complete the catalogue in v0.6.0. They remain opt-in, off by default and subject to the same approval, boundary and redaction rules. Some ideas are combined into one feature (for example worktree-per-task and the worktree switcher, or the TUI workflow views).
+
+| # | Idea | Lab id | Entry point |
+| --- | --- | --- | --- |
+| 1 | Transcript minimap | `transcript-minimap` | TUI right-edge markers; `/minimap` toggles it |
+| 2 | Split diff review with hunk decisions | `split-diff` | `truecode labs run split-diff [show\|apply]`; TUI `/diff-review` |
+| 3 | Fuzzy command palette (`Ctrl+P`) | `workflow-palette` | `Ctrl+P` in TUI; `truecode labs run workflow-palette <query>` |
+| 4 | Interactive proof timeline | `proof-timeline` | TUI `/timeline`; `truecode labs run proof-timeline` |
+| 5 | Focus mode | `focus-mode` | TUI `/focus` hides secondary panels |
+| 6 | Cost heat bar | `cost-heatbar` | TUI status bar heat; `truecode labs run cost-heatbar` |
+| 7 | Accessible mode | `accessible-mode` | TUI `/accessible` high-contrast/plain markers |
+| 8 | Approval queue grouped by task | `approval-queue` | TUI approval queue; `truecode labs run approval-queue` |
+| 9 | Inline error drawer | `error-drawer` | TUI `/errors`; `truecode labs run error-drawer <text>` |
+| 10 | Visual worktree switcher | `worktree-switcher` | TUI `/worktrees`; `truecode labs run worktree-switcher` |
+| 11 | Worktree-per-task | `worktree-task` | `truecode labs run worktree-task start\|list\|finish <slug>` |
+| 12 | Episodic memory graph | `episodic-memory` | System-prompt memory; `truecode labs run episodic-memory [query\|record\|clear]` |
+| 13 | Bounded negotiation round | `negotiation-round` | `truecode labs run negotiation-round <plan>`; multi-agent records |
+| 14 | Deterministic agent replay | `agent-replay` | `truecode labs run agent-replay record\|show <session>`; `ReplayProvider` |
+| 15 | Progressive repo-map focus | `repo-map-focus` | Ranked repo map in prompt; `truecode labs run repo-map-focus [query]` |
+| 16 | Context compression checkpoints | `context-checkpoints` | Saved on compaction/finish; `truecode labs run context-checkpoints show\|build` |
+| 17 | MCP capability firewall | `mcp-firewall` | `.truecode/mcp-firewall.toml`; enforced on every MCP connect; `labs run mcp-firewall check` |
+| 18 | Sandboxed shell profiles | `sandbox-profiles` | `.truecode/shell-profiles.toml`; optional shell tool `profile`; `labs run sandbox-profiles` |
+| 19 | Plugin signature and provenance | `plugin-trust` | `labs run plugin-trust keygen\|sign\|verify\|trust\|report`; install warns |
+| 20 | Encrypted artifact vault | `artifact-vault` | `TRUECODE_VAULT_PASSPHRASE=... labs run artifact-vault encrypt\|decrypt ...` |
+| 21 | Rollback timeline | `rollback-timeline` | `labs run rollback-timeline list\|show\|restore <seq>` |
+| 22 | Watch mode with budgets | `watch-budget` | `labs run watch-budget run <max-runs> <max-cost> <command...>` |
+| 23 | Portable task recipes | `task-recipes` | `.truecode/recipes/<name>.toml`; `labs run task-recipes list\|show\|validate\|run` |
+| 24 | Claude-compatible hook bridge | `claude-hook-bridge` | `labs run claude-hook-bridge translate|preview <config>`; hook bridge |
+| 25 | Allowlisted Blood scripts | `blood-scripts` | `labs run blood-scripts list\|plan\|run <analyzer>` |
+
+All 50 ideas are now implemented. Enable one feature with `truecode labs enable <id>` or all with `truecode labs enable all`. Every feature remains opted out by default; enabling one never bypasses approval prompts, deny rules or secret redaction.

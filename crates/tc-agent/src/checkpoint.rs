@@ -150,6 +150,36 @@ pub fn last_undoable(events_path: &Path) -> Result<Option<Undoable>, UndoError> 
     Ok(checkpoints.into_iter().rev().find(|entry| !reverted.contains(&entry.seq)))
 }
 
+/// Finds a checkpoint by sequence number in any session under `root`.
+///
+/// Used by the rollback timeline to restore a chosen point across sessions.
+/// Returns the session directory and the checkpoint entry.
+pub fn find_checkpoint(root: &Path, seq: u64) -> Result<Option<(PathBuf, Undoable)>, UndoError> {
+    let sessions = root.join(".truecode").join("sessions");
+    let Ok(read) = std::fs::read_dir(&sessions) else {
+        return Ok(None);
+    };
+    let mut dirs: Vec<PathBuf> = read.flatten().map(|entry| entry.path()).collect();
+    dirs.sort();
+    for session_dir in dirs {
+        let events_path = session_dir.join("events.jsonl");
+        let Ok(raw) = std::fs::read_to_string(&events_path) else {
+            continue;
+        };
+        for line in raw.lines() {
+            let Ok(event) = Event::from_jsonl(line) else {
+                continue;
+            };
+            if event.seq == seq
+                && let EventKind::Checkpointed { path, backup, .. } = event.kind
+            {
+                return Ok(Some((session_dir, Undoable { seq, path, backup })));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Puts a checkpointed file back the way it was.
 pub fn restore(session_dir: &Path, root: &Path, entry: &Undoable) -> Result<(), UndoError> {
     let absolute = root.join(&entry.path);

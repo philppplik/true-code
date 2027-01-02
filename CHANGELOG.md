@@ -6,6 +6,53 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the version is `0.x`, breaking changes can land in a minor release.
 
+## [0.6.0] - 2027-01-02
+
+### Added
+
+- **All 50 Labs ideas implemented (51 features with Blood).** The second wave
+  completes the Labs catalogue: transcript minimap, split-diff review with
+  per-hunk decisions, fuzzy workflow palette (`Ctrl+P`), interactive proof
+  timeline, focus mode, session cost heat bar, approval queue, visual worktree
+  switcher, accessible mode and inline error drawer; episodic memory graph,
+  bounded multi-agent negotiation, deterministic agent replay, progressive
+  repo-map focus, context compression checkpoints; sandboxed shell profiles,
+  MCP capability firewall, plugin signing/provenance, encrypted artifact vault;
+  worktree-per-task, watch mode with budgets, rollback timeline, portable task
+  recipes; Claude-compatible hook bridge and Blood script extensions. Every
+  feature stays opt-in and off by default.
+- **MCP capability firewall.** `.truecode/mcp-firewall.toml` defines per-server
+  tool allowlists, explicit deny lists, effect classification (read, write,
+  execute, fetch), argument byte/string/depth/item limits and a SHA-256 server
+  identity pin over command, args and env names. Servers without a policy and
+  unknown tools are denied; all MCP calls still ask approval.
+- **Live `/settings` application.** Changes to Models, Context, LSP, Security
+  and Repair from the TUI settings screen are pushed into the running agent
+  session immediately: model routing rebuilds, repository-map section refreshes,
+  LSP enable/timeout, secret redaction and repair attempts update without a
+  restart. Values are still persisted to the user config.
+- **Safety and trust tooling.** Sandboxed shell profiles with deny-by-default
+  allowlists and OS sandbox wrapping; Ed25519 plugin signing, digest/source
+  pins and trust-on-first-use store; TCVAULT1 encrypted artifact vault
+  (ChaCha20-Poly1305 + Argon2id); rollback timeline with checkpoint preview and
+  restore; allowlisted Blood script analyzers with bounded input/output.
+- **Agent and context tooling.** Episodic memory graph (redacted, local),
+  deterministic replay provider and fixtures, progressive repo-map ranking,
+  structured context checkpoints injected during compaction, and bounded
+  negotiation records with evidence requirement.
+- **Delivery and workflow tooling.** Managed task worktrees (branches never
+  deleted automatically), watch mode with debounce/run/cost budgets, portable
+  recipes with tool-subset validation, split-diff apply with rejected hunks
+  left unapplied, Claude hook bridge, fuzzy palette helpers and error triage.
+- **Documentation and release.** README, INSTALL, CHANGELOG, `docs/LABS.md` and
+  `docs/LABS-IDEAS.md` now document all 50 implemented Labs ideas and v0.6.0.
+
+### Tests
+
+- New module tests for plugin trust, context/memory/checkpoints, sandbox
+  profiles/hook bridge/Blood scripts/rollback, split diff/worktrees/watch/
+  recipes, encrypted vault, MCP firewall, replay and TUI Labs helpers.
+
 ## [0.5.0] - 2027-01-02
 
 ### Added
@@ -286,7 +333,8 @@ command, and read about inside the program.
   metadata range) and URLs with embedded credentials.
 - Project instruction and skill files are capped in size and never executed.
 
-[Unreleased]: https://github.com/philppplik/true-code/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/philppplik/true-code/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/philppplik/true-code/releases/tag/v0.6.0
 [0.5.0]: https://github.com/philppplik/true-code/releases/tag/v0.5.0
 [0.4.0]: https://github.com/philppplik/true-code/releases/tag/v0.4.0
 [0.3.0]: https://github.com/philppplik/true-code/releases/tag/v0.3.0

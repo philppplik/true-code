@@ -82,6 +82,10 @@ impl Tool for Shell {
                     "type": "string",
                     "description": "The command line to run, e.g. `cargo test`.",
                 },
+                "profile": {
+                    "type": "string",
+                    "description": "Optional sandbox shell profile from .truecode/shell-profiles.toml (Labs `sandbox-profiles`).",
+                },
             },
             "required": ["command"],
         })
@@ -94,19 +98,27 @@ impl Tool for Shell {
     async fn preview(
         &self,
         input: serde_json::Value,
-        _ctx: &ToolContext,
+        ctx: &ToolContext,
     ) -> Result<Effect, ToolError> {
         let command = required_str(&input, self.name(), "command")?;
         refuse_if_catastrophic(&command)?;
+        let shown = match profile_plan(&input, ctx, &command)? {
+            Some(plan) => plan.display,
+            None => command.clone(),
+        };
 
-        Ok(Effect::Execute { command: command.clone(), risk: classify(&command) })
+        Ok(Effect::Execute { command: shown, risk: classify(&command) })
     }
 
     async fn run(&self, input: serde_json::Value, ctx: &ToolContext) -> Result<String, ToolError> {
         let command = required_str(&input, self.name(), "command")?;
         refuse_if_catastrophic(&command)?;
+        let plan = profile_plan(&input, ctx, &command)?;
 
-        let child = spawn(&command, ctx)?;
+        let child = match plan {
+            Some(plan) => spawn_plan(&plan, ctx)?,
+            None => spawn(&command, ctx)?,
+        };
 
         let output = match tokio::time::timeout(TIMEOUT, child.wait_with_output()).await {
             Ok(result) => result.map_err(|source| ToolError::Io {
@@ -158,6 +170,52 @@ fn classify(command: &str) -> Risk {
         }
     }
     Risk::Normal
+}
+
+/// Resolves and validates an optional shell profile from tool input.
+fn profile_plan(
+    input: &serde_json::Value,
+    ctx: &ToolContext,
+    command: &str,
+) -> Result<Option<crate::labs_safety::ProfileCommand>, ToolError> {
+    let Some(name) = input
+        .get("profile")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    else {
+        return Ok(None);
+    };
+    let invalid = |detail: String| ToolError::InvalidInput { tool: "shell".to_owned(), detail };
+    let config = tc_config::Config::load(ctx.root()).map_err(|err| invalid(err.to_string()))?;
+    if !config.labs_enabled("sandbox-profiles") {
+        return Err(invalid(
+            "shell profiles require the Labs feature `sandbox-profiles`. Enable it with \
+             `truecode labs enable sandbox-profiles` first."
+                .to_owned(),
+        ));
+    }
+    let profile = crate::labs_safety::load_shell_profile(ctx.root(), name).map_err(invalid)?;
+    crate::labs_safety::wrap_profile_command(&profile, command, ctx.root())
+        .map(Some)
+        .map_err(invalid)
+}
+
+/// Starts a validated profile command directly, without a shell wrapper unless
+/// the profile plan itself chose `sh -c` or `cmd /C` for `sandbox = "off"`.
+fn spawn_plan(
+    plan: &crate::labs_safety::ProfileCommand,
+    ctx: &ToolContext,
+) -> Result<tokio::process::Child, ToolError> {
+    tokio::process::Command::new(&plan.program)
+        .args(&plan.args)
+        .current_dir(ctx.root())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|source| ToolError::Io { operation: "start", path: plan.display.clone(), source })
 }
 
 /// Starts the command under the platform's shell, rooted in the workspace.

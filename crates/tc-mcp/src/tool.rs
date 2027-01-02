@@ -5,6 +5,9 @@ use std::sync::Arc;
 use rmcp::model::{CallToolRequestParams, ContentBlock};
 use tc_tools::{Effect, Risk, Tool, ToolContext, ToolError};
 
+use crate::config::ServerConfig;
+use crate::firewall::{ClassifiedCall, McpFirewall};
+
 /// The id the model calls an MCP tool by.
 ///
 /// Namespaced on the *user's* name for the server, so two servers offering a
@@ -19,6 +22,12 @@ pub fn qualified_name(server: &str, tool: &str) -> String {
 pub struct McpTool {
     /// Namespaced id, e.g. `mcp__files__read_text_file`.
     name: String,
+    /// User's name for the server, used by the firewall.
+    server: String,
+    /// Optional Labs firewall enforced on preview and run.
+    firewall: Option<Arc<McpFirewall>>,
+    /// Server command configuration used to check a pinned identity.
+    server_config: Option<ServerConfig>,
     /// Name the server itself knows it by, sent back on a call.
     remote_name: String,
     /// Prompt text shown to the model.
@@ -55,11 +64,49 @@ impl McpTool {
 
         Self {
             name: qualified_name(server, &remote_name),
+            server: server.to_owned(),
+            firewall: None,
+            server_config: None,
             remote_name,
             description,
             schema: serde_json::Value::Object((*tool.input_schema).clone()),
             connection,
         }
+    }
+
+    /// Enforces a firewall on this tool's preview and run paths.
+    #[must_use]
+    pub fn with_firewall(
+        mut self,
+        firewall: Arc<McpFirewall>,
+        server_config: ServerConfig,
+    ) -> Self {
+        self.firewall = Some(firewall);
+        self.server_config = Some(server_config);
+        self
+    }
+
+    fn firewall_check(
+        &self,
+        input: &serde_json::Value,
+    ) -> Result<Option<ClassifiedCall>, ToolError> {
+        let Some(firewall) = &self.firewall else {
+            return Ok(None);
+        };
+        firewall
+            .check_call(
+                &self.server,
+                &self.remote_name,
+                &self.description,
+                &self.schema,
+                input,
+                self.server_config.as_ref(),
+            )
+            .map(Some)
+            .map_err(|denied| ToolError::InvalidInput {
+                tool: self.name.clone(),
+                detail: denied.to_string(),
+            })
     }
 }
 
@@ -92,21 +139,30 @@ impl Tool for McpTool {
         input: serde_json::Value,
         _ctx: &ToolContext,
     ) -> Result<Effect, ToolError> {
+        let classified = self.firewall_check(&input)?;
         // There is no way to ask a server what a call *would* do, so the preview
         // is the call itself, shown in full. Compacted to one line only when it
         // already is one: truncating arguments would hide the part that matters.
         let arguments = serde_json::to_string(&input).unwrap_or_else(|_| input.to_string());
+        let reason = match classified {
+            Some(call) => format!(
+                "an MCP server decides what this does; firewall classifies it as {} and still requires approval",
+                call.effect
+            ),
+            None => "an MCP server decides what this does".to_owned(),
+        };
 
         Ok(Effect::Execute {
             command: format!("{} {arguments}", self.name),
             // High for everything from a server, because the risk here is not
             // that the call is known to be dangerous — it is that nothing in
             // this process knows what it does at all.
-            risk: Risk::High { reason: "an MCP server decides what this does".to_owned() },
+            risk: Risk::High { reason },
         })
     }
 
     async fn run(&self, input: serde_json::Value, _ctx: &ToolContext) -> Result<String, ToolError> {
+        let _ = self.firewall_check(&input)?;
         let arguments = match input {
             serde_json::Value::Object(map) => Some(map),
             serde_json::Value::Null => None,

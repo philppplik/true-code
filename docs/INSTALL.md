@@ -287,7 +287,8 @@ Every change applies live and is saved to your **user** config
 (`~/.config/true-code/config.toml` on Unix,
 `%APPDATA%\true-code\config\config.toml` on Windows) — never to the repository.
 `truecode themes` lists what is available. Models, Context, LSP, Security and
-Repair persist in the user config and are read on the next start.
+Repair apply to the running agent session immediately and also persist in the
+user config for the next start.
 
 Custom themes are TOML files in `.truecode/themes/<name>.toml` (project) or the
 user config `themes/` folder. `name` names the built-in theme the file starts
@@ -447,10 +448,32 @@ truecode labs run <id> [args]
 truecode labs manifest json
 ```
 
-The top-25 ideas from `docs/LABS-IDEAS.md` are implemented as opt-in Labs
-features, together with Blood. See [LABS.md](LABS.md) for the safety model and
-the full feature guide. Every feature still goes through approvals, deny rules,
-workspace boundaries and secret redaction.
+All 50 ideas from `docs/LABS-IDEAS.md` are implemented as opt-in Labs features,
+together with Blood (51 features). See [LABS.md](LABS.md) for the safety model
+and the full feature guide. Every feature still goes through approvals, deny
+rules, workspace boundaries and secret redaction.
+
+Important wave-2 examples:
+
+- **MCP capability firewall:** `.truecode/mcp-firewall.toml` with per-server
+  `allow`, optional `deny`, `effects`, argument limits and `pinned_identity`.
+  Server identity hashes command, args and env names (never secret values).
+  Unknown servers/tools are denied. `truecode labs run mcp-firewall check ...`.
+- **Sandboxed shell profiles:** `.truecode/shell-profiles.toml` and the shell
+  tool's optional `profile` input; deny-by-default allowlists and OS sandbox
+  wrapping (refuses if required sandbox is unavailable).
+- **Encrypted vault:** `TRUECODE_VAULT_PASSPHRASE=... truecode labs run
+  artifact-vault encrypt report.md report.tcvault` (ChaCha20-Poly1305 + Argon2id).
+- **Plugin trust:** `labs run plugin-trust keygen|sign|verify|trust|report`;
+  install warns about unsigned or unknown-key plugins when enabled.
+- **Replay, checkpoints, memory:** `labs run agent-replay record|show <session>`,
+  `labs run context-checkpoints show|build`, `labs run episodic-memory [query|clear|record]`.
+- **Worktrees, watch, recipes:** `labs run worktree-task start|list|finish <slug>`,
+  `labs run watch-budget run <max-runs> <command...>`,
+  `.truecode/recipes/<name>.toml` with `labs run task-recipes list|show|validate|run <name>`.
+- **TUI workflow tools:** enable the matching Lab and use `/diff-review`,
+  `/worktrees`, `/timeline`, `/focus`, `/accessible`, `/errors`, `/budget` or
+  `Ctrl+P` for the fuzzy workflow palette.
 
 ## Desktop app
 

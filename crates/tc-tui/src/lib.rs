@@ -13,11 +13,15 @@
 pub mod app;
 pub mod chats;
 pub mod components;
+pub mod labs;
+#[cfg(test)]
+mod labs_tests;
 pub mod models;
 pub mod setup;
 pub mod theme;
 mod ui;
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{Stdout, stdout};
 use std::sync::Arc;
@@ -115,7 +119,13 @@ pub async fn run(
     app.security = config.security.clone();
     app.repair = config.repair.clone();
     app.provider = config.provider.clone();
+    app.labs_enabled = config.labs.enabled.clone();
+    app.accessible_mode = app.lab_enabled("accessible-mode");
     let _ = theme::apply(&app.theme_config, &app.cwd);
+    app.live_settings = Some(agent.live_settings_handle());
+    if let Some(pending) = app.pending_live_settings.take() {
+        agent.queue_live_settings(pending);
+    }
 
     // Keep the model picker current for OpenRouter. The built-in catalogue works
     // offline; this only refreshes the cached live list in the background.
@@ -137,8 +147,10 @@ pub async fn run(
 
     let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
     let mut run: Option<tokio::task::JoinHandle<()>> = None;
-    // The reply channel for the change currently on screen.
+    // The reply channel for the change currently on screen, plus requests that
+    // arrived while one was still being reviewed.
     let mut answer: Option<oneshot::Sender<Decision>> = None;
+    let mut approval_queue: VecDeque<ApprovalMessage> = VecDeque::new();
 
     let mut keys = EventStream::new();
     let mut frames = tokio::time::interval(FRAME_INTERVAL);
@@ -177,8 +189,13 @@ pub async fn run(
             }
 
             Some((request, reply)) = approvals.recv() => {
-                app.ask(request);
-                answer = Some(reply);
+                if answer.is_some() || app.pending.is_some() {
+                    app.queue_approval(request.clone());
+                    approval_queue.push_back((request, reply));
+                } else {
+                    app.ask(request);
+                    answer = Some(reply);
+                }
                 dirty = true;
             }
 
@@ -212,7 +229,17 @@ pub async fn run(
                                 let _ = reply.send(decision);
                             }
                             app.clear_pending();
+                            if let Some((request, reply)) = approval_queue.pop_front() {
+                                app.pop_queued_approval();
+                                app.ask(request);
+                                answer = Some(reply);
+                            }
                         }
+                    }
+                    Event::Key(key)
+                        if key.kind == KeyEventKind::Press && labs_modal_open(&app) =>
+                    {
+                        handle_labs_modal_key(key, &mut app, &mut run, &agent, &tx, config);
                     }
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
                         handle_key(key, &mut app, &mut run, &agent, &tx, config);
@@ -301,11 +328,258 @@ async fn run_boot(terminal: &mut TerminalGuard, config: &Config) {
     }
 }
 
+/// Whether a Labs modal currently owns the keyboard.
+fn labs_modal_open(app: &App) -> bool {
+    app.palette.is_some()
+        || app.diff_review.is_some()
+        || app.timeline.is_some()
+        || app.error_drawer.is_some()
+        || app.worktrees.is_some()
+        || app.budget_editor.is_some()
+}
+
+/// Runs `git` in `cwd` without a shell and returns stdout on success.
+fn git_output(cwd: &std::path::Path, args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .map_err(|err| format!("cannot run git: {err}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if detail.is_empty() {
+            format!("git {} failed", args.join(" "))
+        } else {
+            format!("git {} failed: {detail}", args.join(" "))
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Loads the uncommitted diff for the split-diff review.
+fn load_git_diff(cwd: &std::path::Path) -> Result<Vec<crate::labs::DiffFile>, String> {
+    let text = git_output(cwd, &["diff", "HEAD", "--no-color", "--no-ext-diff"])?;
+    if text.trim().is_empty() {
+        let staged = git_output(cwd, &["diff", "--cached", "--no-color", "--no-ext-diff"])?;
+        if staged.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        return Ok(crate::labs::parse_unified_diff(&staged));
+    }
+    Ok(crate::labs::parse_unified_diff(&text))
+}
+
+/// Loads worktrees with branch, dirty state and last activity from git.
+fn load_worktrees(cwd: &std::path::Path) -> Result<Vec<crate::labs::WorktreeEntry>, String> {
+    let porcelain = git_output(cwd, &["worktree", "list", "--porcelain"])?;
+    let mut paths = Vec::new();
+    for line in porcelain.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            paths.push(path.trim().to_owned());
+        }
+    }
+    let mut dirty = Vec::new();
+    for path in &paths {
+        let is_dirty = std::process::Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(["status", "--porcelain"])
+            .output()
+            .is_ok_and(|output| output.status.success() && !output.stdout.is_empty());
+        dirty.push((path.clone(), is_dirty));
+    }
+    let mut entries = crate::labs::parse_worktrees(&porcelain, &dirty);
+    for entry in &mut entries {
+        if let Ok(activity) =
+            git_output(std::path::Path::new(&entry.path), &["log", "-1", "--format=%cr"])
+        {
+            activity.trim().clone_into(&mut entry.last_activity);
+        }
+        if entry.cost == "—" {
+            "session cost shared".clone_into(&mut entry.cost);
+        }
+    }
+    Ok(entries)
+}
+
+/// Opens the worktree switcher after loading git state.
+fn open_worktree_switcher(app: &mut App) {
+    match load_worktrees(&app.cwd) {
+        Ok(entries) => {
+            if !app.open_worktree_switcher(entries) {
+                app.note("Worktree switcher is unavailable.".to_owned());
+            }
+        }
+        Err(err) => app.note(err),
+    }
+}
+
+/// Handles keys for palette, split-diff, timeline, error drawer, worktrees and
+/// the budget editor.
+#[allow(clippy::too_many_lines)]
+fn handle_labs_modal_key(
+    key: KeyEvent,
+    app: &mut App,
+    run: &mut Option<tokio::task::JoinHandle<()>>,
+    agent: &Arc<Mutex<Agent>>,
+    tx: &mpsc::Sender<AgentEvent>,
+    config: &Config,
+) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
+        app.should_quit = true;
+        return;
+    }
+    if app.palette.is_some() {
+        match key.code {
+            KeyCode::Esc => app.close_palette(),
+            KeyCode::Up => app.palette_move(-1),
+            KeyCode::Down => app.palette_move(1),
+            KeyCode::Backspace => app.palette_backspace(),
+            KeyCode::Char(ch) if !ctrl && !ch.is_control() => app.palette_insert(ch),
+            KeyCode::Enter => {
+                if let Some(action) = app.take_palette_action() {
+                    match action {
+                        crate::app::PaletteAction::Command(command) => {
+                            app.input = command;
+                            app.cursor = app.input.len();
+                            handle_key(
+                                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                                app,
+                                run,
+                                agent,
+                                tx,
+                                config,
+                            );
+                        }
+                        crate::app::PaletteAction::Focus => {
+                            let _ = app.toggle_focus();
+                        }
+                        crate::app::PaletteAction::Accessible => {
+                            let _ = app.toggle_accessible();
+                        }
+                        crate::app::PaletteAction::Timeline => {
+                            let _ = app.open_timeline();
+                        }
+                        crate::app::PaletteAction::ErrorDrawer => {
+                            let _ = app.open_error_drawer();
+                        }
+                        crate::app::PaletteAction::Worktrees => open_worktree_switcher(app),
+                        crate::app::PaletteAction::Budget => {
+                            let _ = app.open_budget_editor();
+                        }
+                        crate::app::PaletteAction::DiffReview => match load_git_diff(&app.cwd) {
+                            Ok(files) if files.is_empty() => {
+                                app.note("No uncommitted diff to review.".to_owned());
+                            }
+                            Ok(files) => {
+                                if !app.open_diff_review(files) {
+                                    app.note("Split diff review is unavailable.".to_owned());
+                                }
+                            }
+                            Err(err) => app.note(err),
+                        },
+                    }
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    if app.diff_review.is_some() {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => app.close_diff_review(),
+            KeyCode::Up | KeyCode::Left => app.diff_review_move(-1),
+            KeyCode::Down | KeyCode::Right => app.diff_review_move(1),
+            KeyCode::Char(' ') => {
+                app.diff_review_toggle();
+            }
+            KeyCode::Enter => match app.diff_review_apply() {
+                Ok(message) => app.notice = Some(message),
+                Err(err) => app.notice = Some(format!("Diff review: {err}")),
+            },
+            _ => {}
+        }
+        return;
+    }
+    if app.timeline.is_some() {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => app.close_timeline(),
+            KeyCode::Up | KeyCode::Char('k') => app.timeline_move(-1),
+            KeyCode::Down | KeyCode::Char('j') => app.timeline_move(1),
+            _ => {}
+        }
+        return;
+    }
+    if app.error_drawer.is_some() {
+        if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+            app.close_error_drawer();
+        }
+        return;
+    }
+    if app.worktrees.is_some() {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => app.close_worktree_switcher(),
+            KeyCode::Up | KeyCode::Char('k') => app.worktree_move(-1),
+            KeyCode::Down | KeyCode::Char('j') => app.worktree_move(1),
+            KeyCode::Enter => {
+                if let Some(entry) = app.selected_worktree().cloned() {
+                    app.close_worktree_switcher();
+                    app.cwd = std::path::PathBuf::from(&entry.path);
+                    let _ = theme::apply(&app.theme_config, &app.cwd);
+                    let path = std::path::PathBuf::from(&entry.path);
+                    let agent = agent.clone();
+                    tokio::spawn(async move {
+                        agent.lock().await.set_workspace_root(path);
+                    });
+                    app.note(format!(
+                        "Switched working context to {} (branch {}).",
+                        entry.path, entry.branch
+                    ));
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    if app.budget_editor.is_some() {
+        match key.code {
+            KeyCode::Esc => app.close_budget_editor(),
+            KeyCode::Backspace => app.budget_editor_backspace(),
+            KeyCode::Char(ch) if ch.is_ascii_digit() || ch == '.' => app.budget_editor_insert(ch),
+            KeyCode::Enter => match app.budget_editor_commit() {
+                Ok(limit) => {
+                    let budget = app.budget;
+                    let saved = Config { budget, ..Config::default() }.save_budget();
+                    let agent = agent.clone();
+                    tokio::spawn(async move {
+                        agent.lock().await.set_budget(budget);
+                    });
+                    let suffix = match saved {
+                        Ok(_) => "saved",
+                        Err(_) => "could not be saved",
+                    };
+                    let hint = if limit == 0.0 {
+                        "0 means unlimited."
+                    } else {
+                        "Projection is an estimate and limits never change automatically."
+                    };
+                    app.note(format!("Session budget set to ${limit:.2} ({suffix}). {hint}"));
+                }
+                Err(err) => app.note(format!("Budget editor: {err}")),
+            },
+            _ => {}
+        }
+    }
+}
+
 /// Interprets a key press while the settings screen is open.
 ///
 /// The preview is applied on every key; committed changes are written to the
 /// user config, never to the repository, so switching a colour never dirties a
 /// working tree.
+#[allow(clippy::too_many_lines)]
 fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
@@ -364,6 +638,13 @@ fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) 
     let preview = app.settings_preview();
     let _ = theme::apply(&preview, &app.cwd);
     if let Some(persist) = app.take_settings_persist() {
+        let live = (
+            persist.models.clone(),
+            persist.context.clone(),
+            persist.lsp.clone(),
+            persist.security.clone(),
+            persist.repair.clone(),
+        );
         let saved = Config {
             theme: persist.theme,
             boot: persist.boot,
@@ -394,10 +675,26 @@ fn handle_settings_key(key: KeyEvent, app: &mut App, agent: &Arc<Mutex<Agent>>) 
         if app.status == Status::BudgetExhausted && limit_block(app).is_none() {
             app.status = Status::Idle;
         }
+        let settings = tc_agent::LiveSettings {
+            models: live.0,
+            context: live.1,
+            lsp: live.2,
+            security: live.3,
+            repair: live.4,
+        };
+        if let Some(handle) = app.live_settings.as_ref() {
+            if let Ok(mut slot) = handle.lock() {
+                *slot = Some(settings);
+            }
+        } else {
+            app.pending_live_settings = Some(settings);
+        }
         let agent = agent.clone();
         let budget = app.budget;
         tokio::spawn(async move {
-            agent.lock().await.set_budget(budget);
+            let mut guard = agent.lock().await;
+            guard.set_budget(budget);
+            guard.apply_pending_live_settings();
         });
     }
 }
@@ -537,14 +834,37 @@ fn answer_question(
 /// There is deliberately no "approve on Enter": Enter is the send key everywhere
 /// else in this UI, and muscle memory must not be able to apply a change.
 fn decide(key: KeyEvent, app: &mut App) -> Option<Decision> {
+    let split = app.lab_enabled("split-diff") && app.pending.is_some();
     match key.code {
-        KeyCode::Char('y' | 'Y') => Some(Decision::Approve),
+        KeyCode::Char('y' | 'Y') => {
+            if split && !app.pending_all_accepted() {
+                app.notice = Some(
+                    "Some hunks are rejected. Nothing was applied. Use /diff-review to apply only the accepted hunks."
+                        .to_owned(),
+                );
+                return Some(Decision::Deny);
+            }
+            Some(Decision::Approve)
+        }
         KeyCode::Char('a' | 'A') => Some(Decision::ApproveToolForSession),
         KeyCode::Char('n' | 'N') => Some(Decision::Deny),
         KeyCode::Esc => Some(Decision::Abort),
         KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => {
             app.should_quit = true;
             Some(Decision::Abort)
+        }
+        KeyCode::Left if split => {
+            app.pending_move_hunk(-1);
+            None
+        }
+        KeyCode::Right if split => {
+            app.pending_move_hunk(1);
+            None
+        }
+        KeyCode::Char(' ') if split => {
+            let selected = app.pending.as_ref().map_or(0, |pending| pending.selected_hunk);
+            app.pending_toggle_hunk(selected);
+            None
         }
         KeyCode::Up => {
             app.scroll_pending_up(1);
@@ -582,6 +902,34 @@ fn handle_key(
 
     match key.code {
         KeyCode::Char('c' | 'd') if ctrl => app.should_quit = true,
+
+        KeyCode::Char('p') if ctrl && app.lab_enabled("workflow-palette") => {
+            let _ = app.open_palette();
+        }
+        KeyCode::F(5) if app.lab_enabled("cost-heatbar") => {
+            let _ = app.open_budget_editor();
+        }
+        KeyCode::F(6) if app.lab_enabled("focus-mode") => {
+            let _ = app.toggle_focus();
+        }
+        KeyCode::F(7) if app.lab_enabled("proof-timeline") => {
+            let _ = app.open_timeline();
+        }
+        KeyCode::F(8) if app.lab_enabled("accessible-mode") => {
+            let _ = app.toggle_accessible();
+        }
+        KeyCode::F(9) if app.lab_enabled("error-drawer") => {
+            let _ = app.open_error_drawer();
+        }
+        KeyCode::F(10) if app.lab_enabled("worktree-switcher") => {
+            open_worktree_switcher(app);
+        }
+        KeyCode::Up if ctrl && app.lab_enabled("transcript-minimap") => {
+            let _ = app.minimap_jump(-1);
+        }
+        KeyCode::Down if ctrl && app.lab_enabled("transcript-minimap") => {
+            let _ = app.minimap_jump(1);
+        }
 
         // Dropping the task drops the HTTP stream, which aborts the request.
         // One cancellation mechanism, no half-cancelled state to reason about.
@@ -687,6 +1035,35 @@ fn handle_key(
             Some(Submission::Mcp) => app.note(mcp_text(&app.cwd)),
             Some(Submission::Skills) => app.note(skills_text(&app.cwd)),
             Some(Submission::Plugins) => app.note(tc_agent::plugins::describe(&app.cwd)),
+            Some(Submission::DiffReview) => match load_git_diff(&app.cwd) {
+                Ok(files) if files.is_empty() => {
+                    app.note("No uncommitted diff to review.".to_owned());
+                }
+                Ok(files) => {
+                    if !app.open_diff_review(files) {
+                        app.note("Split diff review is unavailable.".to_owned());
+                    }
+                }
+                Err(err) => app.note(err),
+            },
+            Some(Submission::Focus) => {
+                let _ = app.toggle_focus();
+            }
+            Some(Submission::Accessible) => {
+                let _ = app.toggle_accessible();
+            }
+            Some(Submission::Timeline) => {
+                let _ = app.open_timeline();
+            }
+            Some(Submission::ErrorDrawer) => {
+                let _ = app.open_error_drawer();
+            }
+            Some(Submission::Worktrees) => {
+                open_worktree_switcher(app);
+            }
+            Some(Submission::BudgetEditor) => {
+                let _ = app.open_budget_editor();
+            }
             Some(Submission::Git(request)) => {
                 let action = request
                     .as_deref()
@@ -1028,10 +1405,11 @@ fn export_transcript(app: &App) -> String {
         .map_or(0, |d| d.as_secs());
     let path = dir.join(format!("session-{stamp}.md"));
     let mut out = format!(
-        "# true-code transcript\n\n- Model: {}\n- Effort: {}\n- Mode: {:?}\n\n",
+        "# true-code transcript\n\n- Model: {}\n- Effort: {}\n- Mode: {:?}\n- Accessible mode: {}\n\n",
         app.model,
         app.effort.label(),
-        app.mode
+        app.mode,
+        if app.accessible_mode { "on (linear output)" } else { "off" }
     );
     for entry in &app.entries {
         match entry {
